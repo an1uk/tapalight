@@ -33,7 +33,6 @@ constexpr std::pair<const char *, std::string Dictation::*> kDictation[] = {{"Cl
                                                                             {"Terminal", &Dictation::terminal},
                                                                             {"Where", &Dictation::where}};
 constexpr std::string_view kPlaces[] = {"attention", "last", "claude", "codex"};
-constexpr size_t kLongest = 2000;  // bytes in one string of the keys: beyond any path or address
 
 void readMinutes(const Json &value, int &minutes) {
     if (value.kind != Json::Kind::Number) return;
@@ -66,7 +65,7 @@ template <class Part, size_t N>
 void readStrings(Json &value, Part &part, const std::pair<const char *, std::string Part::*> (&names)[N]) {
     for (const auto &[name, member] : names)
         if (const Json *text = value.find(name);
-            text && text->kind == Json::Kind::String && text->text.size() <= kLongest)
+            text && text->kind == Json::Kind::String && text->text.size() <= kLongestText)
             part.*member = text->text;
 }
 

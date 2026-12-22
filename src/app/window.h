@@ -10,6 +10,8 @@
 
 #include "app/connections.h"
 #include "app/engine.h"
+#include "app/hands.h"
+#include "app/keys_page.h"
 
 namespace tl {
 
@@ -17,9 +19,10 @@ namespace tl {
 // last thing the user did could not do.
 class Model {
 public:
-    Model(Engine &engine, Connections &connections, std::filesystem::path data);
+    Model(Engine &engine, Hands &hands, Connections &connections, std::filesystem::path data);
 
     Engine &engine;
+    Hands &hands;
     Connections &connections;
     Config config;
     std::vector<std::pair<Link, std::string>> links;  // in the order of allTools()
@@ -27,7 +30,9 @@ public:
 
     // Reads the settings files again unless that was done less than age milliseconds ago.
     void readLinks(ULONGLONG age = 0);
-    // What the tray reports: the engine's problem, else a tool's. The window shows actionProblem too.
+    // What is wrong with the lights and the keys.
+    std::vector<std::string> problems(const Snapshot &snapshot) const;
+    // What the tray reports: the first of those, else a tool's. The window shows them all, and actionProblem.
     std::optional<std::string> problem(const Snapshot &snapshot) const;
     // Applies config and stores it. A failure becomes actionProblem.
     void configChanged();
@@ -56,8 +61,11 @@ private:
     void build();
     void addToolRows();
     void loadIcons(UINT dpi);
-    // Tells screen readers which Try button is which; on the screen each says only "Try".
-    void nameTryButtons(bool name);
+    // Tells screen readers which button is which of those that all say "Try" or "...".
+    void nameButtons(bool name);
+    void showPage(bool keys);
+    // Lets the keys page watch the keypad while it is in front, and only then.
+    void watchKeys();
     void showProblems(const std::wstring &text);
     // Takes what is typed in the minutes box, if it is a number and a new one.
     void commitMinutes();
@@ -74,6 +82,9 @@ private:
     std::function<void()> changed_;
     HWND dialog_ = nullptr;
     HICON icons_[2] = {};
+    KeysPage keys_;
+    bool keysShown_ = false;  // the page
+    bool front_ = false;      // this window, or a dialog of it, is the one in use
     bool filling_ = false;
     COLORREF custom_[16] = {};
 };

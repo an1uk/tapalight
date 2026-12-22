@@ -61,3 +61,35 @@ TEST(A_shortcut_is_written_as_it_is_read) {
     }
     CHECK(named > 100);
 }
+
+TEST(ChordRecorder_makes_a_shortcut_of_what_is_pressed) {
+    ChordRecorder r;
+    CHECK(chordText(r.down(VK_LCONTROL)) == "LeftCtrl");
+    CHECK(r.unfinished());
+    CHECK(chordText(r.down(VK_RSHIFT)) == "LeftCtrl+RightShift");
+    CHECK(chordText(r.down('D')) == "Ctrl+Shift+D");  // either side will do, with another key
+    CHECK(!r.unfinished());
+    r.up('D');
+    r.up(VK_RSHIFT);
+    CHECK(chordText(r.down('E')) == "Ctrl+E");
+    r.up(VK_LCONTROL);
+    CHECK(chordText(r.down(VK_SPACE)) == "Space");
+    r.up(VK_SPACE);
+    CHECK(chordText(r.down(VK_RWIN)) == "RightWin");
+    CHECK(chordText(r.down('S')) == "Win+S");
+}
+
+TEST(ChordRecorder_takes_a_modifier_alone_once_it_is_let_go) {
+    ChordRecorder r;
+    CHECK(chordText(r.down(VK_RCONTROL)) == "RightCtrl");
+    r.down(VK_RCONTROL);  // its repeat
+    r.down(VK_LCONTROL);  // the same modifier twice is no shortcut
+    CHECK(r.unfinished());
+    r.up(VK_LCONTROL);
+    r.up(VK_RCONTROL);
+    CHECK(!r.unfinished());
+    r.down(VK_LMENU);
+    r.reset();  // the focus has gone, and the release with it
+    CHECK(!r.unfinished());
+    CHECK(chordText(r.down('A')) == "A");
+}

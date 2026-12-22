@@ -135,10 +135,16 @@ WM_QUERYENDSESSION, WM_POWERBROADCAST, SUSPEND, RESUME = 0x11, 0x218, 0x4, 0x12
 WM_HOTKEY, WM_DEVICECHANGE, DEVNODES_CHANGED = 0x312, 0x219, 0x7
 RIGHT, MIDDLE, LEFT = 0, 1, 2  # the keypad's own numbers
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.argtypes = user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
 STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
     102, 106, 109, 108, 140, 201, 202, 206
+STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
+    110, 111, 165, 170, 175, 176, 178, 179
+SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, IDOK, IDCANCEL = 300, 311, 314, 315, 1, 2
+WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
+TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
+CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = 0x147, 0x14E, 0x14F, 0x158, 1
 
 
 def windows(pid, name):
@@ -381,6 +387,201 @@ def keys_tests(app, started):
     check(app.run("--quit") == 0 and assigned() is False, "--quit gives them back after a copy that was killed")
 
 
+def page_tests(app, started):
+    """The "Keys and dial" page and its dialogs. Keys and focus are only said to be, by messages to the test copy."""
+    def assigned():
+        try:
+            with open(os.path.join(app.data, "keys.json"), encoding="utf-8") as f:
+                return json.load(f)["Assigned"]
+        except (OSError, ValueError):
+            return None
+
+    def done():
+        try:
+            with open(os.path.join(app.data, "actions.txt"), encoding="utf-8") as f:
+                return f.read().split("\n")[:-1]
+        except OSError:
+            return []
+
+    def press(key):
+        user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
+
+    def shows(ident):
+        return bool(user32.IsWindowVisible(window.item(ident)))
+
+    def turn_to(page):
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, page, 0)
+
+    def chosen(row):
+        return config_of(app)["Keys"][row]
+
+    def selected(row):
+        return user32.SendMessageW(window.item(KEY_ACTION + row), CB_GETCURSEL, 0, 0)
+
+    def choose(row, name):
+        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        if index < 0:
+            fail("there is no action called " + name)
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
+        return index
+
+    def details(what):
+        check(within(5, lambda: window.dialogs()[1]), what)
+        time.sleep(0.2)
+        return window.dialogs()[1][0]
+
+    def put(dialog, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(user32.GetDlgItem(dialog, ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def read(dialog, ident):
+        buffer = ctypes.create_unicode_buffer(1024)
+        user32.SendMessageW(user32.GetDlgItem(dialog, ident), WM_GETTEXT, 1024, ctypes.addressof(buffer))
+        return buffer.value
+
+    def push(dialog, ident):
+        user32.PostMessageW(user32.GetDlgItem(dialog, ident), BM_CLICK, 0, 0)
+
+    def gone():
+        return within(5, lambda: not window.dialogs()[1])
+
+    os.mkdir(app.data)
+    with open(os.path.join(app.data, "front.txt"), "w", encoding="utf-8") as f:
+        f.write("claude")
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    check(user32.SendMessageW(window.item(TABS), TCM_GETITEMCOUNT, 0, 0) == 2 and shows(PULSE)
+          and not shows(SUGGESTED), "the window opens on the first of two pages")
+    turn_to(1)
+    check(shows(SUGGESTED) and shows(KEY_ACTION) and not shows(PULSE) and not shows(CLAUDE_BUTTON)
+          and shows(STATUS) and shows(STARTUP), "the keys page takes the place of the lights page")
+    check(not user32.IsWindowEnabled(window.item(KEY_MORE)) and assigned() is None, "every control is its own at first")
+
+    window.click(SUGGESTED)
+    check(within(5, lambda: config_of(app).get("Keys")), "the suggested layout is stored")
+    check([chosen(row)["Action"] for row in ("Left", "Middle", "Right", "Press", "Turn")] ==
+          ["ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"], "as the design has it")
+    check(within(5, lambda: assigned() is True), "and its keys are lent")
+    check(user32.IsWindowEnabled(window.item(KEY_MORE + 1)), "dictation has details to give")
+
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    check(within(5, lambda: press(RIGHT) or window.text(KEY_HINT) == "That was the right key."),
+          "a key pressed while the page is in front is shown")
+    check(done() == [], "and its action is not done")
+    check(within(5, lambda: window.text(KEY_HINT).startswith("Press a key")), "it is shown for a moment only")
+    user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
+    check(within(5, lambda: press(RIGHT) or done()[:2] == ["down Esc", "up Esc"]), "with another app in front it acts")
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    time.sleep(0.3)
+    before = len(done())
+    press(RIGHT)
+    time.sleep(0.3)
+    check(len(done()) == before, "and not once the page is in front again")
+    turn_to(0)
+    check(within(5, lambda: press(RIGHT) or len(done()) > before), "it acts while the lights page is in front")
+    turn_to(1)
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    window.close()
+    before = len(done())
+    check(within(5, lambda: press(RIGHT) or len(done()) > before), "and once the window is closed")
+
+    window.open()
+    turn_to(1)
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list is stored")
+    # As the arrow keys, Enter and Esc do in the open list.
+    box = window.item(KEY_ACTION)
+    for key, action, what in ((0x1B, "copy", "leaving the open list with Esc changes nothing"),
+                              (0x0D, "paste", "Enter takes what is marked in it")):
+        user32.SendMessageW(box, CB_SHOWDROPDOWN, 1, 0)
+        user32.SendMessageW(box, WM_KEYDOWN, 0x28, 1)
+        time.sleep(0.8)
+        check(chosen("Left")["Action"] == "copy", "moving in the open list chooses nothing yet")
+        user32.SendMessageW(box, WM_KEYDOWN, key, 1)
+        check(within(3, lambda: chosen("Left")["Action"] == action), what)
+        time.sleep(0.3)
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "and it can be chosen back")
+    choose(3, "Keyboard: Enter")
+    check(within(5, lambda: "have not read" in window.text(KEY_WARNING)), "Enter comes with its warning")
+    old = selected(0)
+    choose(0, "Keyboard: A shortcut of your own")
+    dialog = details("an action that needs a shortcut asks for it")
+    push(dialog, IDCANCEL)
+    check(gone() and within(5, lambda: selected(0) == old) and chosen("Left")["Action"] == "copy",
+          "cancelling puts the old choice back")
+    choose(0, "Keyboard: A shortcut of your own")
+    dialog = details("it asks again")
+    box = user32.GetDlgItem(dialog, SHORTCUT)
+    user32.SendMessageW(box, WM_KEYDOWN, 0x11, 0x1D << 16 | 1)
+    user32.SendMessageW(box, WM_KEYDOWN, ord("K"), 0x25 << 16 | 1)
+    check(read(dialog, SHORTCUT) == "Ctrl+K", "what is pressed in the box is shown")
+    put(dialog, SHORTCUT, "no such key")
+    push(dialog, IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "not a shortcut" in read(dialog, DETAIL_PROBLEM), "what is no shortcut is refused")
+    put(dialog, SHORTCUT, "ctrl + esc")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Left") == {"Action": "shortcut", "Value": "Ctrl+Esc", "Value2": ""}),
+          "a shortcut that was typed is stored")
+
+    choose(4, "Keyboard: Two shortcuts of your own")
+    dialog = details("the dial's own shortcuts are asked for")
+    put(dialog, SHORTCUT, "Ctrl+Minus")
+    put(dialog, SHORTCUT + 1, "Ctrl+Plus")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Turn") ==
+                            {"Action": "shortcuts", "Value": "Ctrl+Minus", "Value2": "Ctrl+Plus"}), "both are stored")
+
+    choose(3, "Open: An app, file, folder or web page")
+    dialog = details("something to open is asked for")
+    put(dialog, TARGET, "javascript:x")
+    push(dialog, IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "https://" in read(dialog, DETAIL_PROBLEM), "another kind of address is refused")
+    put(dialog, TARGET, "https://example.com/")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Press")["Value"] == "https://example.com/"), "a web page is stored")
+
+    window.click(KEY_MORE + 1)
+    dialog = details("the details of dictation open")
+    check([read(dialog, SHORTCUT + i) for i in range(3)] == ["RightCtrl", "Ctrl+Shift+D", "Space"],
+          "with the three shortcuts")
+    put(dialog, SHORTCUT + 1, "Enter")
+    push(dialog, IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "Enter" in read(dialog, DETAIL_PROBLEM), "dictation refuses Enter")
+    put(dialog, SHORTCUT + 1, "Ctrl+Shift+M")
+    user32.SendMessageW(user32.GetDlgItem(dialog, WHERE), CB_SETCURSEL, 2, 0)
+    push(dialog, IDOK)
+    changed = {"Claude": "RightCtrl", "Codex": "Ctrl+Shift+M", "Terminal": "Space", "Where": "claude"}
+    check(gone() and within(5, lambda: chosen("Dictation") == changed), "and stores what was changed")
+
+    window.click(SUGGESTED)
+    check(within(5, lambda: chosen("Left")["Action"] == "ai-attention") and chosen("Dictation") == changed,
+          "the suggested layout keeps the dictation settings")
+    window.click(OWN_KEYS)
+    check(within(5, lambda: all(chosen(row)["Action"] == "own" for row in ("Left", "Middle", "Right", "Press", "Turn")))
+          and within(5, lambda: assigned() is False), "the user's own keys are brought back")
+    check(chosen("Dictation") == changed, "which keeps the dictation settings too")
+
+    keys = os.path.join(app.data, "keys.json")
+    os.remove(keys)
+    os.mkdir(keys)  # it can be neither read nor written now
+    window.click(SUGGESTED)
+    check(within(8, lambda: "keys.json" in window.text(PROBLEM)), "a problem with the keys is shown in the window")
+    window.click(OWN_KEYS)
+    os.rmdir(keys)
+    choose(0, "Keyboard: A shortcut of your own")
+    details("a question that is left open")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+    check(chosen("Left")["Action"] == "own", "and nothing was chosen")
+
+
 def main(exe):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
@@ -390,11 +591,13 @@ def main(exe):
         os.mkdir(os.path.join(root, "window"))
         os.mkdir(os.path.join(root, "power"))
         os.mkdir(os.path.join(root, "keys"))
+        os.mkdir(os.path.join(root, "page"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
             power_tests(App(exe, os.path.join(root, "power")), started)
             keys_tests(App(exe, os.path.join(root, "keys")), started)
+            page_tests(App(exe, os.path.join(root, "page")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

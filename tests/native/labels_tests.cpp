@@ -70,20 +70,68 @@ TEST(shown_text_takes_bytes_that_are_not_utf8_as_single_characters) {
 }
 
 TEST(window_problem_nothing) {
-    CHECK(window_problem_text("", std::nullopt, {}).empty());
+    CHECK(window_problem_text("", {}, {}).empty());
 }
 
 TEST(window_problem_lists_each_with_its_tool) {
-    CHECK(window_problem_text("The settings could not be saved.", "No FiiO KB1 found.",
+    CHECK(window_problem_text("The settings could not be saved.", {"No FiiO KB1 found."},
                               {{L"Claude Code", "a.json is bad."}, {L"Codex", "b.json is bad."}}) ==
           L"The settings could not be saved.\r\n\r\nNo FiiO KB1 found.\r\n\r\nClaude Code: a.json is bad."
           L"\r\n\r\nCodex: b.json is bad.");
 }
 
 TEST(window_problem_says_each_thing_once) {
-    CHECK(window_problem_text("a.json is bad.", std::nullopt, {{L"Claude Code", "a.json is bad."}}) ==
+    CHECK(window_problem_text("a.json is bad.", {}, {{L"Claude Code", "a.json is bad."}}) ==
           L"Claude Code: a.json is bad.");
-    CHECK(window_problem_text("Same.", "Same.", {}) == L"Same.");
+    CHECK(window_problem_text("Same.", {"Same."}, {}) == L"Same.");
+    CHECK(window_problem_text("", {"No keypad.", "No keypad.", "F19 is taken."}, {}) ==
+          L"No keypad.\r\n\r\nF19 is taken.");
+}
+
+TEST(action_text_has_the_group_first) {
+    CHECK(action_text(findAction("own", Kind::Key)) == L"Keep its own function");
+    CHECK(action_text(findAction("ai-stop", Kind::Key)) == L"AI: Stop");
+    CHECK(action_text(findAction("scroll", Kind::Turn)) == L"Keyboard: Scroll");
+}
+
+TEST(pressed_text_names_each_control) {
+    CHECK(pressed_text(0) == L"That was the right key.");
+    CHECK(pressed_text(1) == L"That was the middle key.");
+    CHECK(pressed_text(2) == L"That was the left key.");
+    CHECK(pressed_text(3) == L"That was the dial, pressed.");
+    CHECK(pressed_text(4) == L"That was the dial, turned left.");
+    CHECK(pressed_text(5) == L"That was the dial, turned right.");
+    CHECK(pressed_text(6).empty());
+}
+
+TEST(shortcut_problem_refuses_what_could_not_be_sent) {
+    CHECK(shortcut_problem("Ctrl+Shift+D", false).empty());
+    CHECK(shortcut_problem("Enter", false).empty());
+    for (const char *text : {"", "  ", "+", "Ctrl+", "F19", "hello"}) CHECK(!shortcut_problem(text, false).empty());
+    CHECK(shortcut_problem("RightCtrl", true).empty());
+    CHECK(!shortcut_problem("Ctrl+Enter", true).empty());
+}
+
+TEST(shortcut_warning_is_about_enter_only) {
+    CHECK(shortcut_warning("ctrl+enter") == L"Enter can approve something you have not read.");
+    CHECK(shortcut_warning("Ctrl+D").empty());
+    CHECK(shortcut_warning("nonsense").empty());
+}
+
+TEST(typed_target_loses_the_quotes_of_a_copied_path) {
+    CHECK(typed_target(L"  \"C:\\caf\u00E9 x\\a.exe\" ") == "C:\\caf\xC3\xA9 x\\a.exe");
+    CHECK(typed_target(L"https://example.com/") == "https://example.com/");
+    CHECK(typed_target(L"\"").size() == 1);
+    CHECK(typed_target(L" ").empty());
+}
+
+TEST(target_problem_takes_whole_paths_and_web_pages_only) {
+    for (const char *text : {"C:\\a b\\c.exe", "\\\\server\\share", "http://example.com", "HTTPS://example.com"})
+        CHECK(target_problem(text).empty());
+    for (const char *text : {"", "notepad", "www.example.com", "javascript:x", "file:///c:/x", "a\"b"})
+        CHECK(!target_problem(text).empty());
+    CHECK(target_problem("C:\\" + std::string(1997, 'x')).empty());
+    CHECK(!target_problem("C:\\" + std::string(1998, 'x')).empty());  // config.json would lose it
 }
 
 TEST(menu_text_doubles_ampersands) {

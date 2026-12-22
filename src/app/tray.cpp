@@ -61,12 +61,12 @@ void put(wchar_t (&to)[N], const std::wstring &text) {
 
 }  // namespace
 
-Tray::Tray(HINSTANCE instance, HWND owner, Engine &engine, Connections &connections,
+Tray::Tray(HINSTANCE instance, HWND owner, Engine &engine, Hands &hands, Connections &connections,
            const std::filesystem::path &folder, std::function<bool()> stop,
            std::function<void()> quit)
     : owner_(owner),
       taskbarCreated_(RegisterWindowMessageW(L"TaskbarCreated")),
-      model_(engine, connections, folder),
+      model_(engine, hands, connections, folder),
       window_(instance, model_, [this] { refresh(); }),
       stop_(std::move(stop)),
       quit_(std::move(quit)) {

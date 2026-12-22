@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <stdexcept>
 
 #include "core/text.h"
@@ -66,7 +67,7 @@ std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<s
     return text;
 }
 
-std::wstring window_problem_text(const std::string &action, const std::optional<std::string> &engine,
+std::wstring window_problem_text(const std::string &action, const std::vector<std::string> &problems,
                                  const std::vector<std::pair<std::wstring, std::string>> &tools) {
     const auto ofATool = [&](const std::string &message) {
         return std::ranges::any_of(tools, [&](const auto &tool) { return tool.second == message; });
@@ -77,7 +78,9 @@ std::wstring window_problem_text(const std::string &action, const std::optional<
         all += line;
     };
     if (!action.empty() && !ofATool(action)) add(shown_text(action));
-    if (engine && *engine != action && !ofATool(*engine)) add(shown_text(*engine));
+    for (auto problem = problems.begin(); problem != problems.end(); ++problem)
+        if (*problem != action && !ofATool(*problem) && std::find(problems.begin(), problem, *problem) == problem)
+            add(shown_text(*problem));
     for (const auto &[name, message] : tools) add(name + L": " + shown_text(message));
     return all;
 }
@@ -94,6 +97,60 @@ std::wstring menu_text(std::string_view problem) {
     }
     for (size_t at = text.find(L'&'); at != std::wstring::npos; at = text.find(L'&', at + 2)) text.insert(at, 1, L'&');
     return text;
+}
+
+std::wstring action_text(const Action &action) {
+    return *action.group ? std::wstring(action.group) + L": " + action.name : action.name;
+}
+
+std::wstring pressed_text(int key) {
+    constexpr const wchar_t *kNames[] = {L"right key",     L"middle key",        L"left key",
+                                         L"dial, pressed", L"dial, turned left", L"dial, turned right"};
+    if (key < 0 || key >= static_cast<int>(std::size(kNames))) return {};
+    return std::wstring(L"That was the ") + kNames[key] + L".";
+}
+
+namespace {
+
+bool hasEnter(std::string_view text) {
+    const auto chord = parseChord(text), enter = parseChord("Enter");
+    return chord && std::ranges::find(chord->keys, enter->keys[0]) != chord->keys.end();
+}
+
+}  // namespace
+
+std::wstring shortcut_problem(std::string_view text, bool forDictation) {
+    if (text.find_first_not_of(' ') == std::string_view::npos) return L"There is no shortcut yet.";
+    if (!parseChord(text))
+        return L"\"" + shown_text(text) + L"\" is not a shortcut Tapalight knows. Names are written as in "
+               L"Ctrl+Shift+D, RightCtrl, Tab, Esc or F5.";
+    if (forDictation && hasEnter(text))
+        return L"Dictation cannot use Enter: it could send the message, or approve something you have not read.";
+    return {};
+}
+
+std::wstring shortcut_warning(std::string_view text) {
+    return hasEnter(text) ? findAction("enter", Kind::Key).warning : L"";
+}
+
+std::string typed_target(std::wstring_view text) {
+    const auto trim = [&text] {
+        while (text.starts_with(L' ')) text.remove_prefix(1);
+        while (text.ends_with(L' ')) text.remove_suffix(1);
+    };
+    trim();
+    if (text.size() > 1 && text.starts_with(L'"') && text.ends_with(L'"')) {
+        text = text.substr(1, text.size() - 2);
+        trim();
+    }
+    return utf8(text);
+}
+
+std::wstring target_problem(std::string_view target) {
+    if (target.size() > kLongestText) return L"That is too long.";
+    if (!safeTarget(target))
+        return L"Give a whole path, such as C:\\Folder\\File.txt, or an address that begins with http:// or https://.";
+    return {};
 }
 
 }  // namespace tl

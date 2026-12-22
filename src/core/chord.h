@@ -19,4 +19,20 @@ std::optional<Chord> parseChord(std::string_view text);
 // The form parseChord reads. Empty if there is no key, or one that has no name.
 std::string chordText(const Chord &chord);
 
+// Makes a shortcut of the keys pressed in the settings window. Keys are virtual-key codes, those of modifiers with
+// their side (VK_RCONTROL). A modifier alone keeps its side; with another key either side will do.
+class ChordRecorder {
+public:
+    const Chord &down(uint16_t key);  // the shortcut so far
+    void up(uint16_t key);
+    // Only modifiers are down, so more may come.
+    bool unfinished() const { return !held_.empty() && !complete_; }
+    void reset() { *this = {}; }
+
+private:
+    std::vector<uint16_t> held_;  // modifiers
+    Chord chord_;
+    bool complete_ = false;
+};
+
 }  // namespace tl

@@ -112,4 +112,20 @@ std::string chordText(const Chord &chord) {
     return text;
 }
 
+const Chord &ChordRecorder::down(uint16_t key) {
+    const uint16_t kind = modifier(key);
+    if (kind) {
+        if (std::ranges::find(held_, kind, modifier) == held_.end()) held_.push_back(key);
+        chord_.keys = held_;
+    } else {
+        chord_.keys.clear();
+        for (const uint16_t held : held_) chord_.keys.push_back(modifier(held));
+        chord_.keys.push_back(key);
+    }
+    complete_ = !kind;
+    return chord_;
+}
+
+void ChordRecorder::up(uint16_t key) { std::erase(held_, key); }
+
 }  // namespace tl

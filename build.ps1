@@ -59,7 +59,7 @@ Assert-GuiProgram build\tapalight-hook.exe
 Invoke-Checked { windres --include-dir src\app src\app\app.rc -O coff -o build\app.res.o }
 $appSources = @('src\app', 'src\core', 'src\tools', 'src\actions' | ForEach-Object { Get-ChildItem $_ -Filter *.cpp } |
     ForEach-Object { Resolve-Path $_.FullName -Relative })
-Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe -lws2_32 -lhid -lsetupapi -lgdi32 -lcomdlg32 -ladvapi32 -lshell32 -lole32 -luuid }
+Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe -lws2_32 -lhid -lsetupapi -lgdi32 -lcomdlg32 -lcomctl32 -ladvapi32 -lshell32 -lole32 -luuid }
 Assert-GuiProgram build\Tapalight.exe
 Invoke-Checked { & build\tests.exe }
 if ($TestsOnly) { return }

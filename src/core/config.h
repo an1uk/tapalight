@@ -29,6 +29,8 @@ struct Keys {
 // What the window offers. No control does any of it until the user chooses it.
 Keys suggestedKeys();
 
+constexpr size_t kLongestText = 2000;  // bytes in one string of the keys: beyond any path or address
+
 struct Config {
     Looks looks;
     int clearMinutes = 2;  // "Finished" and "Failed" are cleared after this long, 1 to 60

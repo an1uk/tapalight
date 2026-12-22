@@ -17,7 +17,7 @@ public:
 
     // owner is a top-level window, so that it hears when Explorer has restarted. stop() restores the keypad,
     // and is false if it could not; quit() then ends the app.
-    Tray(HINSTANCE instance, HWND owner, Engine &engine, Connections &connections,
+    Tray(HINSTANCE instance, HWND owner, Engine &engine, Hands &hands, Connections &connections,
          const std::filesystem::path &data, std::function<bool()> stop, std::function<void()> quit);
     ~Tray() { close(); }
 

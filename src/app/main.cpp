@@ -293,7 +293,7 @@ int run(const Options &options, HINSTANCE instance) {
     Hands hands(options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine),
                 options.simulate ? simulatedGrabber(options.data) : hotkeys);
     Host host{engine.get(), &hands, nullptr, told.get()};
-    Tray tray(instance, window, *engine, connections, options.data, [&host] { return host.stop(); },
+    Tray tray(instance, window, *engine, hands, connections, options.data, [&host] { return host.stop(); },
               [window] { PostMessageW(window, kExit, 0, 0); });
     host.tray = &tray;
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));

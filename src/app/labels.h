@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "actions/action.h"
 #include "app/hid_port.h"
 #include "core/settings.h"
 #include "core/status.h"
@@ -20,11 +21,24 @@ std::wstring tool_row_text(Link link, std::string_view problem, std::optional<do
 std::wstring keypad_line_text(std::optional<Keypad> keypad, bool restoreOwed);
 // Cut to what a tray tooltip holds.
 std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<std::string> &problem);
-// Everything that is wrong now, for the window: what was just tried, the engine's problem, then each
-// tool's after its name. A message is listed once.
-std::wstring window_problem_text(const std::string &action, const std::optional<std::string> &engine,
+// Everything that is wrong now, for the window: what was just tried, what is wrong with the lights and keys, then
+// each tool's problem after its name. A message is listed once.
+std::wstring window_problem_text(const std::string &action, const std::vector<std::string> &problems,
                                  const std::vector<std::pair<std::wstring, std::string>> &tools);
 // A problem as one line of a menu: shortened in the middle, and with no & taken for a mnemonic.
 std::wstring menu_text(std::string_view problem);
+
+// An action as it is listed: its group first, as a drop-down list has no headings.
+std::wstring action_text(const Action &action);
+// Which control was pressed, 0 to 5 in the keypad's own order.
+std::wstring pressed_text(int key);
+// Why a typed or recorded shortcut cannot be used; empty if it can.
+std::wstring shortcut_problem(std::string_view text, bool forDictation);
+// What to know about one that can.
+std::wstring shortcut_warning(std::string_view text);
+// What was typed to be opened, without the quotes that Windows puts around a copied path.
+std::string typed_target(std::wstring_view text);
+// Why it cannot be opened; empty if it can. It need not be there now.
+std::wstring target_problem(std::string_view target);
 
 }  // namespace tl

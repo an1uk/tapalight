@@ -1,5 +1,6 @@
 #include "app/window.h"
 
+#include <commctrl.h>
 #include <commdlg.h>
 #include <initguid.h>  // so that PROPID_ACC_NAME is defined here
 #include <oleacc.h>
@@ -34,8 +35,9 @@ int minutesTyped(HWND dialog, int otherwise) {
 
 }  // namespace
 
-Model::Model(Engine &e, Connections &c, std::filesystem::path data)
-    : engine(e), connections(c), config(e.loadedConfig()), links(allTools().size()), data_(std::move(data)) {}
+Model::Model(Engine &e, Hands &h, Connections &c, std::filesystem::path data)
+    : engine(e), hands(h), connections(c), config(e.loadedConfig()), links(allTools().size()),
+      data_(std::move(data)) {}
 
 void Model::readLinks(ULONGLONG age) {
     const ULONGLONG now = GetTickCount64();
@@ -44,8 +46,15 @@ void Model::readLinks(ULONGLONG age) {
     for (size_t i = 0; i < links.size(); i++) links[i] = connections.linkState(*allTools()[i]);
 }
 
+std::vector<std::string> Model::problems(const Snapshot &snapshot) const {
+    std::vector<std::string> all;
+    for (const auto &problem : {snapshot.problem, snapshot.keysProblem, hands.problem()})
+        if (problem) all.push_back(*problem);
+    return all;
+}
+
 std::optional<std::string> Model::problem(const Snapshot &snapshot) const {
-    if (snapshot.problem) return snapshot.problem;
+    if (const auto all = problems(snapshot); !all.empty()) return all.front();
     for (const auto &[link, text] : links)
         if (link == Link::Problem) return text;
     return std::nullopt;
@@ -74,7 +83,8 @@ void Model::configChanged() {
 }
 
 SettingsWindow::SettingsWindow(HINSTANCE instance, Model &model, std::function<void()> changed)
-    : instance_(instance), model_(model), changed_(std::move(changed)) {}
+    : instance_(instance), model_(model), changed_(std::move(changed)),
+      keys_(instance, model, [this] { changedByUser(); }) {}
 
 void SettingsWindow::open() {
     if (dialog_) {
@@ -85,6 +95,9 @@ void SettingsWindow::open() {
         return;
     }
     model_.readLinks();
+    front_ = keysShown_ = false;
+    const INITCOMMONCONTROLSEX tabs{sizeof tabs, ICC_TAB_CLASSES};
+    InitCommonControlsEx(&tabs);
     if (!CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, proc,
                             reinterpret_cast<LPARAM>(this)))
         return;
@@ -97,6 +110,7 @@ void SettingsWindow::open() {
 void SettingsWindow::close() {
     if (!dialog_) return;
     commitMinutes();
+    keys_.closing();
     DestroyWindow(dialog_);
 }
 
@@ -128,14 +142,39 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_DRAWITEM:
             drawColour(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
             return TRUE;
+        case WM_NOTIFY:
+            if (const auto &note = *reinterpret_cast<const NMHDR *>(lParam);
+                note.idFrom == IDC_TABS && note.code == static_cast<UINT>(TCN_SELCHANGE))
+                showPage(TabCtrl_GetCurSel(note.hwndFrom) == 1);
+            return TRUE;
+        // The first says that this window has come to the front, though another of the app's may have been there
+        // before; the second that the whole app has come or gone, so a dialog of this window still counts.
+        case WM_ACTIVATE:
+        case WM_ACTIVATEAPP:
+            if (message == WM_ACTIVATEAPP) front_ = wParam != FALSE;
+            else if (LOWORD(wParam) != WA_INACTIVE) front_ = true;
+            watchKeys();
+            return FALSE;
+        case WM_SIZE:  // minimised, or back again
+            watchKeys();
+            return FALSE;
+        case WM_CTLCOLORSTATIC:
+            return reinterpret_cast<INT_PTR>(
+                keys_.colour(reinterpret_cast<HWND>(lParam), reinterpret_cast<HDC>(wParam)));
         case WM_TIMER:
             if (wParam == kMinutesTimer) commitMinutes();
+            else keys_.message(message, wParam);
+            return TRUE;
+        case KeysPage::kSeen:
+        case KeysPage::kListClosed:
+            keys_.message(message, wParam);
             return TRUE;
         case WM_DPICHANGED:
             loadIcons(HIWORD(wParam));
             return FALSE;  // the dialog still has to scale itself
         case WM_DESTROY:
-            nameTryButtons(false);
+            keys_.closed();
+            nameButtons(false);
             model_.actionProblem.clear();  // it was about something done in this window
             dialog_ = nullptr;
             for (HICON &icon : icons_) {
@@ -160,17 +199,20 @@ void SettingsWindow::loadIcons(UINT dpi) {
     }
 }
 
-void SettingsWindow::nameTryButtons(bool name) {
+void SettingsWindow::nameButtons(bool name) {
+    auto names = KeysPage::buttonNames();
+    for (size_t i = 0; i < std::size(kRows); i++)
+        names.emplace_back(IDC_TRY + static_cast<int>(i), L"Try " + status_text(kRows[i].first, false));
     IAccPropServices *services = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_IAccPropServices,
                                 reinterpret_cast<void **>(&services))))
-        return;  // they are then all called "Try"
-    for (size_t i = 0; i < std::size(kRows); i++) {
-        const HWND button = GetDlgItem(dialog_, IDC_TRY + static_cast<int>(i));
+        return;  // they are then called what they say
+    for (const auto &[id, text] : names) {
+        const HWND button = GetDlgItem(dialog_, id);
         const MSAAPROPID property = PROPID_ACC_NAME;
         if (name)
             services->SetHwndPropStr(button, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, property,
-                                     (L"Try " + status_text(kRows[i].first, false)).c_str());
+                                     text.c_str());
         else
             services->ClearHwndProps(button, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &property, 1);
     }
@@ -179,8 +221,18 @@ void SettingsWindow::nameTryButtons(bool name) {
 
 void SettingsWindow::build() {
     loadIcons(GetDpiForWindow(dialog_));
-    nameTryButtons(true);
+    nameButtons(true);
     addToolRows();
+    const HWND tabs = GetDlgItem(dialog_, IDC_TABS);
+    int at = 0;
+    for (const wchar_t *name : {L"Status lights", L"Keys and dial"}) {
+        TCITEMW tab{};
+        tab.mask = TCIF_TEXT;
+        tab.pszText = const_cast<wchar_t *>(name);  // which it only reads
+        TabCtrl_InsertItem(tabs, at++, &tab);
+    }
+    keys_.build(dialog_);
+    showPage(false);
     SendDlgItemMessageW(dialog_, IDC_MINUTES, EM_SETLIMITTEXT, 2, 0);
     fill();
 
@@ -193,6 +245,19 @@ void SettingsWindow::build() {
     SetWindowPos(dialog_, nullptr, (area.left + area.right - (window.right - window.left)) / 2,
                  (area.top + area.bottom - (window.bottom - window.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 }
+
+void SettingsWindow::showPage(bool keys) {
+    keysShown_ = keys;
+    for (HWND child = GetWindow(dialog_, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        const int id = GetDlgCtrlID(child);
+        const bool onBoth = id == IDC_KEYPAD || id == IDC_STATUS || id == IDC_TABS || id == IDC_PROBLEM ||
+                            id == IDC_STARTUP || id == IDCANCEL;
+        if (!onBoth) ShowWindow(child, (id >= IDC_KEYS && id < IDC_KEYS_END) == keys ? SW_SHOWNA : SW_HIDE);
+    }
+    watchKeys();
+}
+
+void SettingsWindow::watchKeys() { keys_.watch(dialog_ && keysShown_ && front_ && !IsIconic(dialog_)); }
 
 void SettingsWindow::addToolRows() {
     const auto pixels = [this](int x, int y, int width, int height) {
@@ -217,7 +282,7 @@ void SettingsWindow::addToolRows() {
     const HWND lights = GetDlgItem(dialog_, IDC_LIGHTS);
     for (HWND child = lights; child; child = GetWindow(child, GW_HWNDNEXT)) below.push_back(child);
 
-    int y = 33;  // in dialog units
+    int y = 47;  // in dialog units
     for (size_t i = 0; i < allTools().size(); i++) {
         const Tool &tool = *allTools()[i];
         add(L"Static", tool.name, SS_NOPREFIX, toolId(i, kName), pixels(11, y + 3, 52, 9));
@@ -231,7 +296,7 @@ void SettingsWindow::addToolRows() {
         }
     }
 
-    const int down = pixels(0, y + 4 - 36, 0, 0).top;  // 36 is where "Lights" was laid out
+    const int down = pixels(0, y + 4 - 50, 0, 0).top;  // 50 is where "Lights" was laid out
     for (const HWND child : below) {
         RECT r{};
         GetWindowRect(child, &r);
@@ -289,7 +354,7 @@ void SettingsWindow::refresh(const Snapshot &snapshot) {
     std::vector<std::pair<std::wstring, std::string>> wrong;
     for (size_t i = 0; i < allTools().size(); i++)
         if (model_.links[i].first == Link::Problem) wrong.emplace_back(allTools()[i]->name, model_.links[i].second);
-    showProblems(window_problem_text(model_.actionProblem, snapshot.problem, wrong));
+    showProblems(window_problem_text(model_.actionProblem, model_.problems(snapshot), wrong));
 }
 
 void SettingsWindow::showProblems(const std::wstring &text) {
@@ -327,7 +392,7 @@ void SettingsWindow::command(int id, int code) {
         }
         return;
     }
-    if (code != BN_CLICKED) return;
+    if (keys_.command(id, code) || code != BN_CLICKED) return;
 
     // Enter on a checkbox or a colour arrives as IDOK: press what has the focus.
     if (id == IDOK) {

@@ -1,6 +1,8 @@
 // The program's resources: its icon, its manifest (1 is the program's own, 24 the type RT_MANIFEST) and
-// the settings window. The window's rows for the AI tools are added when it opens, one for each tool.
+// the settings window with its dialogs. The window's rows for the AI tools are added when it opens, one for
+// each tool.
 #include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 
 IDI_APP ICON "tapalight.ico"
@@ -12,26 +14,110 @@ IDI_APP ICON "tapalight.ico"
     AUTOCHECKBOX "pulse", IDC_PULSE + n, 107, y + 2, 36, 10 \
     PUSHBUTTON "Try", IDC_TRY + n, 153, y, 40, 14
 
-IDD_SETTINGS DIALOGEX 0, 0, 260, 195
+// The name stands before the list, so that screen readers give it to the list. The number after the list is its
+// height when it is open.
+#define KEY_ROW(n, y, name) \
+    LTEXT name, IDC_KEYNAME + n, 7, y + 1, 48, 11, SS_CENTERIMAGE \
+    COMBOBOX IDC_KEYACTION + n, 57, y, 168, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP \
+    PUSHBUTTON "...", IDC_KEYMORE + n, 229, y, 24, 13
+
+#define DETAILS_STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+#define SHORTCUT_ROW(n, y, name) \
+    LTEXT name, -1, 7, y + 2, 66, 9 \
+    EDITTEXT IDC_SHORTCUT + n, 75, y, 158, 13, ES_AUTOHSCROLL
+#define PRESS_IT "Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead."
+
+IDD_SETTINGS DIALOGEX 0, 0, 260, 209
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Tapalight"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "", IDC_KEYPAD, 7, 7, 160, 9, SS_NOPREFIX
     RTEXT "", IDC_STATUS, 170, 7, 83, 9, SS_NOPREFIX
-    LTEXT "AI tools", IDC_TOOLS, 7, 22, 100, 9
+    // Only the tabs themselves: the pages are laid out under them, and the one not chosen is hidden.
+    CONTROL "Pages", IDC_TABS, WC_TABCONTROLA, WS_TABSTOP, 7, 20, 246, 13
 
-    LTEXT "Lights", IDC_LIGHTS, 7, 36, 100, 9
-    LOOK_ROW(0, 47, "Working", "Working colour")
-    LOOK_ROW(1, 64, "Needs you", "Needs you colour")
-    LOOK_ROW(2, 81, "Finished", "Finished colour")
-    LOOK_ROW(3, 98, "Failed", "Failed colour")
-    LTEXT "Clear ""Finished"" after", IDC_CLEARLABEL, 11, 118, 76, 9
-    EDITTEXT IDC_MINUTES, 89, 116, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT "minutes", IDC_MINUTESLABEL, 113, 118, 36, 9
-    PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 115, 54, 14
+    KEY_ROW(0, 39, "Left key")
+    KEY_ROW(1, 56, "Middle key")
+    KEY_ROW(2, 73, "Right key")
+    KEY_ROW(3, 90, "Dial press")
+    KEY_ROW(4, 107, "Dial turn")
+    LTEXT "", IDC_KEYWARNING, 57, 122, 196, 9
+    LTEXT "", IDC_KEYHINT, 7, 134, 246, 9
+    LTEXT "Changes are temporary: quitting Tapalight brings your own keys back. Quit Tapalight before using a keypad configurator. F19 to F24 are taken from every keyboard while in use.", \
+        IDC_KEYNOTE, 7, 146, 246, 26
+    PUSHBUTTON "Use suggested layout", IDC_SUGGESTED, 7, 174, 90, 14
+    PUSHBUTTON "Bring back my own keys", IDC_OWNKEYS, 153, 174, 100, 14
+
+    LTEXT "AI tools", IDC_TOOLS, 7, 36, 100, 9
+
+    LTEXT "Lights", IDC_LIGHTS, 7, 50, 100, 9
+    LOOK_ROW(0, 61, "Working", "Working colour")
+    LOOK_ROW(1, 78, "Needs you", "Needs you colour")
+    LOOK_ROW(2, 95, "Finished", "Finished colour")
+    LOOK_ROW(3, 112, "Failed", "Failed colour")
+    LTEXT "Clear ""Finished"" after", IDC_CLEARLABEL, 11, 132, 76, 9
+    EDITTEXT IDC_MINUTES, 89, 130, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "minutes", IDC_MINUTESLABEL, 113, 132, 36, 9
+    PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 129, 54, 14
     // Everything that is wrong, scrollable; hidden while nothing is.
-    EDITTEXT IDC_PROBLEM, 7, 134, 246, 36, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
-    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 177, 110, 10
-    PUSHBUTTON "Close", IDCANCEL, 199, 175, 54, 14
+    EDITTEXT IDC_PROBLEM, 7, 148, 246, 36, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
+    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 191, 110, 10
+    PUSHBUTTON "Close", IDCANCEL, 199, 189, 54, 14
+END
+
+IDD_SHORTCUT DIALOGEX 10, 30, 240, 112
+STYLE DETAILS_STYLE
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT PRESS_IT, -1, 7, 7, 226, 18
+    SHORTCUT_ROW(0, 29, "Shortcut")
+    AUTOCHECKBOX "Type the name instead", IDC_TYPE, 75, 46, 120, 10
+    LTEXT "", IDC_DETAILPROBLEM, 7, 61, 226, 27, SS_NOPREFIX
+    DEFPUSHBUTTON "OK", IDOK, 129, 91, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 183, 91, 50, 14
+END
+
+IDD_TWOSHORTCUTS DIALOGEX 10, 30, 240, 129
+STYLE DETAILS_STYLE
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT PRESS_IT, -1, 7, 7, 226, 18
+    SHORTCUT_ROW(0, 29, "Turned left")
+    SHORTCUT_ROW(1, 46, "Turned right")
+    AUTOCHECKBOX "Type the names instead", IDC_TYPE, 75, 63, 120, 10
+    LTEXT "", IDC_DETAILPROBLEM, 7, 78, 226, 27, SS_NOPREFIX
+    DEFPUSHBUTTON "OK", IDOK, 129, 108, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 183, 108, 50, 14
+END
+
+IDD_TARGET DIALOGEX 10, 30, 240, 95
+STYLE DETAILS_STYLE
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "App, file, folder or web address (http or https)", -1, 7, 7, 226, 9
+    EDITTEXT IDC_TARGET, 7, 18, 226, 13, ES_AUTOHSCROLL
+    PUSHBUTTON "Choose a file...", IDC_PICKFILE, 7, 35, 66, 14
+    PUSHBUTTON "Choose a folder...", IDC_PICKFOLDER, 77, 35, 70, 14
+    LTEXT "", IDC_DETAILPROBLEM, 7, 53, 226, 18, SS_NOPREFIX
+    DEFPUSHBUTTON "OK", IDOK, 129, 74, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 183, 74, 50, 14
+END
+
+IDD_DICTATION DIALOGEX 10, 30, 240, 200
+STYLE DETAILS_STYLE
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "The dictation shortcut of each app. Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead.", -1, 7, 7, 226, 27
+    SHORTCUT_ROW(0, 38, "Claude")
+    SHORTCUT_ROW(1, 55, "Codex")
+    SHORTCUT_ROW(2, 72, "Terminal")
+    AUTOCHECKBOX "Type the names instead", IDC_TYPE, 75, 89, 120, 10
+    LTEXT "With none of them in front", -1, 7, 105, 100, 9
+    COMBOBOX IDC_WHERE, 109, 103, 124, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Claude: turn on ""Dictate anywhere"" in Claude's desktop settings. Codex: do not give its system-wide dictation the same key as Claude's. Terminal: turn on /voice in Claude Code.", \
+        -1, 7, 121, 226, 27
+    LTEXT "", IDC_DETAILPROBLEM, 7, 152, 226, 18, SS_NOPREFIX
+    DEFPUSHBUTTON "OK", IDOK, 129, 179, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 183, 179, 50, 14
 END
