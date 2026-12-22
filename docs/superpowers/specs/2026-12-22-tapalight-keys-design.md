@@ -170,3 +170,24 @@ opened through an interface, so that tests record what would happen and nothing 
 ## Not verified
 That an unsaved assignment works and reverts on this keypad. That the apps accept keys sent by another program.
 That the message box has the focus after going to a session. `claude://code/needs-input`.
+
+## Addition, 0.3.1: a window for many AI tools, and About
+The owner asked on 2026-12-22 for the settings window to follow the modularity of the AI tools ("potentially 20
+could be used at the same time, although more likely just a few"), and for an About button with links to the
+GitHub repository and to ko-fi.com/an1uk, the latter also as a button in the README. The rest is the author's
+**(call)**.
+
+- **Everything about one AI tool is in its file in `src/tools`**, now also: the program names of its desktop app,
+  how to start it, its links (a session, one that is waiting, a new one), its dictation shortcut and whether
+  that is held or tapped, and its dictation key in a terminal. Nothing in `src/actions`, `src/app` or `src/core`
+  names a tool. A tool may leave out any of it, and the window then does not offer it.
+- **The list of tools** has a fixed height and scrolls: tool, state, and a Connect or Disconnect button for each.
+  Connected tools come first, then by name; the order is set when the window opens, so that nothing moves under
+  the pointer. With few tools the list is only as high as they need. What a tool cannot report is told in its row.
+- **Actions** do not grow with the tools: "Open an AI app" and "New AI session" ask which one. The ids of 0.3.0
+  (`ai-claude`, `ai-codex`, `ai-new-claude`, `ai-new-codex`) are read as these.
+- **The dictation dialog** has one list of apps and the shortcut of the one chosen. The settings of 0.3.0 are kept.
+- **Problems** are listed by tool in the box that already scrolls.
+- **About** shows the name, version, what it is in a line, the licence, and the two links. They open in the
+  browser. The version is written in one file that the app and the installer both take.
+- A test build with 20 tools, made by exchanging the list of tools, checks all of this. It is never shipped.
