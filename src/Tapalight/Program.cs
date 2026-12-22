@@ -9,7 +9,7 @@ internal static class Program
     private const int DefaultPort = 47652;
 
     /// <summary>
-    /// Options: --quit and --disconnect-all (used by the installer), and for testing
+    /// Options: --quit and --disconnect-all (used by the installer), --probe (read-only keypad check), and for testing
     /// --simulate (no keypad) and --port N.
     /// </summary>
     [STAThread]
@@ -25,6 +25,7 @@ internal static class Program
         var simulated = new SimulatedPort();
         Func<ILedPort> connect = simulate ? () => simulated : HidPort.Open;
 
+        if (args.Contains("--probe")) return Probe(data);
         if (args.Contains("--quit")) return Quit(data, connect);
         if (args.Contains("--disconnect-all")) return DisconnectAll(data);
 
@@ -66,6 +67,26 @@ internal static class Program
         }
         var lights = new KeypadLights(new LightingStore(Path.Combine(data, "lighting.json")));
         return new Controller(new StatusBoard(), lights, connect).Restore() ? 0 : 2;
+    }
+
+    /// <summary>Read-only hardware check: writes what it found to probe.txt. Sends no lighting writes.</summary>
+    private static int Probe(string data)
+    {
+        var lines = new List<string>();
+        var ok = false;
+        try
+        {
+            using var port = HidPort.Open();
+            for (var i = 0; i < Packets.LedCount; i++) lines.Add($"LED {i}: {Convert.ToHexString(port.Read(i))}");
+            ok = true;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException)
+        {
+            lines.Add(e.Message);
+        }
+        Directory.CreateDirectory(data);
+        File.WriteAllLines(Path.Combine(data, "probe.txt"), lines);
+        return ok ? 0 : 1;
     }
 
     /// <summary>1 if a settings file could not be changed; the reason is left in last-error.txt.</summary>
