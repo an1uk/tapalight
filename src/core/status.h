@@ -27,12 +27,23 @@ struct Event {
 // Nothing for anything that is not a usable message. Never throws, short of running out of memory.
 std::optional<Event> parseEvent(std::string_view datagram);
 
+// A session that has something to show.
+struct SessionInfo {
+    std::string tool, session;
+    Status status;
+    double seen;  // when it was last heard from
+};
+
 class StatusBoard {
 public:
     void forget(std::string_view tool);
     void handle(const Event &e, double now);
     Status sessionStatus(std::string_view tool, std::string_view session, double now) const;
     Status display(double now) const;
+    // Every session that is not Idle: the most urgent first, then the one seen last.
+    std::vector<SessionInfo> sessions(double now) const;
+    // Every "done" or "failed" there is counts as seen from now on.
+    void clearFinished(double now);
     // How long "done" or "failed" is shown before it counts as seen. One already seen stays seen.
     void setDoneTimeout(double seconds, double now);
 

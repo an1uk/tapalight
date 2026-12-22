@@ -343,7 +343,8 @@ void SettingsWindow::command(int id, int code) {
     if (id == IDCANCEL) {
         close();
     } else if (id == IDC_DEFAULTS) {
-        config = Config{};
+        config.looks = Looks{};  // the keys are not this button's
+        config.clearMinutes = Config{}.clearMinutes;
         model_.configChanged();
         fill();
         changedByUser();

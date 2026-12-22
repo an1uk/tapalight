@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 
 #include "check.h"
@@ -344,4 +345,68 @@ TEST(only_the_500_most_recently_seen_forks_are_remembered) {
     CHECK(m.sessionStatus("codex", "f1", t) == Status::Idle);
     send("UserPromptSubmit", "f0");  // forgotten
     CHECK(m.sessionStatus("codex", "f0", t) == Status::Running);
+}
+
+TEST(sessions_are_listed_most_urgent_first_then_latest_seen) {
+    StatusBoard m;
+    CHECK(m.sessions(0).empty());
+    m.handle(Prompt("t1", "asks"), 1);
+    m.handle(Ask("t1", "asks"), 2);
+    m.handle(Prompt("t1", "done"), 3);
+    m.handle(E("Stop", {.session = "done"}), 4);
+    m.handle(Prompt("t1", "failed"), 5);
+    m.handle(E("StopFailure", {.session = "failed"}), 6);
+    m.handle(Prompt("t1", "runs"), 7);
+    m.handle(Codex("UserPromptSubmit"), 8);
+    m.handle(Prompt("t1", "stopped"), 9);
+    m.handle(E("Interrupt", {.session = "stopped"}), 10);
+    m.handle(Prompt("t1", "asks later"), 11);
+    m.handle(Ask("t1", "asks later"), 12);
+
+    const auto listed = m.sessions(13);
+    const struct {
+        const char *tool, *session;
+        Status status;
+        double seen;
+    } expected[] = {{"claude", "asks later", Status::Attention, 12}, {"claude", "asks", Status::Attention, 2},
+                    {"claude", "failed", Status::Failed, 6},         {"claude", "done", Status::Done, 4},
+                    {"codex", "h", Status::Running, 8},              {"claude", "runs", Status::Running, 7}};
+    REQUIRE(listed.size() == std::size(expected));
+    for (size_t i = 0; i < listed.size(); i++) {
+        CHECK(listed[i].tool == expected[i].tool);
+        CHECK(listed[i].session == expected[i].session);
+        CHECK(listed[i].status == expected[i].status);
+        CHECK(listed[i].seen == expected[i].seen);
+    }
+    CHECK(m.sessions(6 + 121).size() == 4);  // the finished ones have timed out
+}
+
+TEST(a_hidden_helper_fork_is_not_listed_until_it_proves_real) {
+    Board b;
+    b.Feed({Codex("SessionStart", "t1", "fork"), Codex("UserPromptSubmit")});
+    CHECK(b.m.sessions(b.t).empty());
+    b.Feed({Codex("PermissionRequest", "t1", nullptr, "Bash")});
+    REQUIRE(b.m.sessions(b.t).size() == 1);
+    CHECK(b.m.sessions(b.t)[0].status == Status::Attention);
+}
+
+TEST(clearing_the_finished_leaves_what_runs_or_asks) {
+    Board b;
+    b.Feed({Prompt("t1", "asks"), Ask("t1", "asks"), Prompt("t1", "runs"), Prompt("t1", "done"),
+            E("Stop", {.session = "done"}), Prompt("t1", "failed"), E("StopFailure", {.session = "failed"})});
+    b.m.clearFinished(b.t);
+    CHECK(b.m.sessionStatus("claude", "asks", b.t) == Status::Attention);
+    CHECK(b.m.sessionStatus("claude", "runs", b.t) == Status::Running);
+    CHECK(b.m.sessionStatus("claude", "done", b.t) == Status::Idle);
+    CHECK(b.m.sessionStatus("claude", "failed", b.t) == Status::Idle);
+    CHECK(b.m.sessions(b.t).size() == 2);
+
+    // Seen for good, even if the time is raised; the next turn is shown again.
+    b.m.setDoneTimeout(600, b.t);
+    CHECK(b.m.sessionStatus("claude", "done", b.t) == Status::Idle);
+    b.Feed({Prompt("t2", "done"), E("Stop", {.session = "done", .turn = "t2"})});
+    CHECK(b.m.sessionStatus("claude", "done", b.t) == Status::Done);
+    // One that was running when the others were cleared still shows its end.
+    b.Feed({E("Stop", {.session = "runs"})});
+    CHECK(b.m.sessionStatus("claude", "runs", b.t) == Status::Done);
 }

@@ -12,7 +12,8 @@ namespace {
 
 bool same(const Config &a, const Config &b) {
     return a.clearMinutes == b.clearMinutes && a.looks.running == b.looks.running &&
-           a.looks.attention == b.looks.attention && a.looks.done == b.looks.done && a.looks.failed == b.looks.failed;
+           a.looks.attention == b.looks.attention && a.looks.done == b.looks.done && a.looks.failed == b.looks.failed &&
+           a.keys == b.keys;
 }
 
 Config load(const std::string &text) {
@@ -37,6 +38,92 @@ TEST(round_trip) {
     CHECK(text.find("\"Running\": {\n      \"Colour\": \"0000FF\",\n      \"Pulse\": false\n    }") != std::string::npos);
     CHECK(text.find("\"Attention\": {\n      \"Colour\": \"FF8000\",\n      \"Pulse\": true\n    }") != std::string::npos);
     CHECK(text.find("\"Done\"") < text.find("\"Failed\""));
+}
+
+TEST(keys_round_trip_and_nothing_is_assigned_by_default) {
+    TempDir dir;
+    saveConfig(dir.path, Config{});
+    CHECK(loadConfig(dir.path).keys == Keys{});
+    for (const Binding &binding : {Keys{}.left, Keys{}.middle, Keys{}.right, Keys{}.press, Keys{}.turn})
+        CHECK(binding == Binding{"own", "", ""});
+
+    Config config;
+    config.keys.left = {"open", "C:\\Users\\Zo\xC3\xAB\\\xE6\x9B\xB8\xE9\xA1\x9E \xF0\x9F\x8E\xB5\\\"notes\".txt", ""};
+    config.keys.middle = {"ai-dictate", "", ""};
+    config.keys.right = {"shortcut", "Ctrl+Shift+D", ""};
+    config.keys.press = {"from-a-later-version", "kept", "too"};  // an id this version does not know
+    config.keys.turn = {"shortcuts", "Ctrl+Left", "Ctrl+Right"};
+    config.keys.dictation = {"F9", "Ctrl+Alt+M", "Ctrl+Space", "last"};
+    saveConfig(dir.path, config);
+    CHECK(same(loadConfig(dir.path), config));
+
+    const std::string text = get(dir.path / L"config.json");
+    CHECK(text.find("\"Middle\": {\n      \"Action\": \"ai-dictate\",\n      \"Value\": \"\",\n      \"Value2\": \"\"\n    }") !=
+          std::string::npos);
+    CHECK(text.find("\"Dictation\": {\n      \"Claude\": \"F9\",\n      \"Codex\": \"Ctrl+Alt+M\",\n"
+                    "      \"Terminal\": \"Ctrl+Space\",\n      \"Where\": \"last\"\n    }") != std::string::npos);
+}
+
+TEST(a_config_file_of_0_2_0_leaves_every_control_its_own_function) {
+    const Config config = load("{\"ClearMinutes\":9,\"Looks\":{\"Running\":{\"Colour\":\"010203\",\"Pulse\":true}}}");
+    CHECK(config.clearMinutes == 9);
+    CHECK(config.looks.running == Look{2, 1, 2, 3});
+    CHECK(config.keys == Keys{});
+    CHECK(config.keys.dictation == Dictation{"RightCtrl", "Ctrl+Shift+D", "Space", "attention"});
+}
+
+TEST(a_bad_member_of_the_keys_takes_its_default_alone) {
+    for (const char *keys : {"[]", "null", "\"own\"", "7", "{}"})
+        CHECK(load(std::string("{\"Keys\":") + keys + "}").keys == Keys{});
+
+    for (const char *bad : {"5", "null", "true", "[\"open\"]", "{\"Action\":\"open\"}"}) {
+        const std::string b = bad;
+        const Keys keys = load("{\"Keys\":{\"Left\":{\"Action\":" + b + ",\"Value\":\"v\",\"Value2\":\"w\"}," +
+                               "\"Middle\":{\"Action\":\"open\",\"Value\":" + b + ",\"Value2\":\"w\"}," +
+                               "\"Right\":{\"Action\":\"open\",\"Value\":\"v\",\"Value2\":" + b + "}," +
+                               "\"Turn\":{\"Action\":\"scroll\"}," +
+                               "\"Dictation\":{\"Claude\":" + b + ",\"Codex\":\"F9\",\"Terminal\":" + b +
+                               ",\"Where\":" + b + "}}}").keys;
+        CHECK(keys.left == Binding{"own", "v", "w"});
+        CHECK(keys.middle == Binding{"open", "", "w"});
+        CHECK(keys.right == Binding{"open", "v", ""});
+        CHECK(keys.press == Binding{});  // not there at all
+        CHECK(keys.turn == Binding{"scroll", "", ""});
+        CHECK(keys.dictation == Dictation{"RightCtrl", "F9", "Space", "attention"});
+    }
+    const Keys keys = load("{\"Keys\":{\"Left\":\"open\",\"Right\":{\"Action\":\"open\"},\"Dictation\":[]}}").keys;
+    CHECK(keys.left == Binding{});
+    CHECK(keys.right.action == "open");
+    CHECK(keys.dictation == Dictation{});
+}
+
+TEST(dictation_goes_only_to_a_place_there_is) {
+    const auto where = [](const std::string &value) {
+        return load("{\"Keys\":{\"Dictation\":{\"Where\":\"" + value + "\"}}}").keys.dictation.where;
+    };
+    for (const char *known : {"attention", "last", "claude", "codex"}) CHECK(where(known) == known);
+    for (const char *unknown : {"", "Claude", "elsewhere"}) CHECK(where(unknown) == "attention");
+}
+
+TEST(a_string_of_the_keys_longer_than_2000_bytes_reads_as_absent) {
+    const std::string most(2000, 'x'), over(2001, 'x');
+    const auto keys = [](const std::string &text) {
+        return load("{\"Keys\":{\"Left\":{\"Action\":\"" + text + "\",\"Value\":\"" + text + "\",\"Value2\":\"" + text +
+                    "\"},\"Dictation\":{\"Codex\":\"" + text + "\"}}}").keys;
+    };
+    CHECK(keys(most).left == Binding{most, most, most});
+    CHECK(keys(most).dictation.codex == most);
+    CHECK(keys(over) == Keys{});
+}
+
+TEST(the_suggested_layout) {
+    const Keys keys = suggestedKeys();
+    CHECK(keys.left == Binding{"ai-attention", "", ""});
+    CHECK(keys.middle == Binding{"ai-dictate", "", ""});
+    CHECK(keys.right == Binding{"ai-stop", "", ""});
+    CHECK(keys.press == Binding{"media-mute", "", ""});
+    CHECK(keys.turn == Binding{"volume", "", ""});
+    CHECK(keys.dictation == Dictation{});
 }
 
 TEST(missing_file_gives_defaults) {

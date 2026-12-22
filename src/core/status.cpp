@@ -211,4 +211,20 @@ Status StatusBoard::display(double now) const {
     return highest;
 }
 
+std::vector<SessionInfo> StatusBoard::sessions(double now) const {
+    std::vector<SessionInfo> all;
+    for (const auto &[key, session] : sessions_)
+        if (const Status status = visible(session, now); status != Status::Idle)
+            all.push_back({key.first, key.second, status, session.seen});
+    std::stable_sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) {
+        return a.status != b.status ? a.status > b.status : a.seen > b.seen;
+    });
+    return all;
+}
+
+void StatusBoard::clearFinished(double) {
+    for (auto &[key, s] : sessions_)
+        if (s.state == Status::Done || s.state == Status::Failed) s.expired = true;
+}
+
 }  // namespace tl

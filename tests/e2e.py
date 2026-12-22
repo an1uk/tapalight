@@ -133,7 +133,8 @@ WM_QUERYENDSESSION, WM_POWERBROADCAST, SUSPEND, RESUME = 0x11, 0x218, 0x4, 0x12
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
-STATUS, MINUTES, PROBLEM, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = 102, 106, 109, 140, 201, 202, 206
+STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
+    102, 106, 109, 108, 140, 201, 202, 206
 
 
 def windows(pid, name):
@@ -190,15 +191,24 @@ class Window:
         user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
 
 
-def minutes(app):
+def config_of(app):
     try:
         with open(os.path.join(app.data, "config.json"), encoding="utf-8") as f:
-            return json.load(f)["ClearMinutes"]
+            return json.load(f)
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def minutes(app):
+    return config_of(app).get("ClearMinutes")
 
 
 def window_tests(app, started):
+    # An action that no version knows, so nothing is done with it.
+    chosen = {"Action": "e2e-unknown", "Value": "kept", "Value2": ""}
+    os.mkdir(app.data)
+    with open(os.path.join(app.data, "config.json"), "w", encoding="utf-8") as f:
+        json.dump({"Keys": {"Left": chosen}}, f)
     process = app.start()
     started.append(process)
     window = Window(process)
@@ -226,6 +236,13 @@ def window_tests(app, started):
     window.type(MINUTES, "7")
     window.close()
     check(within(3, lambda: minutes(app) == 7), "closing stores what was just typed")
+
+    # The Defaults button is about the lights: what the user chose for the keys stays.
+    window.open()
+    window.click(DEFAULTS)
+    check(within(3, lambda: minutes(app) == 2), "Defaults brings the lights' own settings back")
+    check(config_of(app)["Keys"]["Left"] == chosen, "and leaves the keys as the user set them")
+    window.close()
 
     # What the user just tried and could not do is shown until the window closes.
     config = os.path.join(app.data, "config.json")
