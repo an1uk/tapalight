@@ -182,3 +182,15 @@ TEST(the_simulated_keypad_behaves_like_the_real_one) {
     CHECK_THROWS(port.read(0), PortError);
     CHECK(port.read(0)[0] == 1);
 }
+
+// The literal packets below are what src/Tapalight.Core/Packets.cs produces for the same requests.
+TEST(packets_are_byte_for_byte_those_of_the_csharp) {
+    CHECK(readInfoPacket() == Packet{0x21, 0x92, 0x25, 0x92, 0x04, 0x00, 0x00, 0x00});
+    CHECK(readLedPacket(2) == Packet{0x21, 0x92, 0x36, 0x94, 0x04, 0x00, 0x11, 0x02});
+    const Record original = sample(1);
+    CHECK(writeLedPacket(1, paint(original, *Looks{}.of(Status::Attention)), original) ==
+          Packet{0x21, 0x92, 0x13, 0xC1, 0x3C, 0x00, 0x11, 0x01,                          // header
+                 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,                          // the record
+                 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
+                 0x02, 0x00, 0x64, 0x64, 0xFF, 0x80, 0x00, 0x00});
+}
