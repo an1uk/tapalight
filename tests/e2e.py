@@ -122,6 +122,29 @@ class App:
         records = [bytes.fromhex(r) for r in (state.get("Written") or [[]])[0]]
         return any(r[0x10] == look[0] and r[0x14:0x17].hex().upper() == look[1] for r in records)
 
+    def write(self, name, text):
+        with open(os.path.join(self.data, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def keys(self):
+        try:
+            with open(os.path.join(self.data, "keys.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):  # not there yet, or being replaced
+            return {}
+
+    def assigned(self):
+        """Whether keys are said to be lent; None if they never were."""
+        return self.keys().get("Assigned")
+
+    def done(self):
+        """What the pressed keys would have done."""
+        try:
+            with open(os.path.join(self.data, "actions.txt"), encoding="utf-8") as f:
+                return f.read().split("\n")[:-1]
+        except OSError:
+            return []
+
 
 # The settings window, driven only by messages to the test copy's own windows, found by its process id.
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -320,29 +343,14 @@ def keys_window(pid):
             return window
 
 
+def press(process, key):
+    """Says that a key of the keypad was pressed. Returns once the test copy has handled it."""
+    user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
+
+
 def keys_tests(app, started):
     """Keys that are said to be pressed, by messages to the test copy only. What it would do is in actions.txt."""
-    def write(name, text):
-        with open(os.path.join(app.data, name), "w", encoding="utf-8") as f:
-            f.write(text)
-
-    def assigned():
-        try:
-            with open(os.path.join(app.data, "keys.json"), encoding="utf-8") as f:
-                return json.load(f)["Assigned"]
-        except (OSError, ValueError):
-            return None
-
-    def done():
-        try:
-            with open(os.path.join(app.data, "actions.txt"), encoding="utf-8") as f:
-                return f.read().split("\n")[:-1]
-        except OSError:
-            return []
-
-    def press(process, key):
-        user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
-
+    write, assigned, done = app.write, app.assigned, app.done
     os.mkdir(app.data)
     write("config.json", json.dumps({"Keys": {"Left": {"Action": "copy"}, "Middle": {"Action": "ai-dictate"},
                                               "Right": {"Action": "ai-stop"}}}))
@@ -387,24 +395,123 @@ def keys_tests(app, started):
     check(app.run("--quit") == 0 and assigned() is False, "--quit gives them back after a copy that was killed")
 
 
+def dictation_tests(app, started):
+    """Dictation in each app, and the ways it can be cut short: sign-out, and a copy that is killed."""
+    done, held = app.done, os.path.join(app.data, "held.txt")
+
+    def hold(front):
+        """Presses the middle key with that app in front. Returns how much had been done before."""
+        app.write("front.txt", front)
+        app.write("held.txt", "")
+        before = len(done())
+        press(process, MIDDLE)
+        return before
+
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {"Middle": {"Action": "ai-dictate"},
+                                                  "Dictation": {"Where": "claude"}}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy for dictation lends its key")
+    check(within(5, lambda: hold("claude") < len(done())), "and does its action")
+    os.remove(held)
+    check(within(2, lambda: done()[-1] == "up RightCtrl"), "and lets go")
+
+    tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
+    before = hold("codex")
+    time.sleep(0.3)
+    check(done()[before:] == tap, "Codex: one tap starts dictation")
+    os.remove(held)
+    check(within(2, lambda: done()[before:] == tap * 2), "and another ends it when the key is let go")
+
+    before = hold("terminal")
+    time.sleep(0.5)
+    said = done()[before:]
+    check(len(said) > 1 and set(said) == {"down Space"}, "a terminal: Space is held, with a keyboard's repeats")
+    os.remove(held)
+    check(within(2, lambda: done()[-1] == "up Space"), "and let go")
+    time.sleep(0.2)
+    check(done()[before:].count("up Space") == 1 and done()[-1] == "up Space", "once, with no repeat after it")
+
+    before = hold("")
+    time.sleep(0.3)
+    check(done()[before:] == ["forward claude"], "no AI app in front: the chosen one is brought there first")
+    app.write("front.txt", "claude")
+    check(within(1.5, lambda: done()[before:] == ["forward claude", "down RightCtrl"]), "and then dictated to")
+    app.write("front.txt", "codex")
+    time.sleep(0.2)
+    os.remove(held)
+    check(within(2, lambda: done()[before + 2:] == ["up RightCtrl"]), "the release goes where the press went")
+
+    before = hold("")
+    os.remove(held)
+    time.sleep(0.3)
+    app.write("front.txt", "claude")
+    time.sleep(0.5)
+    check(done()[before:] == ["forward claude"], "a key let go before the app is there dictates nothing")
+
+    before = hold("claude")
+    user32.SendMessageW(windows(process.pid, "Tapalight.Events")[0], WM_QUERYENDSESSION, 0, 0)
+    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and app.assigned() is False,
+          "sign-out gives the keys back before it returns, and lets go of the held one")
+    press(process, MIDDLE)
+    time.sleep(1.5)
+    check(len(done()) == before + 2 and app.assigned() is False, "and nothing is lent or done afterwards")
+    os.remove(held)
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for dictation")
+
+    # Its own first layer for each control: media keys, in the keypad's own order. Never the lent F19 to F24.
+    def own(state):
+        records = [bytes.fromhex(r) for r in state.get("Records", [])]
+        return [(r[0x10], r[0x14]) for r in records] == [(3, code) for code in (15, 12, 14, 8, 11, 10)]
+
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: app.assigned() is True), "keys lent again")
+    lent = app.keys()
+    check(own(lent), "what is kept on disk is the user's own")
+    killed.kill()
+    killed.wait(10)
+    check(app.keys() == lent, "a copy that is killed leaves them lent")
+    again = app.start()
+    started.append(again)
+    check(within(10, lambda: keys_window(again.pid)), "another copy starts")
+    check(within(5, lambda: press(again, MIDDLE) or len(done()) > before + 2), "and takes them over")
+    check(app.keys() == lent, "and still knows the user's own")
+    check(app.run("--quit") == 0 and again.wait(10) == 0, "--quit ends it")
+    check(app.assigned() is False and own(app.keys()), "and the user's own keys are back")
+
+
+def upgrade_tests(app, started):
+    """The data folder that 0.2.0 left: its lights are kept, and no key is lent until the user chooses an action."""
+    look = {"Colour": "123456", "Pulse": False}
+    old = {"ClearMinutes": 5, "Looks": {name: look for name in ("Running", "Attention", "Done", "Failed")}}
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps(old, indent=2))
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True and app.wrote((0x00, "123456"))), "0.2.0's colours are used")
+    for key in range(6):
+        press(process, key)
+    user32.SendMessageW(windows(process.pid, "Tapalight.Events")[0], WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
+    time.sleep(1)
+    window.open()
+    check(window.text(MINUTES) == "5", "and its minutes")
+    check(all(window.text(KEY_ACTION + row) == "Keep its own function" for row in range(5)),
+          "every control keeps its own function")
+    window.close()
+    check(not os.path.exists(os.path.join(app.data, "keys.json")) and app.done() == [],
+          "no key is lent and none does anything")
+    check(config_of(app) == old, "and the settings file is as it was")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the upgrade")
+    check(not os.path.exists(os.path.join(app.data, "keys.json")), "still with nothing about keys on disk")
+
+
 def page_tests(app, started):
     """The "Keys and dial" page and its dialogs. Keys and focus are only said to be, by messages to the test copy."""
-    def assigned():
-        try:
-            with open(os.path.join(app.data, "keys.json"), encoding="utf-8") as f:
-                return json.load(f)["Assigned"]
-        except (OSError, ValueError):
-            return None
-
-    def done():
-        try:
-            with open(os.path.join(app.data, "actions.txt"), encoding="utf-8") as f:
-                return f.read().split("\n")[:-1]
-        except OSError:
-            return []
-
-    def press(key):
-        user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
+    assigned, done = app.assigned, app.done
 
     def shows(ident):
         return bool(user32.IsWindowVisible(window.item(ident)))
@@ -448,8 +555,7 @@ def page_tests(app, started):
         return within(5, lambda: not window.dialogs()[1])
 
     os.mkdir(app.data)
-    with open(os.path.join(app.data, "front.txt"), "w", encoding="utf-8") as f:
-        f.write("claude")
+    app.write("front.txt", "claude")
     process = app.start()
     started.append(process)
     window = Window(process)
@@ -469,25 +575,26 @@ def page_tests(app, started):
     check(user32.IsWindowEnabled(window.item(KEY_MORE + 1)), "dictation has details to give")
 
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
-    check(within(5, lambda: press(RIGHT) or window.text(KEY_HINT) == "That was the right key."),
+    check(within(5, lambda: press(process, RIGHT) or window.text(KEY_HINT) == "That was the right key."),
           "a key pressed while the page is in front is shown")
     check(done() == [], "and its action is not done")
     check(within(5, lambda: window.text(KEY_HINT).startswith("Press a key")), "it is shown for a moment only")
     user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
-    check(within(5, lambda: press(RIGHT) or done()[:2] == ["down Esc", "up Esc"]), "with another app in front it acts")
+    check(within(5, lambda: press(process, RIGHT) or done()[:2] == ["down Esc", "up Esc"]),
+          "with another app in front it acts")
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
     time.sleep(0.3)
     before = len(done())
-    press(RIGHT)
+    press(process, RIGHT)
     time.sleep(0.3)
     check(len(done()) == before, "and not once the page is in front again")
     turn_to(0)
-    check(within(5, lambda: press(RIGHT) or len(done()) > before), "it acts while the lights page is in front")
+    check(within(5, lambda: press(process, RIGHT) or len(done()) > before), "it acts while the lights page is in front")
     turn_to(1)
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
     window.close()
     before = len(done())
-    check(within(5, lambda: press(RIGHT) or len(done()) > before), "and once the window is closed")
+    check(within(5, lambda: press(process, RIGHT) or len(done()) > before), "and once the window is closed")
 
     window.open()
     turn_to(1)
@@ -592,11 +699,15 @@ def main(exe):
         os.mkdir(os.path.join(root, "power"))
         os.mkdir(os.path.join(root, "keys"))
         os.mkdir(os.path.join(root, "page"))
+        os.mkdir(os.path.join(root, "dictation"))
+        os.mkdir(os.path.join(root, "upgrade"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
             power_tests(App(exe, os.path.join(root, "power")), started)
             keys_tests(App(exe, os.path.join(root, "keys")), started)
+            dictation_tests(App(exe, os.path.join(root, "dictation")), started)
+            upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
             page_tests(App(exe, os.path.join(root, "page")), started)
         finally:
             for process in started:  # only ones started here

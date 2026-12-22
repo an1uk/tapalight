@@ -1,5 +1,5 @@
 ; Per-user installer: no administrator rights.
-#define Version "0.2.0"
+#define Version "0.3.0"
 
 [Setup]
 AppId={{7C1B7C2E-6C55-4E0B-9E43-2B7C9B1A5D41}
@@ -48,7 +48,7 @@ Filename: "{app}\Tapalight.exe"; Description: "Start Tapalight"; Flags: postinst
 
 [Code]
 var
-  KeepLighting: Boolean;
+  KeepSaved: Boolean;
 
 function RunApp(const Parameters: String): Integer;
 var
@@ -99,7 +99,7 @@ begin
   begin
     { First, while nothing has been changed yet. Suppressed message boxes answer Cancel. }
     repeat
-      KeepLighting := RunApp('--quit') <> 0;
+      KeepSaved := RunApp('--quit') <> 0;
       if not StillRunning then
         Break;
       if SuppressibleMsgBox('Tapalight is still running. Quit it from its tray icon, then press Retry.',
@@ -132,13 +132,15 @@ begin
     DelTree(Data + '\*.tmp', False, True, False);
     { Only what a pretend keypad (--simulate) wrote. }
     DelTree(Data + '\simulate', True, True, True);
-    { If the keypad could not be restored, a later install needs these to put the lighting back. }
-    if not KeepLighting then
+    { If the keypad could not be restored, a later install needs these to put the lighting and keys back. }
+    if not KeepSaved then
     begin
       DeleteFile(Data + '\lighting.json');
       DeleteFile(Data + '\lighting2.json');
       DeleteFile(Data + '\looks.json');
       DelTree(Data + '\looks.json.damaged-*', False, True, False);
+      DeleteFile(Data + '\keys.json');
+      DelTree(Data + '\keys.json.damaged-*', False, True, False);
     end;
     RemoveDir(Data);
   end;
