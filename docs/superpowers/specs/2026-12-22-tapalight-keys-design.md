@@ -98,12 +98,16 @@ Hold, speak, let go. The text is left in the message box for the user to read an
 
 - The three shortcuts can be changed in Tapalight, as the user may have changed them in the apps.
 - Codex's shortcut was read from the installed app, version 26.1215.9514, and is not documented.
-- If the app in front changes while the key is held, the release goes to where the press went **(call)**.
+- If the app in front changes while the key is held, the release goes to where the press went **(call)**. Codex
+  gets its second tap when it is next in front, within 10 minutes of the press.
+- A release that Windows does not take (lock screen, consent prompt, a program running as administrator) is tried
+  again until it does.
+- Any other action lets go of the held key first.
 - A held key is let go when the keypad vanishes, on sleep, on quit and after 5 minutes at most **(call)**.
 - The window warns against giving Codex's system-wide dictation the same key as Claude's.
 
 ### Going to a session
-Codex: `codex://threads/<id>`. Claude desktop: `claude://code/needs-input`, which is undocumented and has not been
+Codex: `codex://threads/<id>`, for which the hook sends a Codex session's id whole. Claude desktop: `claude://code/needs-input`, which is undocumented and has not been
 tried. If a link fails, or the session is in a terminal, the app is brought to the front instead. A session id
 goes into a link only if it is made of letters, digits, `-` and `_` **(call)**, since it arrives by UDP.
 
@@ -113,7 +117,8 @@ Same rules as for the lights:
   one is the original itself, or the original with only the first layer changed to mode 1, no modifiers and that
   control's own key out of F19 to F24. Save still has no builder.
 - The user's own records are on disk, flushed, before the first write. Every write is read back.
-- A record that is neither the user's own nor ours was set by someone else and is never overwritten.
+- A record that is neither the user's own nor ours was set by someone else and is never overwritten. If its first
+  layer still sends our key, the restore counts as failed and the user's own record stays on disk.
 - A control found holding its neutral key with no record of an original counts as assigned by the user, and is
   left as it is. If a record was lost instead, a replug brings the original back.
 - Restored on quit, sign-out, sleep and when an action is removed; applied again on wake and after a replug.

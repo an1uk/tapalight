@@ -61,8 +61,10 @@ INPUT keyInput(WORD key, bool up) {
     return input;
 }
 
-void send(std::vector<INPUT> &inputs) {
-    if (!inputs.empty()) SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+// False if Windows took less than all, as it does while the lock screen or a consent prompt is up.
+bool send(std::vector<INPUT> &inputs) {
+    const UINT count = static_cast<UINT>(inputs.size());
+    return !count || SendInput(count, inputs.data(), sizeof(INPUT)) == count;
 }
 
 // Windows
@@ -144,10 +146,13 @@ struct RealWorld : EngineWorld {
         for (const uint16_t key : chord.keys) inputs.push_back(keyInput(key, false));
         send(inputs);
     }
-    void up(const tl::Chord &chord) override {
+    bool up(const tl::Chord &chord) override {
         std::vector<INPUT> inputs;
         for (auto key = chord.keys.rbegin(); key != chord.keys.rend(); ++key) inputs.push_back(keyInput(*key, true));
-        send(inputs);
+        // In front of a program running as administrator Windows drops them and does not say so.
+        return send(inputs) && std::ranges::none_of(inputs, [](const INPUT &input) {
+            return (GetAsyncKeyState(input.ki.wVk) & 0x8000) != 0;
+        });
     }
     void wheel(int notches, bool ctrl) override {
         INPUT turn{};
@@ -221,7 +226,7 @@ struct SimulatedWorld : EngineWorld {
     SimulatedWorld(std::weak_ptr<Engine> e, fs::path f) : EngineWorld(std::move(e)), folder(std::move(f)) {}
 
     void down(const tl::Chord &chord) override { say("down " + name(chord)); }
-    void up(const tl::Chord &chord) override { say("up " + name(chord)); }
+    bool up(const tl::Chord &chord) override { return say("up " + name(chord)); }
     void wheel(int notches, bool ctrl) override { say("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : "")); }
     App front() override {
         std::string text;

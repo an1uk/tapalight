@@ -408,7 +408,7 @@ def dictation_tests(app, started):
         return before
 
     os.mkdir(app.data)
-    app.write("config.json", json.dumps({"Keys": {"Middle": {"Action": "ai-dictate"},
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-attention"}, "Middle": {"Action": "ai-dictate"},
                                                   "Dictation": {"Where": "claude"}}}))
     process = app.start()
     started.append(process)
@@ -416,6 +416,12 @@ def dictation_tests(app, started):
     check(within(5, lambda: hold("claude") < len(done())), "and does its action")
     os.remove(held)
     check(within(2, lambda: done()[-1] == "up RightCtrl"), "and lets go")
+
+    thread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+    asks = dict(hook_event_name="PermissionRequest", session_id=thread, tool_name="Bash")
+    subprocess.run([app.hook, "codex"], input=json.dumps(asks).encode(), env=app.env, timeout=10, check=True)
+    check(within(5, lambda: press(process, LEFT) or done()[-1] == "link codex://threads/" + thread),
+          "a Codex session that asks is opened by its whole id")
 
     tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
     before = hold("codex")
@@ -442,6 +448,14 @@ def dictation_tests(app, started):
     time.sleep(0.2)
     os.remove(held)
     check(within(2, lambda: done()[before + 2:] == ["up RightCtrl"]), "the release goes where the press went")
+
+    before = hold("codex")
+    app.write("front.txt", "")
+    os.remove(held)
+    time.sleep(0.6)
+    check(done()[before:] == tap, "Codex left while the key is held: nothing is sent to another app")
+    app.write("front.txt", "codex")
+    check(within(2, lambda: done()[before:] == tap * 2), "and it is stopped once it is in front again")
 
     before = hold("")
     os.remove(held)

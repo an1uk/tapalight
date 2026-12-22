@@ -11,7 +11,9 @@
 #include "core/json.h"
 #include "core/text.h"
 #include "hook/message.h"
+#include "recorder.h"
 #include "tools/list.h"
+#include "tools/tool.h"
 
 using namespace tl;
 
@@ -226,4 +228,25 @@ TEST(hook_forwards_a_tools_extra_names_and_ids) {
     CHECK(hook::message(input, kHookTools[0]) == R"({"app":"claude","session_id":"s"})");
     // Extras obey the same rule as every other value.
     CHECK(hook::message(R"({"model":"two words","thread_id":{"a":1}})", tool) == R"({"app":"other"})");
+}
+
+TEST(a_codex_session_is_sent_whole_so_that_its_link_finds_it) {
+    const std::string id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+    const std::string input = R"({"hook_event_name":"PermissionRequest","tool_name":"Bash","turn_id":"0123456789abcdef","session_id":")" +
+                              id + "\"}";
+    const auto sent = sentBy(input, L"codex");
+    Json root = parsed(sent);
+    CHECK(textAt(root, "session_id") == id);
+    CHECK(textAt(root, "turn_id") == "89abcdef");
+    CHECK(textIn(parsed(sentBy(input)), "session_id") == "2a035a53");  // Claude has no such link
+
+    const auto event = readEvent(*sent);
+    REQUIRE(event);
+    StatusBoard board;
+    board.handle(*event, 1);
+    Recorder world;
+    world.all = board.sessions(1);
+    Memory memory;
+    findAction("ai-attention", Kind::Key).press({world, {}, {}, false, 1, memory});
+    CHECK(world.take() == Log{"link codex://threads/" + id});
 }

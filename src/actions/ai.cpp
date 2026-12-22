@@ -14,6 +14,7 @@ constexpr const wchar_t *kGroup = L"AI";
 constexpr double kWaitForApp = 2;     // seconds for the app to come to the front
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
+constexpr double kStopOwed = 600;     // seconds from the press; a Codex started since is not to hear the tap
 
 App appOf(std::string_view tool) {
     return tool == "claude" ? App::Claude : tool == "codex" ? App::Codex : App::None;
@@ -119,27 +120,45 @@ bool safeSessionId(std::string_view id) {
 
 void Dictating::press(World &world, const Dictation &dictation, double now) {
     release(world);  // a press that is still on has lost its release
+    if (!settle(world, now)) return;
     dictation_ = dictation;
     pressed_ = repeated_ = now;
     app_ = world.front();
     if (app_ != App::None) return begin(world);
     app_ = go(world);
     if (app_ != App::None) stage_ = Stage::Waiting;
+    waiting_.reset();  // from the first tick, as opening the app may have taken a while
 }
 
 void Dictating::release(World &world) {
     if (stage_ == Stage::Talking) {
-        if (app_ != App::Codex) world.up(chord_);
-        else if (world.front() == App::Codex) tap(world, chord_);  // in another app it would do something else
+        if (app_ != App::Codex) {
+            if (!world.up(chord_)) up_ = chord_;
+        } else if (world.front() == App::Codex) {
+            tap(world, chord_);
+        } else {  // in another app it would do something else
+            stop_ = chord_;
+            stopBy_ = pressed_ + kStopOwed;
+        }
     }
     stage_ = Stage::Idle;
 }
 
+// Ends what release() could not. False while a key may still be down, when nothing else must begin.
+bool Dictating::settle(World &world, double now) {
+    if (up_ && world.up(*up_)) up_.reset();
+    if (stop_ && now > stopBy_) stop_.reset();
+    if (stop_ && !up_ && world.front() == App::Codex) tap(world, *std::exchange(stop_, std::nullopt));
+    return !up_;
+}
+
 void Dictating::tick(World &world, double now) {
     const double elapsed = now - pressed_;
+    const bool settled = stage_ == Stage::Talking || settle(world, now);
     if (stage_ == Stage::Waiting) {
-        if (elapsed > kWaitForApp) stage_ = Stage::Idle;
-        else if (world.front() == app_) begin(world);
+        if (!waiting_) waiting_ = now;
+        if (now - *waiting_ > kWaitForApp) stage_ = Stage::Idle;
+        else if (settled && world.front() == app_) begin(world);
         repeated_ = now;
     } else if (stage_ == Stage::Talking && elapsed >= kLongestTalk) {
         release(world);

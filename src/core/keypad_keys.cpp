@@ -1,5 +1,6 @@
 #include "core/keypad_keys.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -87,13 +88,29 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes) {
 
     std::array<std::optional<Record>, kKeys> wanted;
     bool lending = false;  // a control is to have a neutral key that is not the user's own
+    std::optional<std::string> stuck;  // why a neutral key of ours cannot be taken back
     unsigned taken = 0;
+    notice_.reset();
     for (int key = 0; key < kKeys; key++) {
         const Record &own = originals[key], ours = neutral(key, own);
         const bool take = needsNeutral(wishes[key], own);
         lending = lending || (take && ours != own);
+        if (misread_[key] != current[key]) misread_[key].reset();
         // Anything we did not put there was set by someone else: never overwrite it.
-        if (current[key] != own && current[key] != ours) continue;
+        if (current[key] != own && current[key] != ours && !misread_[key]) {
+            const std::string name = std::string("The ") + kControlNames[key];
+            if (current[key] == neutral(key, current[key])) {  // but it still sends our key
+                if (take) taken |= 1u << key;
+                else if (ours != own)
+                    stuck = name + " still has Tapalight's temporary key, in an assignment that another program "
+                                   "has changed. Unplug the keypad and plug it in again. If that does not help, "
+                                   "set that key with a keypad configurator.";
+            } else if (needsNeutral(wishes[key], current[key])) {
+                notice_ = name + " was given another assignment while Tapalight was using it, so its action is off. "
+                                 "Quit Tapalight and start it again to use it.";
+            }
+            continue;
+        }
         if (take) taken |= 1u << key;
         const Record &next = take ? ours : own;
         if (next != current[key]) wanted[key] = next;
@@ -105,9 +122,18 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes) {
     for (int key = 0; key < kKeys; key++) {
         if (!wanted[key]) continue;
         port.writeKey(key, *wanted[key], originals[key]);
-        if (port.readKey(key) != *wanted[key]) throw PortError("Key " + std::to_string(key) + " did not change");
+        const Record written = port.readKey(key);
+        if (written != *wanted[key]) {
+            misread_[key] = written;  // or the next try would take it for someone else's
+            throw PortError("Key " + std::to_string(key) + " did not change");
+        }
     }
 
+    if (stuck) {  // the user's own record must stay on file
+        if (!std::ranges::any_of(wishes, &KeyWish::take)) throw PortError(*stuck);
+        notice_ = stuck;
+        return taken;
+    }
     // Only once every restore is verified. A damaged file, now set aside, is replaced as well.
     if (!lending && (assigned || damaged)) saveKeys(file_, {false, originals});
     return taken;

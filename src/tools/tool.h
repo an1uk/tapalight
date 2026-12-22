@@ -36,13 +36,6 @@ const Tool *findTool(std::string_view id);  // nullptr if there is none
 // A hook's message as the status rules are to see it: parsed, then translated by its tool.
 std::optional<Event> readEvent(std::string_view datagram);
 
-inline Json jsonString(std::string text) {
-    Json json;
-    json.kind = Json::Kind::String;
-    json.text = std::move(text);
-    return json;
-}
-
 inline Json jsonNumber(std::string text) {
     Json json = jsonString(std::move(text));
     json.kind = Json::Kind::Number;

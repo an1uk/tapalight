@@ -34,6 +34,7 @@ public:
     void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
     void releaseAll();
     bool busy() const { return held_ || memory_.dictating.active(); }
+    bool owing() const { return memory_.dictating.owes(); }  // a release is to be tried again, by tick()
     std::optional<std::string> problem() const;
     // While set, presses are shown to it and not acted on.
     void setObserver(std::function<void(int key)> seen);

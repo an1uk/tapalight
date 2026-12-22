@@ -28,11 +28,15 @@ struct Recorder : World {
     App inFront = App::None;
     bool links = true;                                          // whether links open
     bool opens = true;                                          // whether targets do
+    bool delivers = true;                                       // whether Windows takes the release of a key
     std::set<App> open{App::Claude, App::Codex, App::Terminal};  // what can be brought forward
     std::vector<SessionInfo> all;
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
-    void up(const tl::Chord &chord) override { log.push_back("up " + text(chord)); }
+    bool up(const tl::Chord &chord) override {
+        log.push_back("up " + text(chord));
+        return delivers;
+    }
     void wheel(int notches, bool ctrl) override {
         log.push_back("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : ""));
     }

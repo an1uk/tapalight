@@ -91,7 +91,8 @@ The other choices:
 - **Nothing**, or **Keep its own function**, which every control does at first.
 
 **Bring back my own keys** undoes it all. While this page is in front, a key that has an action is shown in the
-list and its action is not done, so you can find out which is which.
+list and its action is not done, so you can find out which is which. A control that the keypad handles by itself,
+such as a dial that already does the volume, works as always and is not shown.
 
 ### How it works
 
@@ -120,12 +121,19 @@ you to read and send, and never presses Enter. Each app has to be ready for it:
 If you use other shortcuts in those apps, set the same ones with the **...** button beside the action. Do not
 give Codex's system-wide dictation the same key as Claude's. If none of these apps is in front, Tapalight first
 goes to the one chosen there: the session that needs you, the app used last, Claude or Codex. A held key is let
-go after 5 minutes at most.
+go after 5 minutes at most, and when you press another key that has an action.
+
+If you leave Codex while you hold the key, Codex goes on listening after you let go. Tapalight stops it when Codex
+is next in front, if that is within 10 minutes of pressing the key.
 
 ### If the temporary keys do not work
 
-You can give the keypad the same keys for good with the SayoDevice configurator. Quit Tapalight, set these with
-no modifiers, save them there, and start Tapalight again:
+You can give the keypad the same keys for good with the SayoDevice configurator:
+
+1. Quit Tapalight, then unplug the keypad and plug it in again.
+2. Delete `keys.json` in `%LOCALAPPDATA%\Tapalight`. Otherwise Tapalight may take the keys you are about to set for
+   its own temporary ones, and put the old ones back.
+3. Set these with no modifiers, save them there, and start Tapalight again.
 
 | Control | Key |
 |---|---|
@@ -152,7 +160,8 @@ nothing to them. They then do nothing useful while Tapalight is closed.
   of your lighting and keys, in `%LOCALAPPDATA%\Tapalight`.
 - **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It asks
   Windows for F19 to F24 only and sees no other typing. The hook passes on event names, tool
-  names and shortened IDs, never prompts, commands, file paths or replies.
+  names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
+  which the link to that session needs.
 
 ## Size
 

@@ -4,6 +4,6 @@
 
 namespace tl::codex {
 
-inline constexpr HookTool hook{"codex", {}, {}};
+inline constexpr HookTool hook{"codex", {}, {}, true};
 
 }  // namespace tl::codex

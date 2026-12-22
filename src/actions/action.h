@@ -22,7 +22,8 @@ enum class App { None, Claude, Codex, Terminal };
 struct World {
     virtual ~World() = default;
     virtual void down(const Chord &chord) = 0;
-    virtual void up(const Chord &chord) = 0;  // lets go in reverse order
+    // Lets go in reverse order. False if Windows did not take it, as on the lock screen: ask again later.
+    virtual bool up(const Chord &chord) = 0;
     virtual void wheel(int notches, bool ctrl) = 0;  // up, or away from the user, is positive
     virtual App front() = 0;
     virtual bool openLink(const std::string &uri) = 0;       // codex: and claude: links only
@@ -43,11 +44,14 @@ public:
     void release(World &world);
     void tick(World &world, double now);  // begins when the app has come, and ends what has run too long
     bool active() const { return stage_ != Stage::Idle; }
+    // Something it ended has yet to be told so. tick() sees to it, and may be called less often for that.
+    bool owes() const { return up_ || stop_; }
 
 private:
     enum class Stage { Idle, Waiting, Talking };
 
     void begin(World &world);
+    bool settle(World &world, double now);
     App go(World &world) const;
 
     Stage stage_ = Stage::Idle;
@@ -56,6 +60,10 @@ private:
     Dictation dictation_;   // as it was at the press
     Chord chord_;           // what the press sent
     double pressed_ = 0, repeated_ = 0;
+    std::optional<double> waiting_;  // since when it has looked for the app
+    std::optional<Chord> up_;        // a key that may still be down in Windows
+    std::optional<Chord> stop_;      // the tap that ends dictation in Codex, which was not in front to get it
+    double stopBy_ = 0;               // after which that is given up
 };
 
 // What the actions remember from one call to the next. Whoever runs them keeps one.

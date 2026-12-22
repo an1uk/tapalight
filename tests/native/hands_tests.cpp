@@ -183,6 +183,39 @@ TEST(Bindings_let_one_dictation_end_before_the_next) {
     CHECK(d.world.take() == Log{"up RightCtrl"});
 }
 
+TEST(Bindings_let_go_before_another_action) {
+    Desk d;
+    d.dictate();
+    d.bindings.pressed(kRight, 1);
+    CHECK(d.world.take() == Log{"down RightCtrl", "up RightCtrl", "down Esc", "up Esc"});  // not Ctrl+Esc
+    CHECK(!d.bindings.busy());
+    d.bindings.tick(2);
+    CHECK(d.world.take().empty());
+
+    Keys keys = chosen();
+    keys.left.action = "none";
+    d.bindings.set(keys, kAll);
+    d.dictate(3);
+    d.bindings.pressed(kLeft, 4);  // a key that does nothing disturbs nothing
+    CHECK(d.world.take() == Log{"down RightCtrl"});
+    CHECK(d.bindings.busy());
+}
+
+TEST(Bindings_try_a_release_again_until_Windows_takes_it) {
+    Desk d;
+    d.dictate(1);
+    d.world.delivers = false;
+    d.hotkeys.down.clear();
+    d.bindings.tick(2);
+    CHECK(!d.bindings.busy());
+    CHECK(d.bindings.owing());
+    d.world.take();
+    d.world.delivers = true;
+    d.bindings.tick(3);
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+    CHECK(!d.bindings.owing());
+}
+
 TEST(Bindings_report_a_key_another_program_has) {
     Desk d;
     d.hotkeys.elsewhere = {kLeft};
@@ -215,6 +248,17 @@ TEST(Bindings_report_what_could_not_be_opened_until_the_next_press) {
     REQUIRE(d.bindings.problem());
     CHECK(d.bindings.problem()->find("secret") == std::string::npos);
     d.bindings.pressed(kRight, 0);
+    CHECK(!d.bindings.problem());
+
+    d.bindings.pressed(kLeft, 0);
+    d.bindings.set(keys, kAll);  // nothing has changed
+    CHECK(d.bindings.problem());
+    keys.left.value = "C:\\right.txt";
+    d.bindings.set(keys, kAll);
+    CHECK(!d.bindings.problem());
+    d.bindings.pressed(kLeft, 0);
+    CHECK(d.bindings.problem());
+    d.bindings.set({}, 0);
     CHECK(!d.bindings.problem());
 }
 
@@ -303,6 +347,21 @@ TEST(Hands_find_the_release_by_themselves) {
     CHECK(b.world->take() == Log{"down RightCtrl"});
     *b.down = false;
     Sleep(200);
+    b.press(kPress);
+    CHECK(b.world->take() == Log{"up RightCtrl"});
+}
+
+TEST(Hands_try_a_release_again_by_themselves) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    *b.down = true;
+    b.press(kMiddle);
+    b.world->delivers = false;
+    b.hands.releaseAll();
+    CHECK(b.world->take() == Log{"down RightCtrl", "up RightCtrl"});
+    b.world->delivers = true;
+    Sleep(600);
     b.press(kPress);
     CHECK(b.world->take() == Log{"up RightCtrl"});
 }

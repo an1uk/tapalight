@@ -14,20 +14,20 @@ namespace {
 constexpr const wchar_t *kClass = L"Tapalight.Keys";
 constexpr UINT kUpdate = WM_APP, kRelease = WM_APP + 1, kEnd = WM_APP + 2;
 constexpr UINT_PTR kPoll = 1;
-constexpr UINT kPollEvery = 15;  // milliseconds, while something is held
+constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
+constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered
 constexpr UINT kPatience = 1000;
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
-
-// In the keypad's own order.
-constexpr const char *kControls[kKeys] = {"right key",  "middle key", "left key",
-                                          "dial press", "dial left",  "dial right"};
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
 
 }  // namespace
 
 void Bindings::set(const Keys &keys, unsigned taken) {
-    if (keys != keys_ || taken != taken_) releaseAll();
+    if (keys != keys_ || taken != taken_) {
+        releaseAll();
+        memory_.problem.reset();  // it may be about what has just been changed
+    }
     keys_ = keys;
     taken_ = taken;
     for (int key = 0; key < kKeys; key++) {
@@ -51,10 +51,8 @@ void Bindings::pressed(int key, double now) {
     if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
     memory_.problem.reset();
     const Action &action = actionOf(keys_, key);
-    if (action.release) {
-        releaseAll();
-        held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
-    }
+    if (action.id != "none") releaseAll();  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
+    if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
     action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,
                   memory_});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
@@ -63,7 +61,7 @@ void Bindings::pressed(int key, double now) {
 void Bindings::tick(double now) {
     // The release first, or dictation could begin just after the key was let go.
     if (held_ && !grabber_.held(held_->key)) releaseAll();
-    if (memory_.dictating.active()) memory_.dictating.tick(world_, now);
+    if (memory_.dictating.active() || memory_.dictating.owes()) memory_.dictating.tick(world_, now);
     if (!memory_.dictating.active()) held_.reset();
 }
 
@@ -78,7 +76,7 @@ std::optional<std::string> Bindings::problem() const {
     std::string which;
     for (int key = 0; key < kKeys; key++)
         if (refused_ & 1u << key)
-            which += (which.empty() ? "F" : ", F") + std::to_string(19 + key) + " (" + kControls[key] + ")";
+            which += (which.empty() ? "F" : ", F") + std::to_string(19 + key) + " (" + kControlNames[key] + ")";
     return "Another program is using what Tapalight needs: " + which + ".";
 }
 
@@ -93,7 +91,8 @@ struct Hands::State {
     std::function<std::unique_ptr<Grabber>(HWND)> makeGrabber;
     std::unique_ptr<Grabber> grabber;
     std::optional<Bindings> bindings;
-    bool working = false, polling = false;
+    bool working = false;
+    UINT polling = 0;  // how often, or 0
     std::vector<UINT> later;
 
     std::promise<void> ready, ended;
@@ -165,9 +164,9 @@ struct Hands::State {
         }
         working = false;
         if (!window) return;
-        if (bindings->busy() != polling) {
-            polling = !polling;
-            if (polling) SetTimer(at, kPoll, kPollEvery, nullptr);
+        if (const UINT every = bindings->busy() ? kPollEvery : bindings->owing() ? kOwedEvery : 0; every != polling) {
+            polling = every;
+            if (polling) SetTimer(at, kPoll, polling, nullptr);
             else KillTimer(at, kPoll);
         }
         const std::lock_guard lock(mutex);

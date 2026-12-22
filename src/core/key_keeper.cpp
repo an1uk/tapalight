@@ -25,7 +25,7 @@ bool KeyKeeper::keep(const KeyWishes &wishes) {
             }
         }
         if (!any) port_.reset();
-        problem_.reset();
+        problem_ = keys_.notice();
         return true;
     } catch (const std::exception &e) {
         port_.reset();

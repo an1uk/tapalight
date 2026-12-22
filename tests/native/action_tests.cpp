@@ -401,6 +401,80 @@ TEST(The_release_goes_the_way_the_press_went) {
     r.release("ai-dictate", 3);
     CHECK(r.world.take().empty());  // the tap would land in another app
     CHECK(!r.memory.dictating.active());
+    r.tick(4);
+    CHECK(r.world.take().empty());
+    r.world.inFront = App::Codex;  // it still listens
+    r.tick(5);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+    CHECK(!r.memory.dictating.owes());
+    r.tick(6);
+    CHECK(r.world.take().empty());
+}
+
+TEST(Codex_is_told_to_stop_before_it_is_told_to_start_again) {
+    Rig r;
+    const auto leave = [&](double now) {
+        r.world.inFront = App::Codex;
+        r.press("ai-dictate", now);
+        r.world.inFront = App::None;
+        r.release("ai-dictate", now + 1);
+        CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+        CHECK(r.memory.dictating.owes());
+    };
+    leave(1);
+    r.world.inFront = App::Codex;
+    r.press("ai-dictate", 3);
+    CHECK(r.world.take() == Log{"down Ctrl+Shift+D", "up Ctrl+Shift+D", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
+    r.release("ai-dictate", 4);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+
+    leave(10);
+    r.world.inFront = App::Claude;  // not while a key is held there
+    r.press("ai-dictate", 12);
+    r.world.inFront = App::Codex;
+    r.tick(13);
+    CHECK(r.world.take() == Log{"down RightCtrl"});
+    r.release("ai-dictate", 14);
+    r.tick(14.1);
+    CHECK(r.world.take() == Log{"up RightCtrl", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
+
+    leave(20);  // so late it may be another Codex, which the tap would start
+    r.world.inFront = App::Codex;
+    r.tick(700);
+    CHECK(r.world.take().empty());
+    CHECK(!r.memory.dictating.owes());
+}
+
+TEST(A_release_that_Windows_did_not_take_is_tried_again) {
+    Rig r;
+    r.world.inFront = App::Claude;
+    r.press("ai-dictate", 1);
+    r.world.take();
+    r.world.delivers = false;  // the lock screen, or a program running as administrator
+    r.release("ai-dictate", 2);
+    CHECK(!r.memory.dictating.active());
+    CHECK(r.memory.dictating.owes());
+    r.tick(3);
+    CHECK(r.world.take() == Log{"up RightCtrl", "up RightCtrl"});
+    r.press("ai-dictate", 4);  // nothing begins on top of it
+    CHECK(!r.memory.dictating.active());
+    CHECK(r.world.take() == Log{"up RightCtrl"});
+    r.world.delivers = true;
+    r.tick(5);
+    CHECK(r.world.take() == Log{"up RightCtrl"});
+    CHECK(!r.memory.dictating.owes());
+    r.tick(6);
+    CHECK(r.world.take().empty());
+}
+
+TEST(The_time_it_takes_to_open_the_app_is_not_part_of_the_wait) {
+    Rig r;
+    r.dictation.where = "claude";
+    r.press("ai-dictate", 10);
+    r.world.take();
+    r.world.inFront = App::Claude;
+    r.tick(15);  // the first look, as opening it held up everything
+    CHECK(r.world.take() == Log{"down RightCtrl"});
 }
 
 TEST(Dictation_goes_to_the_chosen_app_first) {
@@ -444,6 +518,7 @@ TEST(Dictation_waits_two_seconds_for_the_app) {
     r.dictation.where = "claude";
     r.press("ai-dictate", 10);
     r.world.take();
+    r.tick(10.01);
     r.world.inFront = App::Claude;
     r.tick(12.1);
     CHECK(r.world.take().empty());

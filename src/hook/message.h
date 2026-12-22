@@ -101,7 +101,9 @@ inline std::string message(std::string_view input, const HookTool &tool) {
         std::string_view value;
         if ((name || id) && r.peek() == '"') {
             if (r.string(value) && safe(value))
-                fields[key] = id && value.size() > 8 ? value.substr(value.size() - 8) : value;
+                fields[key] = id && value.size() > 8 && !(tool.wholeSession && key == "session_id")
+                                  ? value.substr(value.size() - 8)
+                                  : value;
         } else if (key == "background_tasks" && r.peek() == '[') {
             has_tasks = true;
             r.eat('[');

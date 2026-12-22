@@ -25,7 +25,8 @@ constexpr int kRowOf[kKeys] = {2, 1, 0, 3, 4, 4};  // by control, in the keypad'
 
 constexpr UINT_PTR kChoiceTimer = 2, kLitTimer = 3;
 constexpr UINT kChoicePause = 600, kLitFor = 1000;  // milliseconds
-constexpr const wchar_t *kHint = L"Press a key that has an action to find it in this list.";
+constexpr const wchar_t *kHint =
+    L"Press a key to find it here. One the keypad handles by itself is not shown.";
 
 }  // namespace
 

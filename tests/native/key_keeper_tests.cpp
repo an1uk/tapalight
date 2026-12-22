@@ -80,3 +80,17 @@ TEST(KeyKeeper_reports_a_damaged_file) {
     CHECK(!s.keeper.keep({}));
     CHECK(s.keeper.problem().value_or("").find("damaged") != std::string::npos);
 }
+
+TEST(KeyKeeper_says_which_key_another_program_has_changed) {
+    Setup s;
+    KeyWishes two = s.one;
+    two[0].take = true;
+    CHECK(s.keeper.keep(two));
+    s.pad->keys[2][20] = 0x55;
+    s.pad->keys[2][16] = 0x03;
+    CHECK(s.keeper.keep(two));
+    CHECK(s.keeper.taken() == 1u);
+    CHECK(s.keeper.problem().value_or("").find("left key") != std::string::npos);
+    CHECK(s.keeper.keep({}));
+    CHECK(!s.keeper.problem());
+}

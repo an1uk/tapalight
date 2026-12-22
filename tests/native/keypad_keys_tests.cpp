@@ -25,6 +25,7 @@ struct KeyPort : SimulatedPort {
     int failAfterWrites = INT_MAX;
     int deaf = -1;      // a key that accepts writes and does not change
     int unstable = -1;  // a key that reads differently each time
+    int warped = -1;    // a byte that comes out differently at each write
     uint8_t reads = 0;
     std::function<void(int)> beforeWrite;
 
@@ -40,6 +41,7 @@ struct KeyPort : SimulatedPort {
         if (static_cast<int>(writes.size()) >= failAfterWrites) throw PortError("unplugged");
         writes.push_back(key);
         if (key != deaf) SimulatedPort::writeKey(key, record, original);
+        if (warped >= 0) keys[key][warped] ^= static_cast<uint8_t>(writes.size());
     }
 };
 
@@ -278,9 +280,12 @@ TEST(an_assignment_made_by_something_else_is_never_overwritten) {
     port.keys[kLeft] = theirs;
     port.writes.clear();
     CHECK(keys.apply(port, take({kLeft, kRight})) == 1u << kRight);
+    REQUIRE(keys.notice());  // or the user would not know why its action is not done
+    CHECK(keys.notice()->find("left key") != std::string::npos);
     CHECK(keys.apply(port, take({kLeft})) == 0);  // and not taken for the user's own while assigned
     CHECK(keys.apply(port, take({kLeft})) == 0);
     CHECK(keys.apply(port, {}) == 0);
+    CHECK(!keys.notice());
     CHECK(port.keys[kLeft] == theirs);
     CHECK(port.keys[kRight] == kOwn[kRight]);
     CHECK(port.writes == std::vector<int>{kRight});
@@ -370,4 +375,57 @@ TEST(a_locked_key_file_counts_as_owed_and_stops_every_write) {
     CHECK(port.writes.empty());
     CloseHandle(held);
     CHECK(!keys.owed());
+}
+
+TEST(our_key_in_a_record_changed_elsewhere_is_still_ours) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys keys(dir.path);
+    keys.apply(port, take({kLeft, kRight}));
+    port.keys[kLeft][0x18] = 0x01;  // a configurator changed its second layer
+    const Record changed = port.keys[kLeft];
+    port.writes.clear();
+    CHECK(keys.apply(port, take({kLeft, kRight})) == ((1u << kLeft) | (1u << kRight)));  // it does send F21
+    CHECK(!keys.notice());
+    CHECK(keys.apply(port, take({kRight})) == 1u << kRight);  // the others keep working
+    REQUIRE(keys.notice());
+    CHECK(keys.notice()->find("left key") != std::string::npos);
+    CHECK_THROWS(keys.apply(port, {}), PortError);
+    CHECK(port.keys[kRight] == kOwn[kRight]);
+    CHECK(port.keys[kLeft] == changed);
+    CHECK(keys.owed() && assignedOnDisk(dir));
+    CHECK_THROWS(KeypadKeys(dir.path).apply(port, {}), PortError);  // as --quit does
+    CHECK(port.writes == std::vector<int>{kRight});
+    port.keys = kOwn;  // replugged
+    CHECK(keys.apply(port, {}) == 0);
+    CHECK(!keys.owed() && !keys.notice());
+}
+
+TEST(a_neutral_key_of_the_users_own_in_a_changed_record_is_not_owed) {
+    TempDir dir;
+    KeyPort port;
+    port.keys[kLeft] = neutral(kLeft, kOwn[kLeft]);
+    KeypadKeys keys(dir.path);
+    keys.apply(port, take({kLeft, kRight}));
+    port.keys[kLeft][0x18] = 0x01;
+    CHECK(keys.apply(port, take({kLeft, kRight})) == ((1u << kLeft) | (1u << kRight)));
+    CHECK(keys.apply(port, {}) == 0);
+    CHECK(!keys.owed());
+}
+
+TEST(a_write_that_reads_back_as_something_else_stays_owed_at_every_try) {
+    for (const int at : {5, 0x10, 0x14, 0x15}) {
+        TempDir dir;
+        KeyPort port;
+        KeypadKeys keys(dir.path);
+        port.warped = at;
+        CHECK_THROWS(keys.apply(port, take({kLeft})), PortError);
+        CHECK_THROWS(keys.apply(port, take({kLeft})), PortError);
+        CHECK_THROWS(keys.apply(port, {}), PortError);
+        CHECK(keys.owed());
+        port.warped = -1;
+        CHECK(keys.apply(port, {}) == 0);
+        CHECK(port.keys == kOwn);
+        CHECK(!keys.owed());
+    }
 }

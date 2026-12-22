@@ -19,6 +19,7 @@ public:
     bool keep(const KeyWishes &wishes);
     // The controls, as bits, that send their neutral key since the last keep(). None after a failure.
     unsigned taken() const { return taken_; }
+    // Why it failed, or else what keeps one control from its action.
     std::optional<std::string> problem() const { return problem_; }
 
 private:
