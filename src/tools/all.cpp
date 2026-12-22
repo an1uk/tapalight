@@ -13,19 +13,6 @@ static_assert(std::size(kTools) == kHookTools.size(), "list.h and all.cpp name t
 
 }  // namespace
 
-std::span<const Tool *const> allTools() { return kTools; }
-
-const Tool *findTool(std::string_view id) {
-    for (const Tool *tool : kTools)
-        if (tool->hook->id == id) return tool;
-    return nullptr;
-}
-
-std::optional<Event> readEvent(std::string_view datagram) {
-    auto event = parseEvent(datagram);
-    if (event)
-        if (const Tool *tool = findTool(event->tool)) tool->translate(*event);
-    return event;
-}
+std::span<const Tool *const> (*allTools)() = []() -> std::span<const Tool *const> { return kTools; };
 
 }  // namespace tl

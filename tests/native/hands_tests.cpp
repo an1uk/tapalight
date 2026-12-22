@@ -43,7 +43,7 @@ struct Desk {
     Hotkeys hotkeys;
     Bindings bindings{world, hotkeys};
     Desk() {
-        world.inFront = App::Claude;
+        world.inFront = at::claude;
         bindings.set(chosen(), kAll);
     }
     void dictate(double now = 0) {
@@ -102,12 +102,12 @@ TEST(Bindings_find_the_release) {
 
 TEST(Bindings_do_not_begin_to_dictate_once_the_key_is_let_go) {
     Desk d;
-    d.world.inFront = App::None;
+    d.world.inFront = at::none;
     d.dictate(1);
     CHECK(d.world.take() == Log{"forward claude"});
     CHECK(d.bindings.busy());
     d.hotkeys.down.clear();
-    d.world.inFront = App::Claude;  // both since the last look
+    d.world.inFront = at::claude;  // both since the last look
     d.bindings.tick(1.1);
     CHECK(d.world.take().empty());
     CHECK(!d.bindings.busy());
@@ -124,7 +124,7 @@ TEST(Bindings_end_what_has_run_too_long) {
 
 TEST(Bindings_are_not_busy_if_dictation_could_not_begin) {
     Desk d;
-    d.world.inFront = App::None;
+    d.world.inFront = at::none;
     d.world.open.clear();
     d.dictate();
     CHECK(!d.bindings.busy());
@@ -142,7 +142,7 @@ TEST(Bindings_let_go_of_what_is_held) {
         },
         [](Desk &d) {
             Keys keys = chosen();
-            keys.dictation.claude = "F9";
+            keys.dictation.apps["claude"] = "F9";
             d.bindings.set(keys, kAll);
         },
         [](Desk &d) { d.bindings.setObserver([](int) {}); },
@@ -300,7 +300,7 @@ struct Bench {
                     return made;
                 }};
 
-    Bench() { world->inFront = App::Claude; }
+    Bench() { world->inFront = at::claude; }
 
     static HWND window() {
         for (HWND at = nullptr; (at = FindWindowExW(HWND_MESSAGE, at, L"Tapalight.Keys", nullptr));) {

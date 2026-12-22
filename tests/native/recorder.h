@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "actions/action.h"
+#include "tools/tool.h"
 
 namespace {
 
@@ -13,25 +14,25 @@ using namespace tl;
 
 using Log = std::vector<std::string>;
 
-inline const char *appName(App app) {
-    switch (app) {
-        case App::Claude: return "claude";
-        case App::Codex: return "codex";
-        case App::Terminal: return "terminal";
-        case App::None: break;
-    }
-    return "none";
+// Where a test says it is: a tool's id, "terminal", or nothing.
+struct Place {
+    std::string name;
+    Place(const char *n) : name(n) {}
+    operator Front() const { return {findTool(name), name == "terminal"}; }
+};
+namespace at {
+inline const Place none = "", claude = "claude", codex = "codex", terminal = "terminal";
 }
 
 struct Recorder : World {
     Log log;
-    App inFront = App::None;
+    Place inFront = at::none;
     unsigned process = 1;                                       // of what is in front
     bool modifier = false;                                      // whether the user holds one
     bool links = true;                                          // whether links open
     bool opens = true;                                          // whether targets do
     bool delivers = true;                                       // whether Windows takes the release of a key
-    std::set<App> open{App::Claude, App::Codex, App::Terminal};  // what can be brought forward
+    std::set<std::string> open{"claude", "codex", "terminal"};  // what can be brought forward
     std::vector<SessionInfo> all;
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
@@ -42,7 +43,7 @@ struct Recorder : World {
     void wheel(int notches, bool ctrl) override {
         log.push_back("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : ""));
     }
-    App front() override { return inFront; }
+    Front front() override { return inFront; }
     unsigned frontProcess() override { return process; }
     bool modifierHeld() override { return modifier; }
     bool openLink(const std::string &uri) override {
@@ -53,12 +54,10 @@ struct Recorder : World {
         log.push_back("open " + target);
         return opens;
     }
-    bool bringForward(App app) override {
-        log.push_back(std::string("forward ") + appName(app));
-        return open.contains(app);
-    }
-    bool startApp(App app) override {
-        log.push_back(std::string("start ") + appName(app));
+    bool bringForward(const Tool &tool) override { return forward(std::string(tool.hook->id)); }
+    bool bringTerminalForward() override { return forward("terminal"); }
+    bool startApp(const Tool &tool) override {
+        log.push_back("start " + std::string(tool.hook->id));
         return true;
     }
     void lockPc() override { log.push_back("lock"); }
@@ -69,6 +68,10 @@ struct Recorder : World {
     Log take() { return std::exchange(log, {}); }
 
 private:
+    bool forward(const std::string &name) {
+        log.push_back("forward " + name);
+        return open.contains(name);
+    }
     static std::string text(const tl::Chord &chord) {
         const std::string named = chordText(chord);
         return named.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : named;

@@ -30,6 +30,20 @@ Json entry(const std::wstring &hookExe) {
 
 void translate(Event &) {}
 
+constexpr std::wstring_view kPrograms[] = {L"claude.exe"};
+
+// As installed on 2026-12-22. It has no link to one session, only to those that wait for the user.
+constexpr AiApp kApp{
+    .name = L"Claude",
+    .programs = kPrograms,
+    .startId = L"AnthropicPBC.Claude_fnn82j28hfe8t!Claude",
+    .dictation = "RightCtrl",
+    .listening = Listening::Held,
+    .dictationNote = L"Turn on \"Dictate anywhere\" in Claude's desktop settings.",
+    .waitingLink = "claude://code/needs-input",
+    .newLink = "claude://code/new",
+};
+
 }  // namespace
 
 extern const Tool tool{
@@ -44,6 +58,9 @@ extern const Tool tool{
     .translate = translate,
     .cannotReport = L"",
     .connectedNote = L"Restart any Claude sessions that are already open.",
+    .app = &kApp,
+    .terminalDictation = "Space",
+    .terminalNote = L"In a terminal, turn on /voice in Claude Code.",
 };
 
 }  // namespace tl::claude

@@ -194,8 +194,13 @@ bool isOurs(Json &hook) {
         const size_t end = command.find(L'"', 1);
         if (end == std::wstring_view::npos) return false;
         command = command.substr(1, end - 1);
-    } else if (command.ends_with(L" codex")) {
-        command.remove_suffix(6);
+    } else {
+        for (const Tool *tool : allTools()) {
+            const std::wstring argument = L" " + wide(tool->hook->id);
+            if (!tool->shellCommand || !command.ends_with(argument)) continue;
+            command.remove_suffix(argument.size());
+            break;
+        }
     }
 
     // The file name: what follows the last separator, or the drive.

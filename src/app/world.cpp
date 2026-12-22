@@ -12,6 +12,7 @@
 
 #include "core/files.h"
 #include "core/text.h"
+#include "tools/tool.h"
 
 namespace tl {
 namespace {
@@ -70,34 +71,36 @@ bool send(std::vector<INPUT> &inputs) {
 
 // Windows
 
-App appOf(HWND window) {
+// The file name of the program a window is of, in lower case. Empty if it may not be asked.
+std::wstring programOf(HWND window) {
     // A console's window is said to be of the program in it, which may be Claude Code's own claude.exe.
     wchar_t kind[64] = L"";
     GetClassNameW(window, kind, static_cast<int>(std::size(kind)));
-    if (std::wstring_view(kind) == L"ConsoleWindowClass") return App::Terminal;
+    if (std::wstring_view(kind) == L"ConsoleWindowClass") return L"conhost.exe";
 
     DWORD id = 0;
     GetWindowThreadProcessId(window, &id);
     const HANDLE process = id ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id) : nullptr;
-    if (!process) return App::None;
+    if (!process) return {};
     std::wstring path(32768, L'\0');
     DWORD length = static_cast<DWORD>(path.size());
     const BOOL named = QueryFullProcessImageNameW(process, 0, path.data(), &length);
     CloseHandle(process);
-    if (!named) return App::None;
+    if (!named) return {};
     path.resize(length);
     std::wstring name = path.substr(path.rfind(L'\\') + 1);
     CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
-    if (name == L"claude.exe") return App::Claude;
-    if (name == L"chatgpt.exe" || name == L"codex.exe") return App::Codex;
-    for (const wchar_t *terminal : {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe", L"cmd.exe",
-                                    L"wezterm-gui.exe", L"alacritty.exe"})
-        if (name == terminal) return App::Terminal;
-    return App::None;
+    return name;
+}
+
+bool isTerminal(std::wstring_view program) {
+    constexpr std::wstring_view kTerminals[] = {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe",
+                                                L"cmd.exe", L"wezterm-gui.exe", L"alacritty.exe"};
+    return std::ranges::find(kTerminals, program) != std::end(kTerminals);
 }
 
 struct Search {
-    App app;
+    const Tool *tool;  // nullptr for a terminal
     HWND found = nullptr;
 };
 
@@ -107,9 +110,19 @@ BOOL CALLBACK look(HWND window, LPARAM lParam) {
     if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) || !GetWindowTextLengthW(window) ||
         GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)
         return TRUE;
-    if (appOf(window) != search.app) return TRUE;
+    const std::wstring program = programOf(window);
+    if (!(search.tool ? runsAs(*search.tool, program) : isTerminal(program))) return TRUE;
     search.found = window;
     return FALSE;
+}
+
+bool bringWindow(const Tool *tool) {
+    Search search{tool};
+    EnumWindows(look, reinterpret_cast<LPARAM>(&search));
+    if (!search.found) return false;
+    if (IsIconic(search.found)) ShowWindowAsync(search.found, SW_RESTORE);  // which does not wait for it
+    SetForegroundWindow(search.found);
+    return true;
 }
 
 // The shell
@@ -192,9 +205,11 @@ struct RealWorld : EngineWorld {
         if (ctrl) inputs.push_back(keyInput(VK_CONTROL, true));
         send(inputs);
     }
-    App front() override {
+    Front front() override {
         const HWND window = GetForegroundWindow();
-        return window ? appOf(window) : App::None;
+        const std::wstring program = window ? programOf(window) : L"";
+        const Tool *tool = findProgram(program);
+        return {tool, !tool && isTerminal(program)};
     }
     unsigned frontProcess() override {
         DWORD id = 0;
@@ -206,9 +221,8 @@ struct RealWorld : EngineWorld {
                                    [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; });
     }
     bool openLink(const std::string &uri) override {
-        for (const auto &[start, scheme] : {std::pair("codex:", L"codex"), std::pair("claude:", L"claude")})
-            if (uri.starts_with(start)) return hasApp(scheme) && shellOpen(wide(uri));
-        return false;
+        const std::string scheme = linkScheme(uri);
+        return !scheme.empty() && hasApp(wide(scheme).c_str()) && shellOpen(wide(uri));
     }
     bool openTarget(const std::string &target) override {
         if (!safeTarget(target)) return false;
@@ -218,19 +232,10 @@ struct RealWorld : EngineWorld {
         if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
         return shellOpen(file, fs::path(file).parent_path().native());
     }
-    bool bringForward(App app) override {
-        Search search{app};
-        EnumWindows(look, reinterpret_cast<LPARAM>(&search));
-        if (!search.found) return false;
-        if (IsIconic(search.found)) ShowWindowAsync(search.found, SW_RESTORE);  // which does not wait for it
-        SetForegroundWindow(search.found);
-        return true;
-    }
-    // As the installed apps are called on 2026-12-22. The Codex app names itself ChatGPT.
-    bool startApp(App app) override {
-        if (app == App::Claude) return shellOpen(L"shell:AppsFolder\\AnthropicPBC.Claude_fnn82j28hfe8t!Claude");
-        if (app == App::Codex) return shellOpen(L"shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App");
-        return false;
+    bool bringForward(const Tool &tool) override { return bringWindow(&tool); }
+    bool bringTerminalForward() override { return bringWindow(nullptr); }
+    bool startApp(const Tool &tool) override {
+        return tool.app && tool.app->startId && shellOpen(L"shell:AppsFolder\\" + std::wstring(tool.app->startId));
     }
     void lockPc() override { LockWorkStation(); }
 };
@@ -264,24 +269,26 @@ struct SimulatedWorld : EngineWorld {
     void down(const tl::Chord &chord) override { say("down " + name(chord)); }
     bool up(const tl::Chord &chord) override { return say("up " + name(chord)); }
     void wheel(int notches, bool ctrl) override { say("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : "")); }
-    App front() override {
+    Front front() override {
         std::string text;
         try {
             text = readFile(folder / L"front.txt", true).value_or("");
         } catch (const FileError &) {
             // being written
         }
-        text.erase(std::ranges::find_if(text, [](char c) { return c < 'a' || c > 'z'; }), text.end());
-        for (const App app : {App::Claude, App::Codex, App::Terminal})
-            if (text == name(app)) return app;
-        return App::None;
+        text.erase(std::ranges::find_if(text, [](char c) { return c <= ' '; }), text.end());
+        return {findTool(text), text == "terminal"};
     }
-    unsigned frontProcess() override { return static_cast<unsigned>(front()); }
+    unsigned frontProcess() override {  // one for each app
+        const auto all = allTools();
+        return static_cast<unsigned>(std::ranges::find(all, front().tool) - all.begin());
+    }
     bool modifierHeld() override { return false; }
-    bool openLink(const std::string &uri) override { return say("link " + uri); }
+    bool openLink(const std::string &uri) override { return !linkScheme(uri).empty() && say("link " + uri); }
     bool openTarget(const std::string &target) override { return say("open " + target); }
-    bool bringForward(App app) override { return say(std::string("forward ") + name(app)); }
-    bool startApp(App app) override { return say(std::string("start ") + name(app)); }
+    bool bringForward(const Tool &tool) override { return say("forward " + std::string(tool.hook->id)); }
+    bool bringTerminalForward() override { return say("forward terminal"); }
+    bool startApp(const Tool &tool) override { return say("start " + std::string(tool.hook->id)); }
     void lockPc() override { say("lock"); }
     void togglePause() override {
         say("pause");
@@ -293,9 +300,6 @@ struct SimulatedWorld : EngineWorld {
     }
 
 private:
-    static const char *name(App app) {
-        return app == App::Claude ? "claude" : app == App::Codex ? "codex" : app == App::Terminal ? "terminal" : "none";
-    }
     static std::string name(const tl::Chord &chord) {
         const std::string text = chordText(chord);
         return text.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : text;

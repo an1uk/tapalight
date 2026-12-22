@@ -5,6 +5,7 @@
 #include "core/config.h"
 #include "core/files.h"
 #include "temp.h"
+#include "tools/tool.h"
 
 using namespace tl;
 
@@ -53,15 +54,16 @@ TEST(keys_round_trip_and_nothing_is_assigned_by_default) {
     config.keys.right = {"shortcut", "Ctrl+Shift+D", ""};
     config.keys.press = {"from-a-later-version", "kept", "too"};  // an id this version does not know
     config.keys.turn = {"shortcuts", "Ctrl+Left", "Ctrl+Right"};
-    config.keys.dictation = {"F9", "Ctrl+Alt+M", "Ctrl+Space", "last"};
+    config.keys.dictation = {{{"claude", "F9"}, {"from-a-later-version", "F8"}}, {{"claude", "Ctrl+Space"}}, "last"};
     saveConfig(dir.path, config);
     CHECK(same(loadConfig(dir.path), config));
 
     const std::string text = get(dir.path / L"config.json");
     CHECK(text.find("\"Middle\": {\n      \"Action\": \"ai-dictate\",\n      \"Value\": \"\",\n      \"Value2\": \"\"\n    }") !=
           std::string::npos);
-    CHECK(text.find("\"Dictation\": {\n      \"Claude\": \"F9\",\n      \"Codex\": \"Ctrl+Alt+M\",\n"
-                    "      \"Terminal\": \"Ctrl+Space\",\n      \"Where\": \"last\"\n    }") != std::string::npos);
+    CHECK(text.find("\"Dictation\": {\n      \"Apps\": {\n        \"claude\": \"F9\",\n"
+                    "        \"from-a-later-version\": \"F8\"\n      },\n      \"Terminals\": {\n"
+                    "        \"claude\": \"Ctrl+Space\"\n      },\n      \"Where\": \"last\"\n    }") != std::string::npos);
 }
 
 TEST(a_config_file_of_0_2_0_leaves_every_control_its_own_function) {
@@ -69,7 +71,53 @@ TEST(a_config_file_of_0_2_0_leaves_every_control_its_own_function) {
     CHECK(config.clearMinutes == 9);
     CHECK(config.looks.running == Look{2, 1, 2, 3});
     CHECK(config.keys == Keys{});
-    CHECK(config.keys.dictation == Dictation{"RightCtrl", "Ctrl+Shift+D", "Space", "attention"});
+    CHECK(config.keys.dictation == Dictation{{}, {}, "attention"});
+}
+
+TEST(a_config_file_of_0_3_0_keeps_every_choice) {
+    const auto key = [](const std::string &action) {
+        return "{\"Action\":\"" + action + "\",\"Value\":\"\",\"Value2\":\"\"}";
+    };
+    const Keys keys = load("{\"Keys\":{\"Left\":" + key("ai-claude") + ",\"Middle\":" + key("ai-codex") + ",\"Right\":" +
+                           key("ai-new-claude") + ",\"Press\":" + key("ai-new-codex") + ",\"Turn\":" + key("sessions") +
+                           ",\"Dictation\":{\"Claude\":\"F9\",\"Codex\":\"Ctrl+Alt+M\",\"Terminal\":\"Ctrl+Space\"," +
+                           "\"Where\":\"codex\"}}}").keys;
+    CHECK(keys.left == Binding{"ai-open", "claude", ""});
+    CHECK(keys.middle == Binding{"ai-open", "codex", ""});
+    CHECK(keys.right == Binding{"ai-new", "claude", ""});
+    CHECK(keys.press == Binding{"ai-new", "codex", ""});
+    CHECK(keys.turn == Binding{"sessions", "", ""});
+    CHECK(keys.dictation == Dictation{{{"claude", "F9"}, {"codex", "Ctrl+Alt+M"}}, {{"claude", "Ctrl+Space"}}, "codex"});
+    TempDir dir;
+    Config config;
+    config.keys = keys;
+    saveConfig(dir.path, config);
+    CHECK(loadConfig(dir.path).keys == keys);
+
+    // What was not changed there is not kept as if it had been. What cannot be used stays so.
+    CHECK(load("{\"Keys\":{\"Dictation\":{\"Claude\":\"RightCtrl\",\"Codex\":\"Ctrl+Shift+D\",\"Terminal\":\"Space\","
+               "\"Where\":\"attention\"}}}").keys == Keys{});
+    CHECK(load("{\"Keys\":{\"Dictation\":{\"Codex\":\"\"}}}").keys.dictation.apps.at("codex").empty());
+}
+
+TEST(shortcuts_of_the_tools) {
+    const Tool &claude = *findTool("claude"), &codex = *findTool("codex");
+    Dictation dictation;
+    CHECK(shortcutOf(dictation, claude, false) == "RightCtrl");
+    CHECK(shortcutOf(dictation, codex, false) == "Ctrl+Shift+D");
+    CHECK(shortcutOf(dictation, claude, true) == "Space");
+    CHECK(shortcutOf(dictation, codex, true).empty());
+    setShortcut(dictation, "claude", false, "F9");
+    CHECK(shortcutOf(dictation, claude, false) == "F9");
+    CHECK(shortcutOf(dictation, claude, true) == "Space");
+    setShortcut(dictation, "claude", false, "RightCtrl");  // its own again
+    CHECK(dictation == Dictation{});
+}
+
+TEST(shortcuts_equal_to_the_tools_own_or_of_a_wrong_kind_are_not_kept) {
+    const Dictation dictation = load("{\"Keys\":{\"Dictation\":{\"Apps\":{\"claude\":\"RightCtrl\",\"codex\":7,\"other\":\"F9\"},"
+                                     "\"Terminals\":[\"Space\"],\"Where\":\"last\"}}}").keys.dictation;
+    CHECK(dictation == Dictation{{{"other", "F9"}}, {}, "last"});
 }
 
 TEST(a_bad_member_of_the_keys_takes_its_default_alone) {
@@ -89,7 +137,7 @@ TEST(a_bad_member_of_the_keys_takes_its_default_alone) {
         CHECK(keys.right == Binding{"open", "v", ""});
         CHECK(keys.press == Binding{});  // not there at all
         CHECK(keys.turn == Binding{"scroll", "", ""});
-        CHECK(keys.dictation == Dictation{"RightCtrl", "F9", "Space", "attention"});
+        CHECK(keys.dictation == Dictation{{{"codex", "F9"}}, {}, "attention"});
     }
     const Keys keys = load("{\"Keys\":{\"Left\":\"open\",\"Right\":{\"Action\":\"open\"},\"Dictation\":[]}}").keys;
     CHECK(keys.left == Binding{});
@@ -112,7 +160,7 @@ TEST(a_string_of_the_keys_longer_than_2000_bytes_reads_as_absent) {
                     "\"},\"Dictation\":{\"Codex\":\"" + text + "\"}}}").keys;
     };
     CHECK(keys(most).left == Binding{most, most, most});
-    CHECK(keys(most).dictation.codex == most);
+    CHECK(keys(most).dictation.apps.at("codex") == most);
     CHECK(keys(over) == Keys{});
 }
 

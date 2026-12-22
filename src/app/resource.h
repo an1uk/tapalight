@@ -8,6 +8,7 @@
 #define IDD_TWOSHORTCUTS 401
 #define IDD_TARGET 402
 #define IDD_DICTATION 403
+#define IDD_TOOL 404
 
 #define IDC_KEYPAD 101
 #define IDC_STATUS 102
@@ -45,9 +46,12 @@
 
 // In the dialogs for an action's details. IDC_SHORTCUT is the first of up to three.
 #define IDC_SHORTCUT 300
+#define IDC_SHORTCUTNAME 305
 #define IDC_TYPE 310
 #define IDC_TARGET 311
 #define IDC_PICKFILE 312
 #define IDC_PICKFOLDER 313
 #define IDC_WHERE 314
 #define IDC_DETAILPROBLEM 315
+#define IDC_DICTATIONNOTE 316
+#define IDC_TOOLCHOICE 317

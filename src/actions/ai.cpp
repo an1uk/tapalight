@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "actions/action.h"
+#include "tools/tool.h"
 
 namespace tl {
 
@@ -14,28 +15,35 @@ constexpr const wchar_t *kGroup = L"AI";
 constexpr double kWaitForApp = 2;     // seconds for the app to come to the front
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
-constexpr double kStopOwed = 60;      // seconds; the tap would start a Codex that has stopped by itself since
+constexpr double kStopOwed = 60;      // seconds; the tap would start an app that has stopped by itself since
 
-App appOf(std::string_view tool) {
-    return tool == "claude" ? App::Claude : tool == "codex" ? App::Codex : App::None;
+// Whether that is where it is to be. Tools may share an app, which is then said to be the first one's.
+bool isAt(const Front &front, const Front &wanted) {
+    if (front == wanted) return true;
+    if (!front.tool || !front.tool->app || !wanted.tool) return false;
+    return std::ranges::any_of(front.tool->app->programs, [&](auto program) { return runsAs(*wanted.tool, program); });
 }
 
-// Returns the app now on its way to the front, if any.
-App bringAny(World &world, std::initializer_list<App> apps) {
-    for (const App app : apps)
-        if (app != App::None && world.bringForward(app)) return app;
-    return App::None;
+// These return what is now on its way to the front, if anything.
+Front bringApp(World &world, const Tool *tool) {
+    return tool && tool->app && world.bringForward(*tool) ? Front{tool} : Front{};
+}
+Front bringTerminal(World &world) { return {nullptr, world.bringTerminalForward()}; }
+Front bringAppOrTerminal(World &world, const Tool *tool) {
+    const Front app = bringApp(world, tool);
+    return app ? app : bringTerminal(world);
 }
 
 // Opens the session by its link, or else its app, or else the terminal it must be in.
-App openSession(World &world, const SessionInfo &session) {
-    const App app = appOf(session.tool);
-    // Claude has no link to one session, only to those that wait for the user.
-    std::string link;
-    if (app == App::Codex && safeSessionId(session.session)) link = "codex://threads/" + session.session;
-    if (app == App::Claude && session.status == Status::Attention) link = "claude://code/needs-input";
-    if (!link.empty() && world.openLink(link)) return app;
-    return bringAny(world, {app, App::Terminal});
+Front openSession(World &world, const SessionInfo &session) {
+    const Tool *tool = findTool(session.tool);
+    if (const AiApp *app = tool ? tool->app : nullptr) {
+        std::string link;
+        if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
+        else if (app->waitingLink && session.status == Status::Attention) link = app->waitingLink;
+        if (!link.empty() && world.openLink(link)) return {tool};
+    }
+    return bringAppOrTerminal(world, tool);
 }
 
 // The session to go to first. One that is done comes before one that failed, unlike in the lights.
@@ -46,24 +54,47 @@ std::optional<SessionInfo> mostPressing(const std::vector<SessionInfo> &sessions
     return std::nullopt;
 }
 
+// Whose dictation key a terminal is to get: the tool heard from last, of those that have one.
+const Tool *toolInTerminal(World &world) {
+    const Tool *best = nullptr;
+    double seen = 0;
+    for (const SessionInfo &session : world.sessions()) {
+        const Tool *tool = findTool(session.tool);
+        if (!tool || !tool->terminalDictation || (best && session.seen <= seen)) continue;
+        best = tool;
+        seen = session.seen;
+    }
+    if (best) return best;
+    const auto all = allTools();
+    const auto first = std::ranges::find_if(all, [](const Tool *tool) { return tool->terminalDictation != nullptr; });
+    return first == all.end() ? nullptr : *first;
+}
+
+// The tool that can be dictated to there, or nullptr.
+const Tool *listener(World &world, const Front &place) {
+    if (place.terminal) return toolInTerminal(world);
+    return place.tool && ownDictation(*place.tool, false) ? place.tool : nullptr;
+}
+
 void attention(const Call &call) {
     if (const auto session = mostPressing(call.world.sessions())) openSession(call.world, *session);
 }
 
 void stop(const Call &call) {
-    if (call.world.front() != App::None) tap(call.world, {{VK_ESCAPE}});
+    if (call.world.front()) tap(call.world, {{VK_ESCAPE}});
 }
 
-template <App Wanted> void openApp(const Call &call) {
-    if (!call.world.bringForward(Wanted)) call.world.startApp(Wanted);
+// Both do nothing for a tool that this version does not know, or that has no app.
+bool hasApp(const Tool &tool) { return tool.app != nullptr; }
+void openApp(const Call &call) {
+    const Tool *tool = findTool(call.binding.value);
+    if (tool && tool->app && !call.world.bringForward(*tool)) call.world.startApp(*tool);
 }
 
-// The links of both apps' documentation. No text goes with them.
-void newClaude(const Call &call) {
-    if (!call.world.openLink("claude://code/new")) call.world.bringForward(App::Claude);
-}
-void newCodex(const Call &call) {
-    if (!call.world.openLink("codex://threads/new")) call.world.bringForward(App::Codex);
+bool hasNewLink(const Tool &tool) { return tool.app && tool.app->newLink; }
+void newSession(const Call &call) {  // no text goes with the link
+    const Tool *tool = findTool(call.binding.value);
+    if (tool && hasNewLink(*tool) && !call.world.openLink(tool->app->newLink)) call.world.bringForward(*tool);
 }
 
 void pauseLights(const Call &call) { call.world.togglePause(); }
@@ -97,10 +128,10 @@ constexpr Action kActions[] = {
     {.id = "ai-dictate", .name = L"Dictate (hold to talk)", .group = kGroup, .kind = Kind::Key,
      .detail = Detail::Dictation, .press = startDictating, .release = stopDictating},
     {.id = "ai-stop", .name = L"Stop", .group = kGroup, .kind = Kind::Key, .press = stop},
-    {.id = "ai-claude", .name = L"Open Claude", .group = kGroup, .kind = Kind::Key, .press = openApp<App::Claude>},
-    {.id = "ai-codex", .name = L"Open Codex", .group = kGroup, .kind = Kind::Key, .press = openApp<App::Codex>},
-    {.id = "ai-new-claude", .name = L"New Claude session", .group = kGroup, .kind = Kind::Key, .press = newClaude},
-    {.id = "ai-new-codex", .name = L"New Codex session", .group = kGroup, .kind = Kind::Key, .press = newCodex},
+    {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
+     .offers = hasApp, .press = openApp},
+    {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
+     .offers = hasNewLink, .press = newSession},
     {.id = "lights-pause", .name = L"Pause the lights", .group = kGroup, .kind = Kind::Key, .press = pauseLights},
     {.id = "lights-clear", .name = L"Clear a finished light", .group = kGroup, .kind = Kind::Key,
      .press = clearLights},
@@ -120,45 +151,54 @@ bool safeSessionId(std::string_view id) {
 
 void Dictating::press(World &world, const Dictation &dictation, double now) {
     release(world);  // a press that is still on has lost its release
-    stage_ = Stage::Waiting;  // so that a Codex that is still listening is not stopped only to be started again
+    stage_ = Stage::Waiting;  // so that an app that is still listening is not stopped only to be started again
     const bool settled = settle(world, now);
     stage_ = Stage::Idle;
     if (!settled) return;
     dictation_ = dictation;
     pressed_ = repeated_ = now;
-    app_ = world.front();
-    if (app_ != App::None) return begin(world);
-    app_ = go(world);
-    if (app_ != App::None) stage_ = Stage::Waiting;
+    place_ = world.front();
+    if (listener(world, place_)) return begin(world);
+    place_ = go(world);
+    if (place_) stage_ = Stage::Waiting;
     waiting_.reset();  // from the first tick, as opening the app may have taken a while
 }
 
 void Dictating::release(World &world) {
     if (stage_ == Stage::Talking) {
-        if (app_ != App::Codex) {
+        if (!tapped_) {
             if (!world.up(chord_)) up_ = chord_;
         } else {
-            stop_ = chord_;
-            stopBy_.reset();
-            stopCodex(world);
+            stops_.push_back({place_.tool, process_, chord_, std::nullopt});
+            stopTapped(world);
         }
     }
     stage_ = Stage::Idle;
 }
 
-// Sends the tap that is owed, if it will be heard as what it is. The same tap starts a Codex that is not listening.
-void Dictating::stopCodex(World &world) {
-    if (!stop_ || world.front() != App::Codex) return;  // in another app it would do something else
-    if (world.frontProcess() != codex_) stop_.reset();
-    else if (!world.modifierHeld()) tap(world, *std::exchange(stop_, std::nullopt));
+std::vector<Dictating::Stop>::iterator Dictating::stopFor(const Front &front) {
+    return std::ranges::find_if(stops_, [&](const Stop &stop) { return isAt(front, {stop.tool}); });
+}
+
+// Sends the tap that is owed, if it will be heard as what it is. The same tap starts an app that is not listening.
+void Dictating::stopTapped(World &world) {
+    if (stops_.empty()) return;
+    const auto stop = stopFor(world.front());
+    if (stop == stops_.end()) return;  // in another app it would do something else
+    const bool restarted = world.frontProcess() != stop->process;
+    if (!restarted && world.modifierHeld()) return;
+    const Chord chord = stop->chord;
+    stops_.erase(stop);
+    if (!restarted) tap(world, chord);
 }
 
 // Ends what release() could not. False while a key may still be down, when nothing else must begin.
 bool Dictating::settle(World &world, double now) {
     if (up_ && world.up(*up_)) up_.reset();
-    if (stop_ && !stopBy_) stopBy_ = now + kStopOwed;
-    if (stop_ && now > *stopBy_) stop_.reset();
-    if (stage_ == Stage::Idle && !up_) stopCodex(world);
+    for (Stop &stop : stops_)
+        if (!stop.by) stop.by = now + kStopOwed;
+    std::erase_if(stops_, [&](const Stop &stop) { return now > *stop.by; });
+    if (stage_ == Stage::Idle && !up_) stopTapped(world);
     return !up_;
 }
 
@@ -168,50 +208,52 @@ void Dictating::tick(World &world, double now) {
     if (stage_ == Stage::Waiting) {
         if (!waiting_) waiting_ = now;
         if (now - *waiting_ > kWaitForApp) stage_ = Stage::Idle;
-        else if (settled && world.front() == app_) begin(world);
+        else if (settled && isAt(world.front(), place_)) begin(world);
         repeated_ = now;
     } else if (stage_ == Stage::Talking && elapsed >= kLongestTalk) {
         release(world);
-    } else if (stage_ == Stage::Talking && app_ == App::Terminal && now - repeated_ >= kRepeat) {
-        // Claude Code knows a held key by its repeats, and Windows makes none for a key sent by a program.
+    } else if (stage_ == Stage::Talking && place_.terminal && now - repeated_ >= kRepeat) {
+        // A tool there knows a held key by its repeats, and Windows makes none for a key sent by a program.
         repeated_ = now;
-        if (world.front() == app_) world.down(chord_);
+        if (world.front() == place_) world.down(chord_);
     }
 }
 
-// Claude and a terminal listen while the key is held; Codex starts at one tap and stops at the next.
 void Dictating::begin(World &world) {
     stage_ = Stage::Idle;
-    const auto chord = parseChord(app_ == App::Claude  ? dictation_.claude
-                                  : app_ == App::Codex ? dictation_.codex
-                                                       : dictation_.terminal);
+    const Tool *tool = listener(world, place_);
+    const auto chord = parseChord(tool ? shortcutOf(dictation_, *tool, place_.terminal) : "");
     // Never Enter: it would send the message, or approve something unread.
     if (!chord || std::ranges::find(chord->keys, VK_RETURN) != chord->keys.end()) return;
     chord_ = *chord;
-    last_ = app_;
+    last_ = place_;
     stage_ = Stage::Talking;
-    if (app_ != App::Codex) return world.down(chord_);
-    const unsigned process = world.frontProcess();
-    const auto owed = std::exchange(stop_, std::nullopt);
-    if (owed && process == codex_) chord_ = *owed;  // it is listening already
-    else tap(world, chord_);
-    codex_ = process;
+    tapped_ = !place_.terminal && tool->app->listening == Listening::Tapped;
+    if (!tapped_) return world.down(chord_);
+    process_ = world.frontProcess();
+    const auto owed = stopFor(place_);
+    const bool listening = owed != stops_.end() && owed->process == process_;
+    if (listening) chord_ = owed->chord;
+    if (owed != stops_.end()) stops_.erase(owed);
+    if (!listening) tap(world, chord_);
 }
 
-// Goes to the app the user chose for when none is in front, and returns it; None if it is not there.
-App Dictating::go(World &world) const {
-    if (dictation_.where == "claude") return bringAny(world, {App::Claude});
-    if (dictation_.where == "codex") return bringAny(world, {App::Codex});
+// Goes where the user chose for when no AI app is in front, and returns that; nothing if it is not there.
+Front Dictating::go(World &world) const {
+    if (const Tool *tool = findTool(dictation_.where)) return bringApp(world, tool);
     const auto sessions = world.sessions();
     if (dictation_.where == "last") {
         const auto latest = std::ranges::max_element(sessions, {}, &SessionInfo::seen);
-        if (latest != sessions.end()) return bringAny(world, {appOf(latest->tool), App::Terminal});
+        if (latest != sessions.end()) return bringAppOrTerminal(world, findTool(latest->tool));
     } else if (const auto session = mostPressing(sessions)) {
         return openSession(world, *session);
     }
     // Nothing to tell by: the app dictated to before, or else whichever is there.
-    if (last_ != App::None) return bringAny(world, {last_});
-    return bringAny(world, {App::Claude, App::Codex});
+    if (last_) return last_.terminal ? bringTerminal(world) : bringApp(world, last_.tool);
+    for (const Tool *tool : allTools())
+        if (ownDictation(*tool, false))
+            if (const Front app = bringApp(world, tool)) return app;
+    return {};
 }
 
 }  // namespace tl

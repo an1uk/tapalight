@@ -50,6 +50,20 @@ void translate(Event &e) {
     if (e.name == "SessionStart" && e.source == "fork") e.provisionalHelper = true;
 }
 
+constexpr std::wstring_view kPrograms[] = {L"chatgpt.exe", L"codex.exe"};
+
+// As installed on 2026-12-22, when it named itself ChatGPT.
+constexpr AiApp kApp{
+    .name = L"Codex",
+    .programs = kPrograms,
+    .startId = L"OpenAI.Codex_2p2nqsd0c76g0!App",
+    .dictation = "Ctrl+Shift+D",
+    .listening = Listening::Tapped,
+    .dictationNote = L"Do not give Codex's system-wide dictation the same key as another app's.",
+    .newLink = "codex://threads/new",
+    .sessionLink = "codex://threads/",
+};
+
 }  // namespace
 
 extern const Tool tool{
@@ -64,6 +78,8 @@ extern const Tool tool{
     .translate = translate,
     .cannotReport = L"Failed",
     .connectedNote = L"Codex will ask you to review and trust the new hooks. Until you do, it reports nothing.",
+    .shellCommand = true,
+    .app = &kApp,
 };
 
 }  // namespace tl::codex

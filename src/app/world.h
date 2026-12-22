@@ -12,7 +12,7 @@ namespace tl {
 // The engine is not kept alive: once it is gone, there are no sessions and nothing to pause.
 std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine);
 // Adds a line to actions.txt in that folder for each call. The app in front is the one front.txt there names:
-// claude, codex or terminal.
+// a tool's id, or terminal.
 std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, std::filesystem::path folder);
 
 // F19 to F24 as hotkeys that report to that window.

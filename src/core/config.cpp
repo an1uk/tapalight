@@ -10,9 +10,11 @@
 #include <string>
 #include <string_view>
 
+#include "core/config_0_3.h"
 #include "core/files.h"
 #include "core/json.h"
 #include "core/text.h"
+#include "tools/tool.h"
 
 namespace tl {
 namespace {
@@ -28,11 +30,8 @@ constexpr std::pair<const char *, Binding Keys::*> kBindings[] = {{"Left", &Keys
                                                                   {"Turn", &Keys::turn}};
 constexpr std::pair<const char *, std::string Binding::*> kBinding[] = {
     {"Action", &Binding::action}, {"Value", &Binding::value}, {"Value2", &Binding::value2}};
-constexpr std::pair<const char *, std::string Dictation::*> kDictation[] = {{"Claude", &Dictation::claude},
-                                                                            {"Codex", &Dictation::codex},
-                                                                            {"Terminal", &Dictation::terminal},
-                                                                            {"Where", &Dictation::where}};
-constexpr std::string_view kPlaces[] = {"attention", "last", "claude", "codex"};
+constexpr std::pair<const char *, std::string Dictation::*> kWhere[] = {{"Where", &Dictation::where}};
+constexpr std::pair<const char *, bool> kShortcuts[] = {{"Apps", false}, {"Terminals", true}};
 
 void readMinutes(const Json &value, int &minutes) {
     if (value.kind != Json::Kind::Number) return;
@@ -82,6 +81,34 @@ Json writeStrings(const Part &part, const std::pair<const char *, std::string Pa
     return entry;
 }
 
+void readShortcuts(Json &value, Dictation &dictation, bool inTerminal) {
+    if (value.kind != Json::Kind::Object) return;
+    for (const auto &[tool, shortcut] : value.members)
+        if (shortcut.kind == Json::Kind::String && shortcut.text.size() <= kLongestText && tool.size() <= kLongestText)
+            setShortcut(dictation, tool, inTerminal, shortcut.text);
+}
+
+void readDictation(Json &value, Dictation &dictation) {
+    readOldDictation(value, dictation);
+    for (const auto &[name, inTerminal] : kShortcuts)
+        if (Json *shortcuts = value.find(name)) readShortcuts(*shortcuts, dictation, inTerminal);
+    readStrings(value, dictation, kWhere);
+    const std::string &where = dictation.where;
+    if (where != "attention" && where != "last" && !findTool(where)) dictation.where = Dictation{}.where;
+}
+
+Json writeDictation(const Dictation &dictation) {
+    Json entry = ofKind(Json::Kind::Object);
+    for (const auto &[name, inTerminal] : kShortcuts) {
+        Json shortcuts = ofKind(Json::Kind::Object);
+        for (const auto &[tool, shortcut] : inTerminal ? dictation.terminals : dictation.apps)
+            shortcuts.members.emplace_back(tool, jsonString(shortcut));
+        entry.members.emplace_back(name, std::move(shortcuts));
+    }
+    entry.members.emplace_back("Where", jsonString(dictation.where));
+    return entry;
+}
+
 // Folders whose config.json was never read and is still in place: saving there would destroy it.
 std::mutex unreadMutex;
 std::set<std::wstring> unreadFolders;
@@ -98,6 +125,21 @@ void keepUnread(const std::filesystem::path &folder, std::string *problem) {
 }
 
 }  // namespace
+
+std::string shortcutOf(const Dictation &dictation, const Tool &tool, bool inTerminal) {
+    const char *own = ownDictation(tool, inTerminal);
+    if (!own) return {};
+    const auto &changed = inTerminal ? dictation.terminals : dictation.apps;
+    const auto found = changed.find(std::string(tool.hook->id));
+    return found == changed.end() ? own : found->second;
+}
+
+void setShortcut(Dictation &dictation, const std::string &tool, bool inTerminal, const std::string &shortcut) {
+    auto &changed = inTerminal ? dictation.terminals : dictation.apps;
+    changed.erase(tool);
+    const Tool *known = findTool(tool);
+    if (!known || shortcutOf(dictation, *known, inTerminal) != shortcut) changed.emplace(tool, shortcut);
+}
 
 Keys suggestedKeys() {
     Keys keys;
@@ -136,10 +178,11 @@ Config loadConfig(const std::filesystem::path &folder, std::string *problem) {
             if (Json *look = looks->find(name)) readLook(*look, config.looks.*member);
     if (Json *keys = root->find("Keys")) {
         for (const auto &[name, member] : kBindings)
-            if (Json *binding = keys->find(name)) readStrings(*binding, config.keys.*member, kBinding);
-        if (Json *dictation = keys->find("Dictation")) readStrings(*dictation, config.keys.dictation, kDictation);
-        std::string &where = config.keys.dictation.where;
-        if (std::ranges::find(kPlaces, where) == std::end(kPlaces)) where = Dictation{}.where;
+            if (Json *binding = keys->find(name)) {
+                readStrings(*binding, config.keys.*member, kBinding);
+                renameOldAction(config.keys.*member);
+            }
+        if (Json *dictation = keys->find("Dictation")) readDictation(*dictation, config.keys.dictation);
     }
     return config;
 }
@@ -163,7 +206,7 @@ void saveConfig(const std::filesystem::path &folder, const Config &config) {
     Json keys = ofKind(Json::Kind::Object);
     for (const auto &[name, member] : kBindings)
         keys.members.emplace_back(name, writeStrings(config.keys.*member, kBinding));
-    keys.members.emplace_back("Dictation", writeStrings(config.keys.dictation, kDictation));
+    keys.members.emplace_back("Dictation", writeDictation(config.keys.dictation));
     Json minutes = ofKind(Json::Kind::Number), root = ofKind(Json::Kind::Object);
     minutes.text = std::to_string(config.clearMinutes);
     root.members = {{"ClearMinutes", minutes}, {"Looks", std::move(looks)}, {"Keys", std::move(keys)}};

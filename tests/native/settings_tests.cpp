@@ -660,7 +660,8 @@ TEST(only_entries_that_run_our_program_are_removed) {
     // The empty lists and the odd entries were the user's before, so they stay.
     const std::string theirs =
         R"({"type":"command","command":"tapalight-hook.exe.old"},{"command":"\"C:\\a\\tapalight-hook.exe"},)"
-        R"({"command":7},{"prompt":"tapalight-hook.exe"},{"command":"mytapalight-hook.exe codex"})";
+        R"({"command":7},{"prompt":"tapalight-hook.exe"},{"command":"mytapalight-hook.exe codex"},)"
+        R"({"command":"C:\\a\\tapalight-hook.exe claude"})";  // no line that any version wrote
     const std::string ours =
         R"({"command":"  C:/a/TAPALIGHT-HOOK.EXE  "},{"command":"cmd /d /c \"C:\\a b\\tapalight-hook.exe\" codex"},)"
         R"({"command":"\u00a0\"C:\\a b\\tapalight-hook.exe\""},{"command":"C:tapalight-hook.exe"})";

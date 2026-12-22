@@ -164,10 +164,11 @@ STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUT
     102, 106, 109, 108, 140, 201, 202, 206
 STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
     110, 111, 165, 170, 175, 176, 178, 179
-SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, IDOK, IDCANCEL = 300, 311, 314, 315, 1, 2
+SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
 WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
 TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
-CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = 0x147, 0x14E, 0x14F, 0x158, 1
+CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = \
+    0x146, 0x147, 0x14E, 0x14F, 0x158, 1
 
 
 def windows(pid, name):
@@ -523,6 +524,38 @@ def upgrade_tests(app, started):
     check(not os.path.exists(os.path.join(app.data, "keys.json")), "still with nothing about keys on disk")
 
 
+def upgrade_from_0_3_tests(app, started):
+    """What 0.3.0 stored for the keys still does the same, and is stored in today's way with the next change."""
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {
+        "Left": {"Action": "ai-codex", "Value": "", "Value2": ""},
+        "Middle": {"Action": "ai-dictate", "Value": "", "Value2": ""},
+        "Right": {"Action": "ai-new-claude", "Value": "", "Value2": ""},
+        "Dictation": {"Claude": "F9", "Codex": "Ctrl+Shift+D", "Terminal": "Ctrl+Space", "Where": "codex"}}}))
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "0.3.0's actions lend their keys")
+    check(within(5, lambda: press(process, LEFT) or app.done()), "one of them does something")
+    check(app.done()[0] == "forward codex", "which is to open the same app")
+    press(process, RIGHT)
+    check(app.done()[-1] == "link claude://code/new", "and a new session is one of the same tool")
+    for front, keys in (("claude", "F9"), ("terminal", "Ctrl+Space")):
+        app.write("front.txt", front)
+        press(process, MIDDLE)
+        check(within(2, lambda: app.done()[-1] == "up " + keys), "dictation in %s keeps its shortcut" % front)
+    window.open()
+    window.click(PULSE)
+    check(within(5, lambda: "Apps" in config_of(app)["Keys"]["Dictation"]), "a change stores the settings anew")
+    keys = config_of(app)["Keys"]
+    check([(keys[row]["Action"], keys[row]["Value"]) for row in ("Left", "Middle", "Right")] ==
+          [("ai-open", "codex"), ("ai-dictate", ""), ("ai-new", "claude")], "with the same actions")
+    check(keys["Dictation"] == {"Apps": {"claude": "F9"}, "Terminals": {"claude": "Ctrl+Space"}, "Where": "codex"},
+          "and the same dictation")
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for 0.3.0's settings")
+
+
 def page_tests(app, started):
     """The "Keys and dial" page and its dialogs. Keys and focus are only said to be, by messages to the test copy."""
     assigned, done = app.assigned, app.done
@@ -650,6 +683,21 @@ def page_tests(app, started):
     check(gone() and within(5, lambda: chosen("Left") == {"Action": "shortcut", "Value": "Ctrl+Esc", "Value2": ""}),
           "a shortcut that was typed is stored")
 
+    choose(0, "AI: Open an AI app")
+    dialog = details("an action for one AI app asks which")
+    names = user32.GetDlgItem(dialog, TOOL_CHOICE)
+    check(user32.SendMessageW(names, CB_GETCOUNT, 0, 0) == 2 and read(dialog, TOOL_CHOICE) == "Claude",
+          "of all there are, with the first marked")
+    user32.SendMessageW(names, CB_SETCURSEL, 1, 0)
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Left") == {"Action": "ai-open", "Value": "codex", "Value2": ""}),
+          "and the one chosen is stored")
+    window.click(KEY_MORE)
+    dialog = details("its details can be opened again")
+    check(read(dialog, TOOL_CHOICE) == "Codex", "and show that one")
+    push(dialog, IDCANCEL)
+    check(gone(), "and closed")
+
     choose(4, "Keyboard: Two shortcuts of your own")
     dialog = details("the dial's own shortcuts are asked for")
     put(dialog, SHORTCUT, "Ctrl+Minus")
@@ -679,7 +727,7 @@ def page_tests(app, started):
     put(dialog, SHORTCUT + 1, "Ctrl+Shift+M")
     user32.SendMessageW(user32.GetDlgItem(dialog, WHERE), CB_SETCURSEL, 2, 0)
     push(dialog, IDOK)
-    changed = {"Claude": "RightCtrl", "Codex": "Ctrl+Shift+M", "Terminal": "Space", "Where": "claude"}
+    changed = {"Apps": {"codex": "Ctrl+Shift+M"}, "Terminals": {}, "Where": "claude"}
     check(gone() and within(5, lambda: chosen("Dictation") == changed), "and stores what was changed")
 
     window.click(SUGGESTED)
@@ -715,6 +763,7 @@ def main(exe):
         os.mkdir(os.path.join(root, "page"))
         os.mkdir(os.path.join(root, "dictation"))
         os.mkdir(os.path.join(root, "upgrade"))
+        os.mkdir(os.path.join(root, "upgrade3"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
@@ -722,6 +771,7 @@ def main(exe):
             keys_tests(App(exe, os.path.join(root, "keys")), started)
             dictation_tests(App(exe, os.path.join(root, "dictation")), started)
             upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
+            upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
             page_tests(App(exe, os.path.join(root, "page")), started)
         finally:
             for process in started:  # only ones started here
