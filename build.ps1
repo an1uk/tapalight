@@ -1,9 +1,31 @@
 # Builds dist\TapalightSetup.exe. Needs the .NET 10 SDK, g++ (LLVM-MinGW) and Inno Setup 6.
+# -TestsOnly builds the native tests and hook into build\ and runs the tests; it needs g++ only.
+param([switch]$TestsOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 function Invoke-Checked([scriptblock]$Command) {
     & $Command
     if ($LASTEXITCODE -ne 0) { throw "failed with exit code $LASTEXITCODE" }
+}
+# Windows programs without a window of their own must be GUI programs, or a console flashes up.
+function Assert-GuiProgram([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $Path))
+    $subsystem = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 24 + 68)
+    if ($subsystem -ne 2) { throw "$Path is not a GUI program (subsystem $subsystem)." }
+}
+
+if ($TestsOnly) {
+    $flags = @('-std=c++20', '-Os', '-flto', '-ffunction-sections', '-Wl,--gc-sections', '-s', '-static', '-municode',
+        '-DUNICODE', '-D_UNICODE', '-D_WIN32_WINNT=0x0A00', '-Wall', '-Wextra', '-Werror',
+        "-ffile-prefix-map=$PSScriptRoot=.", '-Isrc')
+    $sources = @('tests\native', 'src\core', 'src\tools' | Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem $_ -Filter *.cpp } | ForEach-Object { Resolve-Path $_.FullName -Relative })
+    New-Item -ItemType Directory -Force build | Out-Null
+    Invoke-Checked { g++ @flags @sources -o build\tests.exe -lws2_32 }
+    Invoke-Checked { g++ @flags -mwindows src\hook\hook.cpp -o build\tapalight-hook.exe -lws2_32 }
+    Assert-GuiProgram build\tapalight-hook.exe
+    Invoke-Checked { & build\tests.exe }
+    return
 }
 
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") |

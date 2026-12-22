@@ -1,8 +1,11 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+
+[assembly: InternalsVisibleTo("Tapalight.Tests")]
 
 namespace Tapalight.Core;
 
@@ -167,7 +170,8 @@ public static class HookSettings
         (hooks is JsonObject o && o.All(e => e.Value is JsonArray groups &&
             groups.All(g => g is JsonObject group && group["hooks"] is JsonArray list && list.All(h => h is JsonObject))));
 
-    private static void Edit(string file, Func<JsonObject, bool> change)
+    /// <summary>Internal so a test can change the file between the read and the replace.</summary>
+    internal static void Edit(string file, Func<JsonObject, bool> change)
     {
         try
         {
@@ -209,9 +213,12 @@ public static class HookSettings
         @"(?<!\\)((?:\\\\)*)\\u(D[89AB][0-9A-F]{2})\\u(D[C-F][0-9A-F]{2})",
         m => m.Groups[1].Value + (char)Convert.ToInt32(m.Groups[2].Value, 16) + (char)Convert.ToInt32(m.Groups[3].Value, 16));
 
+    /// <summary>Names the backups. A test holds it still to make two names collide.</summary>
+    internal static Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+
     private static void Backup(string target, byte[] content)
     {
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmssfff");
+        var stamp = Clock().ToString("yyyyMMdd-HHmmssfff");
         for (var n = 0; ; n++)
         {
             var path = $"{target}.tapalight-{stamp}{(n == 0 ? "" : "-" + n)}.bak";

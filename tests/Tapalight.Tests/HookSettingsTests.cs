@@ -179,6 +179,113 @@ public sealed class HookSettingsTests : IDisposable
         Assert.Single(Directory.GetFiles(_dir));
     }
 
+    /// <summary>Skipped, with the reason shown, where Windows will not let this account make a file link.</summary>
+    private sealed class LinkFactAttribute : FactAttribute
+    {
+        public LinkFactAttribute()
+        {
+            var dir = Directory.CreateTempSubdirectory("tapalight").FullName;
+            try
+            {
+                File.CreateSymbolicLink(Path.Combine(dir, "link"), Path.Combine(dir, "target"));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Skip = "Windows refused to create a symbolic link (it needs Developer Mode or administrator rights): " + e.Message;
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+
+    [LinkFact]
+    public void A_linked_settings_file_is_edited_at_its_target()
+    {
+        var real = Directory.CreateDirectory(Path.Combine(_dir, "real")).FullName;
+        var target = Path.Combine(real, "settings.json");
+        File.WriteAllText(target, Own);
+        File.CreateSymbolicLink(FilePath, target);
+
+        HookSettings.Connect(FilePath, AiApp.Claude, Exe);
+
+        Assert.Equal(target, new FileInfo(FilePath).LinkTarget);
+        Assert.Contains("tapalight-hook.exe\"", File.ReadAllText(target));
+        Assert.True(HookSettings.IsConnected(FilePath));
+        Assert.Single(Directory.GetFiles(real, "settings.json.tapalight-*.bak"));
+        Assert.Empty(Directory.GetFiles(_dir, "*.bak"));
+    }
+
+    [Fact]
+    public void A_change_between_read_and_replace_aborts()
+    {
+        File.WriteAllText(FilePath, Own);
+        var error = Assert.Throws<SettingsException>(() => HookSettings.Edit(FilePath, root =>
+        {
+            File.WriteAllText(FilePath, "{\"someone\":\"else\"}");  // another program saves while we hold the old content
+            root["ours"] = true;
+            return true;
+        }));
+        Assert.Contains("changed while being edited", error.Message);
+        Assert.Equal("{\"someone\":\"else\"}", File.ReadAllText(FilePath));
+        Assert.Single(Directory.GetFiles(_dir));  // neither a temporary file nor a backup is left
+    }
+
+    [Fact]
+    public void A_backup_never_overwrites_another()
+    {
+        var clock = HookSettings.Clock;
+        HookSettings.Clock = () => new DateTime(2026, 1, 2, 3, 4, 5, 6);
+        try
+        {
+            var first = FilePath + ".tapalight-20260102-030405006.bak";
+            File.WriteAllText(first, "earlier");
+            File.WriteAllText(FilePath, Own);
+            HookSettings.Connect(FilePath, AiApp.Claude, Exe);
+            var connected = File.ReadAllText(FilePath);
+            HookSettings.Disconnect(FilePath);
+
+            Assert.Equal("earlier", File.ReadAllText(first));
+            Assert.Equal(Own, File.ReadAllText(FilePath + ".tapalight-20260102-030405006-1.bak"));
+            Assert.Equal(connected, File.ReadAllText(FilePath + ".tapalight-20260102-030405006-2.bak"));
+            Assert.Equal(3, Directory.GetFiles(_dir, "*.bak").Length);
+        }
+        finally
+        {
+            HookSettings.Clock = clock;
+        }
+    }
+
+    [Fact]
+    public void A_utf16_file_with_our_entry_is_refused()
+    {
+        File.WriteAllText(FilePath, """{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"C:\\x\\tapalight-hook.exe"}]}]}}""", Encoding.Unicode);
+        var before = File.ReadAllBytes(FilePath);
+        foreach (var change in new Action[] { () => HookSettings.Disconnect(FilePath), () => HookSettings.Connect(FilePath, AiApp.Claude, Exe) })
+            Assert.Contains(FilePath, Assert.Throws<SettingsException>(change).Message);
+        Assert.False(HookSettings.IsConnected(FilePath));
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+        Assert.Single(Directory.GetFiles(_dir));
+    }
+
+    // The exact commands 0.1.0 writes, which the native version must reproduce byte for byte.
+    [Theory]
+    [InlineData("plain", "C:\\Apps\\plain\\tapalight-hook.exe codex")]
+    [InlineData("Jos\u00E9", "C:\\Apps\\Jos\u00E9\\tapalight-hook.exe codex")]
+    [InlineData("Jose\u0301", "C:\\Apps\\Jose\u0301\\tapalight-hook.exe codex")]
+    [InlineData("\u4E2D\u6587", "C:\\Apps\\\u4E2D\u6587\\tapalight-hook.exe codex")]
+    [InlineData("\U0001F600", "cmd /d /c \"C:\\Apps\\\U0001F600\\tapalight-hook.exe\" codex")]
+    [InlineData("John Smith", "cmd /d /c \"C:\\Apps\\John Smith\\tapalight-hook.exe\" codex")]
+    [InlineData("O'Brien", "cmd /d /c \"C:\\Apps\\O'Brien\\tapalight-hook.exe\" codex")]
+    public void Golden_codex_commands(string folder, string command)
+    {
+        HookSettings.Connect(FilePath, AiApp.Codex, $@"C:\Apps\{folder}\tapalight-hook.exe");
+        var hook = Read()["hooks"]!["Stop"]![0]!["hooks"]![0]!;
+        Assert.Equal(command, (string?)hook["command"]);
+        Assert.Equal(command, (string?)hook["commandWindows"]);
+    }
+
     [Fact]
     public void Config_folder_variables_are_honoured()
     {
