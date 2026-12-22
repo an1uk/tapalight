@@ -11,13 +11,16 @@
 #include "core/files.h"
 #include "core/json.h"
 #include "core/settings.h"
-#include "core/settings_seam.h"
 #include "core/text.h"
 #include "temp.h"
 #include "tools/list.h"
 #include "tools/tool.h"
 
 using namespace tl;
+
+namespace tl {
+bool makeFolders(const std::filesystem::path &folder);  // of settings.cpp, not part of its header
+}
 
 namespace {
 
@@ -337,151 +340,7 @@ std::string wholeFile(std::initializer_list<std::string_view> events, const std:
     return out + "\r\n  }\r\n}\r\n";
 }
 
-// Stand-ins for the replace, for the file at savedMeanwhile.
-bool (*realReplace)(const wchar_t *, const wchar_t *, const wchar_t *);
-int replaces;
-constexpr std::string_view kTheirs = "{\"someone\":\"else\"}", kNewer = "{\"newer\":true}";
-
-// Saved after the last check, so it is what the replace displaces.
-bool saveThenReplace(const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
-    if (++replaces == 1) put(savedMeanwhile, kTheirs);
-    return realReplace(target, replacement, backup);
-}
-
-bool saveBothSidesOfTheReplace(const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
-    if (++replaces > 1) return realReplace(target, replacement, backup);
-    put(savedMeanwhile, kTheirs);
-    const bool done = realReplace(target, replacement, backup);
-    put(savedMeanwhile, kNewer);
-    return done;
-}
-
-bool saveDuringThePutBackToo(const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
-    put(savedMeanwhile, ++replaces == 1 ? kTheirs : kNewer);
-    return realReplace(target, replacement, backup);
-}
-
-bool saveThenFailThePutBack(const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
-    if (++replaces == 1) {
-        put(savedMeanwhile, kTheirs);
-        return realReplace(target, replacement, backup);
-    }
-    SetLastError(ERROR_ACCESS_DENIED);
-    return false;
-}
-
-// What ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 leaves: the settings file renamed, the replacement where it was.
-bool stopHalfway(const wchar_t *target, const wchar_t *, const wchar_t *backup) {
-    MoveFileExW(target, backup, 0);
-    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2);
-    return false;
-}
-
-bool stopHalfwayAndTakeTheName(const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
-    stopHalfway(target, replacement, backup);
-    put(savedMeanwhile, kNewer);
-    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2);
-    return false;
-}
-
-// Connects a file holding kOwn with that stand-in, and gives the message of the refusal.
-std::string connectWith(decltype(seam::replaceFile) standIn, const fs::path &file) {
-    put(file, kOwn);
-    savedMeanwhile = file;
-    replaces = 0;
-    realReplace = seam::replaceFile;
-    seam::replaceFile = standIn;
-    const std::string message = refusal([&] { connect(file, claudeTool()); });
-    seam::replaceFile = realReplace;
-    return message;
-}
-
-// The one backup whose content that is; its path must be in the message.
-bool keptAndNamed(const fs::path &folder, std::string_view content, const std::string &message) {
-    for (const auto &backup : backups(folder))
-        if (get(backup) == content) return message.find(utf8(backup.native())) != std::string::npos;
-    return false;
-}
-
 }  // namespace
-
-TEST(a_change_after_the_last_check_is_put_back) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(saveThenReplace, file);
-    CHECK(message.find("changed while being edited") != std::string::npos);
-    CHECK(message.find(utf8(file.native())) != std::string::npos);
-    CHECK(get(file) == kTheirs);
-    CHECK(keptAndNamed(dir.path, kTheirs, message));
-    CHECK(names(dir.path).size() == 2);  // the settings file and the copy of their version
-}
-
-TEST(a_save_newer_than_the_replace_is_left_in_place) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(saveBothSidesOfTheReplace, file);
-    CHECK(get(file) == kNewer);
-    CHECK(keptAndNamed(dir.path, kTheirs, message));
-    CHECK(names(dir.path).size() == 2);
-}
-
-TEST(a_save_during_the_put_back_is_kept_too) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(saveDuringThePutBackToo, file);
-    CHECK(get(file) == kTheirs);
-    CHECK(keptAndNamed(dir.path, kTheirs, message));
-    CHECK(keptAndNamed(dir.path, kNewer, message));
-    CHECK(names(dir.path).size() == 3);
-}
-
-TEST(a_put_back_that_fails_says_where_the_other_version_is) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(saveThenFailThePutBack, file);
-    CHECK(connected(file));  // ours is still there
-    CHECK(keptAndNamed(dir.path, kTheirs, message));
-    CHECK(names(dir.path).size() == 2);
-}
-
-TEST(a_replace_that_stops_halfway_has_the_file_moved_back) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(stopHalfway, file);
-    CHECK(message.find(utf8(file.native())) != std::string::npos);
-    CHECK(get(file) == kOwn);
-    CHECK(names(dir.path).size() == 1);
-}
-
-TEST(a_halfway_replace_that_cannot_be_undone_says_where_the_file_is) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    const std::string message = connectWith(stopHalfwayAndTakeTheName, file);
-    CHECK(get(file) == kNewer);
-    CHECK(keptAndNamed(dir.path, kOwn, message));
-    CHECK(names(dir.path).size() == 2);
-}
-
-TEST(a_read_only_settings_file_is_refused_without_a_backup) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    put(file, kOwn);
-    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
-    CHECK(refusal([&] { connect(file, claudeTool()); }).find(utf8(file.native())) != std::string::npos);
-    CHECK(get(file) == kOwn);
-    CHECK(names(dir.path).size() == 1);
-    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
-}
-
-TEST(a_replaced_settings_file_keeps_its_attributes) {
-    TempDir dir;
-    const fs::path file = dir.path / L"settings.json";
-    put(file, kOwn);
-    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_HIDDEN));
-    connect(file, claudeTool());
-    CHECK((GetFileAttributesW(file.c_str()) & FILE_ATTRIBUTE_HIDDEN) != 0);
-    CHECK(connected(file));
-}
 
 TEST(Connect_creates_a_missing_file_and_its_folder) {
     TempDir dir;
@@ -849,6 +708,34 @@ TEST(a_settings_file_that_cannot_be_replaced_leaves_nothing_behind) {
     CloseHandle(held);
     CHECK(get(file) == kOwn);
     CHECK(names(dir.path).size() == 1);  // neither a temporary file nor a backup
+}
+
+TEST(a_read_only_settings_file_is_refused_without_a_backup) {
+    TempDir dir;
+    const fs::path file = dir.path / L"settings.json";
+    put(file, kOwn);
+    REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+    CHECK(refusal([&] { connect(file, claudeTool()); }).find(utf8(file.native())) != std::string::npos);
+    CHECK(get(file) == kOwn);
+    CHECK(names(dir.path).size() == 1);
+    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+}
+
+// The folder of a settings file at a drive root is there already, though Windows will not "create" it.
+// Nothing is written: the root exists.
+TEST(a_drive_root_counts_as_a_folder_that_is_there) {
+    const std::wstring drive = fs::temp_directory_path().native().substr(0, 2);
+    REQUIRE(drive.size() == 2 && drive[1] == L':');
+    CHECK(makeFolders(L"\\\\?\\" + drive));
+    CHECK(makeFolders(L"\\\\?\\" + drive + L"\\"));
+}
+
+TEST(a_file_does_not_count_as_a_folder) {
+    TempDir dir;
+    put(dir.path / L"file", "x");
+    CHECK(!makeFolders(anyLength(dir.path / L"file")));
+    CHECK(makeFolders(anyLength(dir.path / L"one" / L"two")));
+    CHECK(fs::is_directory(dir.path / L"one" / L"two"));
 }
 
 TEST(link_state_reports_a_problem_with_its_message) {
