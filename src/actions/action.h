@@ -26,6 +26,8 @@ struct World {
     virtual bool up(const Chord &chord) = 0;
     virtual void wheel(int notches, bool ctrl) = 0;  // up, or away from the user, is positive
     virtual App front() = 0;
+    virtual unsigned frontProcess() = 0;  // tells one run of an app from the next
+    virtual bool modifierHeld() = 0;      // the user holds Ctrl, Shift, Alt or Win, which would join what is sent
     virtual bool openLink(const std::string &uri) = 0;       // codex: and claude: links only
     virtual bool openTarget(const std::string &target) = 0;  // the user's choice: a file, folder, app or web page
     virtual bool bringForward(App app) = 0;                  // false if it has no window: it is not started
@@ -46,12 +48,14 @@ public:
     bool active() const { return stage_ != Stage::Idle; }
     // Something it ended has yet to be told so. tick() sees to it, and may be called less often for that.
     bool owes() const { return up_ || stop_; }
+    bool mayBeDown() const { return up_.has_value(); }  // and that is a key Windows may still hold down
 
 private:
     enum class Stage { Idle, Waiting, Talking };
 
     void begin(World &world);
     bool settle(World &world, double now);
+    void stopCodex(World &world);
     App go(World &world) const;
 
     Stage stage_ = Stage::Idle;
@@ -62,8 +66,9 @@ private:
     double pressed_ = 0, repeated_ = 0;
     std::optional<double> waiting_;  // since when it has looked for the app
     std::optional<Chord> up_;        // a key that may still be down in Windows
-    std::optional<Chord> stop_;      // the tap that ends dictation in Codex, which was not in front to get it
-    double stopBy_ = 0;               // after which that is given up
+    std::optional<Chord> stop_;      // the tap that ends dictation in Codex, which could not get it yet
+    unsigned codex_ = 0;             // the process it is for
+    std::optional<double> stopBy_;   // after which it is given up; counted from the first look
 };
 
 // What the actions remember from one call to the next. Whoever runs them keeps one.

@@ -133,6 +133,11 @@ struct Hands::State {
             case kEnd:
                 bindings->releaseAll();
                 bindings->set({}, 0);
+                // Nobody is left to try later, so for a moment here. The one who waits gives up after kPatience.
+                for (int tries = 0; tries < 10 && bindings->mayBeDown(); tries++) {
+                    Sleep(50);
+                    bindings->tick(seconds());
+                }
                 window = nullptr;
                 DestroyWindow(at);
                 PostQuitMessage(0);

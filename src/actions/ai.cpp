@@ -14,7 +14,7 @@ constexpr const wchar_t *kGroup = L"AI";
 constexpr double kWaitForApp = 2;     // seconds for the app to come to the front
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
-constexpr double kStopOwed = 600;     // seconds from the press; a Codex started since is not to hear the tap
+constexpr double kStopOwed = 60;      // seconds; the tap would start a Codex that has stopped by itself since
 
 App appOf(std::string_view tool) {
     return tool == "claude" ? App::Claude : tool == "codex" ? App::Codex : App::None;
@@ -120,7 +120,10 @@ bool safeSessionId(std::string_view id) {
 
 void Dictating::press(World &world, const Dictation &dictation, double now) {
     release(world);  // a press that is still on has lost its release
-    if (!settle(world, now)) return;
+    stage_ = Stage::Waiting;  // so that a Codex that is still listening is not stopped only to be started again
+    const bool settled = settle(world, now);
+    stage_ = Stage::Idle;
+    if (!settled) return;
     dictation_ = dictation;
     pressed_ = repeated_ = now;
     app_ = world.front();
@@ -134,21 +137,28 @@ void Dictating::release(World &world) {
     if (stage_ == Stage::Talking) {
         if (app_ != App::Codex) {
             if (!world.up(chord_)) up_ = chord_;
-        } else if (world.front() == App::Codex) {
-            tap(world, chord_);
-        } else {  // in another app it would do something else
+        } else {
             stop_ = chord_;
-            stopBy_ = pressed_ + kStopOwed;
+            stopBy_.reset();
+            stopCodex(world);
         }
     }
     stage_ = Stage::Idle;
 }
 
+// Sends the tap that is owed, if it will be heard as what it is. The same tap starts a Codex that is not listening.
+void Dictating::stopCodex(World &world) {
+    if (!stop_ || world.front() != App::Codex) return;  // in another app it would do something else
+    if (world.frontProcess() != codex_) stop_.reset();
+    else if (!world.modifierHeld()) tap(world, *std::exchange(stop_, std::nullopt));
+}
+
 // Ends what release() could not. False while a key may still be down, when nothing else must begin.
 bool Dictating::settle(World &world, double now) {
     if (up_ && world.up(*up_)) up_.reset();
-    if (stop_ && now > stopBy_) stop_.reset();
-    if (stop_ && !up_ && world.front() == App::Codex) tap(world, *std::exchange(stop_, std::nullopt));
+    if (stop_ && !stopBy_) stopBy_ = now + kStopOwed;
+    if (stop_ && now > *stopBy_) stop_.reset();
+    if (stage_ == Stage::Idle && !up_) stopCodex(world);
     return !up_;
 }
 
@@ -180,8 +190,12 @@ void Dictating::begin(World &world) {
     chord_ = *chord;
     last_ = app_;
     stage_ = Stage::Talking;
-    if (app_ == App::Codex) tap(world, chord_);
-    else world.down(chord_);
+    if (app_ != App::Codex) return world.down(chord_);
+    const unsigned process = world.frontProcess();
+    const auto owed = std::exchange(stop_, std::nullopt);
+    if (owed && process == codex_) chord_ = *owed;  // it is listening already
+    else tap(world, chord_);
+    codex_ = process;
 }
 
 // Goes to the app the user chose for when none is in front, and returns it; None if it is not there.

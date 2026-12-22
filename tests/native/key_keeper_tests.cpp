@@ -81,6 +81,20 @@ TEST(KeyKeeper_reports_a_damaged_file) {
     CHECK(s.keeper.problem().value_or("").find("damaged") != std::string::npos);
 }
 
+TEST(KeyKeeper_forgets_what_it_said_once_nothing_is_wished) {
+    Setup s;
+    KeyWishes media{};
+    media[2] = {true, uint8_t{14}};  // which the left key sends by itself
+    media[0].take = true;
+    CHECK(s.keeper.keep(media));
+    s.pad->keys[2][20] = 0x55;
+    media[0].take = false;
+    CHECK(s.keeper.keep(media));
+    CHECK(s.keeper.problem());
+    CHECK(s.keeper.keep({}));
+    CHECK(!s.keeper.problem());
+}
+
 TEST(KeyKeeper_says_which_key_another_program_has_changed) {
     Setup s;
     KeyWishes two = s.one;

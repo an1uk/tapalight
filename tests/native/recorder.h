@@ -26,6 +26,8 @@ inline const char *appName(App app) {
 struct Recorder : World {
     Log log;
     App inFront = App::None;
+    unsigned process = 1;                                       // of what is in front
+    bool modifier = false;                                      // whether the user holds one
     bool links = true;                                          // whether links open
     bool opens = true;                                          // whether targets do
     bool delivers = true;                                       // whether Windows takes the release of a key
@@ -41,6 +43,8 @@ struct Recorder : World {
         log.push_back("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : ""));
     }
     App front() override { return inFront; }
+    unsigned frontProcess() override { return process; }
+    bool modifierHeld() override { return modifier; }
     bool openLink(const std::string &uri) override {
         log.push_back("link " + uri);
         return links;

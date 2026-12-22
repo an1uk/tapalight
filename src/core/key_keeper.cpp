@@ -10,9 +10,10 @@ KeyKeeper::KeyKeeper(std::filesystem::path folder, Connect connect)
 
 bool KeyKeeper::keep(const KeyWishes &wishes) {
     const bool any = std::ranges::any_of(wishes, &KeyWish::take);
+    const bool needed = any || keys_.owed();
     taken_ = 0;
     try {
-        if (any || keys_.owed()) {
+        if (needed) {
             for (int attempts = port_ ? 2 : 1;;) {  // an open connection may just be stale
                 try {
                     if (!port_) port_ = connect_();
@@ -25,7 +26,7 @@ bool KeyKeeper::keep(const KeyWishes &wishes) {
             }
         }
         if (!any) port_.reset();
-        problem_ = keys_.notice();
+        problem_ = needed ? keys_.notice() : std::nullopt;
         return true;
     } catch (const std::exception &e) {
         port_.reset();

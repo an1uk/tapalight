@@ -99,7 +99,7 @@ Hold, speak, let go. The text is left in the message box for the user to read an
 - The three shortcuts can be changed in Tapalight, as the user may have changed them in the apps.
 - Codex's shortcut was read from the installed app, version 26.1215.9514, and is not documented.
 - If the app in front changes while the key is held, the release goes to where the press went **(call)**. Codex
-  gets its second tap when it is next in front, within 10 minutes of the press.
+  gets its second tap when it is next in front, within a minute and if it is the same run of Codex.
 - A release that Windows does not take (lock screen, consent prompt, a program running as administrator) is tried
   again until it does.
 - Any other action lets go of the held key first.

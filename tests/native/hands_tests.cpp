@@ -366,6 +366,19 @@ TEST(Hands_try_a_release_again_by_themselves) {
     CHECK(b.world->take() == Log{"up RightCtrl"});
 }
 
+TEST(Hands_try_an_owed_release_again_before_they_end) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    *b.down = true;
+    b.press(kMiddle);
+    b.world->delivers = false;
+    b.hands.releaseAll();
+    b.world->take();
+    b.hands.stop();  // within its second
+    CHECK(b.world->take().size() >= 3);
+}
+
 TEST(Hands_let_go_when_asked_and_when_they_end) {
     Bench b;
     b.hands.set(chosen(), kAll);

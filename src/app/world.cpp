@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <initializer_list>
 #include <iterator>
 #include <string_view>
 
@@ -138,6 +139,32 @@ bool hasApp(const wchar_t *scheme) {
     return found;
 }
 
+// The integrity level of a process, or nothing if it may not be asked.
+std::optional<DWORD> integrity(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return std::nullopt;
+    alignas(TOKEN_MANDATORY_LABEL) BYTE buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    DWORD size = 0;
+    const BOOL told = GetTokenInformation(token, TokenIntegrityLevel, buffer, sizeof buffer, &size);
+    CloseHandle(token);
+    if (!told) return std::nullopt;
+    const PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL *>(buffer)->Label.Sid;
+    return *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1));
+}
+
+// In front of a program running as administrator Windows drops the keys we send, says that it took them, and
+// tells us that no key is down. So nothing it says there can be relied on.
+bool frontHearsUs() {
+    DWORD id = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &id);
+    if (!id) return true;  // nothing is in front, as for a moment between two windows
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return false;
+    const auto theirs = integrity(process), own = integrity(GetCurrentProcess());
+    CloseHandle(process);
+    return theirs && own && *theirs <= *own;
+}
+
 struct RealWorld : EngineWorld {
     using EngineWorld::EngineWorld;
 
@@ -149,8 +176,8 @@ struct RealWorld : EngineWorld {
     bool up(const tl::Chord &chord) override {
         std::vector<INPUT> inputs;
         for (auto key = chord.keys.rbegin(); key != chord.keys.rend(); ++key) inputs.push_back(keyInput(*key, true));
-        // In front of a program running as administrator Windows drops them and does not say so.
-        return send(inputs) && std::ranges::none_of(inputs, [](const INPUT &input) {
+        const bool heard = frontHearsUs();  // asked on both sides, as the front may change meanwhile
+        return send(inputs) && heard && frontHearsUs() && std::ranges::none_of(inputs, [](const INPUT &input) {
             return (GetAsyncKeyState(input.ki.wVk) & 0x8000) != 0;
         });
     }
@@ -168,6 +195,15 @@ struct RealWorld : EngineWorld {
     App front() override {
         const HWND window = GetForegroundWindow();
         return window ? appOf(window) : App::None;
+    }
+    unsigned frontProcess() override {
+        DWORD id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &id);
+        return id;
+    }
+    bool modifierHeld() override {
+        return std::ranges::any_of(std::initializer_list<int>{VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN},
+                                   [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; });
     }
     bool openLink(const std::string &uri) override {
         for (const auto &[start, scheme] : {std::pair("codex:", L"codex"), std::pair("claude:", L"claude")})
@@ -240,6 +276,8 @@ struct SimulatedWorld : EngineWorld {
             if (text == name(app)) return app;
         return App::None;
     }
+    unsigned frontProcess() override { return static_cast<unsigned>(front()); }
+    bool modifierHeld() override { return false; }
     bool openLink(const std::string &uri) override { return say("link " + uri); }
     bool openTarget(const std::string &target) override { return say("open " + target); }
     bool bringForward(App app) override { return say(std::string("forward ") + name(app)); }

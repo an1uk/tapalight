@@ -411,7 +411,7 @@ TEST(The_release_goes_the_way_the_press_went) {
     CHECK(r.world.take().empty());
 }
 
-TEST(Codex_is_told_to_stop_before_it_is_told_to_start_again) {
+TEST(Codex_still_listening_is_told_to_stop_once_and_only_when_safe) {
     Rig r;
     const auto leave = [&](double now) {
         r.world.inFront = App::Codex;
@@ -424,8 +424,20 @@ TEST(Codex_is_told_to_stop_before_it_is_told_to_start_again) {
     leave(1);
     r.world.inFront = App::Codex;
     r.press("ai-dictate", 3);
-    CHECK(r.world.take() == Log{"down Ctrl+Shift+D", "up Ctrl+Shift+D", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
+    CHECK(r.world.take().empty());  // it is listening already: it only has to go on
+    CHECK(r.memory.dictating.active());
     r.release("ai-dictate", 4);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+    CHECK(!r.memory.dictating.owes());
+
+    leave(5);  // the same on the way back to it
+    r.dictation.where = "codex";
+    r.press("ai-dictate", 7);
+    r.world.take();
+    r.world.inFront = App::Codex;
+    r.tick(7.1);
+    CHECK(r.world.take().empty());
+    r.release("ai-dictate", 8);
     CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
 
     leave(10);
@@ -438,9 +450,27 @@ TEST(Codex_is_told_to_stop_before_it_is_told_to_start_again) {
     r.tick(14.1);
     CHECK(r.world.take() == Log{"up RightCtrl", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
 
-    leave(20);  // so late it may be another Codex, which the tap would start
+    leave(20);  // the tap would become another shortcut
     r.world.inFront = App::Codex;
-    r.tick(700);
+    r.world.modifier = true;
+    r.tick(22);
+    CHECK(r.world.take().empty());
+    CHECK(r.memory.dictating.owes());
+    r.world.modifier = false;
+    r.tick(23);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+
+    leave(30);  // Codex was started again: the tap would make it listen
+    r.world.inFront = App::Codex;
+    r.world.process = 2;
+    r.tick(32);
+    CHECK(r.world.take().empty());
+    CHECK(!r.memory.dictating.owes());
+
+    leave(40);  // a minute after letting go it may have stopped by itself
+    r.tick(42);
+    r.world.inFront = App::Codex;
+    r.tick(103);
     CHECK(r.world.take().empty());
     CHECK(!r.memory.dictating.owes());
 }

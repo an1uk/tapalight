@@ -123,8 +123,8 @@ give Codex's system-wide dictation the same key as Claude's. If none of these ap
 goes to the one chosen there: the session that needs you, the app used last, Claude or Codex. A held key is let
 go after 5 minutes at most, and when you press another key that has an action.
 
-If you leave Codex while you hold the key, Codex goes on listening after you let go. Tapalight stops it when Codex
-is next in front, if that is within 10 minutes of pressing the key.
+If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
+come back to Codex within a minute. After that, look whether it is still listening.
 
 ### If the temporary keys do not work
 

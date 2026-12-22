@@ -35,6 +35,7 @@ public:
     void releaseAll();
     bool busy() const { return held_ || memory_.dictating.active(); }
     bool owing() const { return memory_.dictating.owes(); }  // a release is to be tried again, by tick()
+    bool mayBeDown() const { return memory_.dictating.mayBeDown(); }  // it is of a key that may still be down
     std::optional<std::string> problem() const;
     // While set, presses are shown to it and not acted on.
     void setObserver(std::function<void(int key)> seen);
