@@ -1,0 +1,85 @@
+{"time": "2026-12-22T02:36:27.513+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "6d879fdb"}
+{"time": "2026-12-22T02:36:29.975+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "6d879fdb"}
+{"time": "2026-12-22T02:36:31.808+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "82731a50"}
+{"time": "2026-12-22T02:36:32.261+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "82731a50", "turn_id": "63b45a43"}
+{"time": "2026-12-22T02:36:34.862+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "82731a50", "turn_id": "63b45a43"}
+{"time": "2026-12-22T02:36:35.319+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "82731a50"}
+{"time": "2026-12-22T02:36:37.303+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a"}
+{"time": "2026-12-22T02:36:39.655+00:00", "app": "codex", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a", "tool_use_id": "c1e7234d"}
+{"time": "2026-12-22T02:36:41.135+00:00", "app": "codex", "hook_event_name": "PostToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a", "tool_use_id": "c1e7234d"}
+{"time": "2026-12-22T02:36:44.112+00:00", "app": "codex", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a", "tool_use_id": "09965555"}
+{"time": "2026-12-22T02:36:44.549+00:00", "app": "codex", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a"}
+{"time": "2026-12-22T02:36:54.965+00:00", "app": "codex", "hook_event_name": "PostToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "fc44146a", "tool_use_id": "09965555"}
+{"time": "2026-12-22T02:36:57.925+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "fc44146a"}
+{"time": "2026-12-22T02:37:01.106+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "48a2a8f7"}
+{"time": "2026-12-22T02:37:02.012+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "48a2a8f7", "turn_id": "f29a689b"}
+{"time": "2026-12-22T02:37:04.024+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "48a2a8f7", "turn_id": "f29a689b"}
+{"time": "2026-12-22T02:37:04.869+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "48a2a8f7"}
+{"time": "2026-12-22T02:37:10.667+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "d358b4e9"}
+{"time": "2026-12-22T02:37:13.114+00:00", "app": "codex", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "d358b4e9", "tool_use_id": "3e93ba67"}
+{"time": "2026-12-22T02:37:14.874+00:00", "app": "codex", "hook_event_name": "PostToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "d358b4e9", "tool_use_id": "3e93ba67"}
+{"time": "2026-12-22T02:37:17.775+00:00", "app": "codex", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "d358b4e9", "tool_use_id": "ad313694"}
+{"time": "2026-12-22T02:37:18.369+00:00", "app": "codex", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "d358b4e9"}
+{"time": "2026-12-22T02:37:31.057+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "d358b4e9"}
+{"time": "2026-12-22T02:37:34.681+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "451a5cb5"}
+{"time": "2026-12-22T02:37:35.384+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "451a5cb5", "turn_id": "b026a79a"}
+{"time": "2026-12-22T02:37:36.992+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "451a5cb5", "turn_id": "b026a79a"}
+{"time": "2026-12-22T02:37:37.665+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "451a5cb5"}
+{"time": "2026-12-22T02:37:45.444+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "b89a141e"}
+{"time": "2026-12-22T02:37:47.743+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "b89a141e"}
+{"time": "2026-12-22T02:37:50.469+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "556ff87c"}
+{"time": "2026-12-22T02:37:51.016+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "556ff87c", "turn_id": "e5ae80cd"}
+{"time": "2026-12-22T02:37:53.849+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "556ff87c", "turn_id": "e5ae80cd"}
+{"time": "2026-12-22T02:37:54.576+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "556ff87c"}
+{"time": "2026-12-22T02:38:09.349+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "feebab78"}
+{"time": "2026-12-22T02:38:11.377+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "feebab78"}
+{"time": "2026-12-22T02:38:15.631+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "1b1c764e"}
+{"time": "2026-12-22T02:38:16.175+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "1b1c764e", "turn_id": "0c9e0d5a"}
+{"time": "2026-12-22T02:38:20.342+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "1b1c764e", "turn_id": "0c9e0d5a"}
+{"time": "2026-12-22T02:38:20.994+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "1b1c764e"}
+{"time": "2026-12-22T02:38:25.592+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "1d99699b"}
+{"time": "2026-12-22T02:38:27.942+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "1d99699b"}
+{"time": "2026-12-22T02:38:30.999+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "fe703763"}
+{"time": "2026-12-22T02:38:31.481+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "fe703763", "turn_id": "7a3a735b"}
+{"time": "2026-12-22T02:38:33.098+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "fe703763", "turn_id": "7a3a735b"}
+{"time": "2026-12-22T02:38:33.770+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "fe703763"}
+{"time": "2026-12-22T02:38:35.868+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "090e95ee"}
+{"time": "2026-12-22T02:38:38.047+00:00", "app": "codex", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "a0a28e1b", "turn_id": "090e95ee"}
+{"time": "2026-12-22T02:38:41.048+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "e7449489"}
+{"time": "2026-12-22T02:38:41.712+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "e7449489", "turn_id": "b1aa985c"}
+{"time": "2026-12-22T02:38:45.077+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "e7449489", "turn_id": "b1aa985c"}
+{"time": "2026-12-22T02:38:45.752+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "7aec0232"}
+{"time": "2026-12-22T02:38:45.853+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "e7449489"}
+{"time": "2026-12-22T02:38:54.911+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "a0a28e1b", "turn_id": "7aec0232"}
+{"time": "2026-12-22T02:38:56.383+00:00", "app": "codex", "hook_event_name": "SessionStart", "source": "fork", "permission_mode": "default", "session_id": "8f0e7956"}
+{"time": "2026-12-22T02:38:57.088+00:00", "app": "codex", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "8f0e7956", "turn_id": "ff09249a"}
+{"time": "2026-12-22T02:38:59.681+00:00", "app": "codex", "hook_event_name": "Interrupt", "permission_mode": "default", "session_id": "8f0e7956", "turn_id": "ff09249a"}
+{"time": "2026-12-22T02:39:00.453+00:00", "app": "codex", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "8f0e7956"}
+{"time": "2026-12-22T02:39:43.968+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "SessionStart", "source": "resume", "session_id": "2100541e"}
+{"time": "2026-12-22T02:39:43.985+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "SessionEnd", "reason": "other", "session_id": "2100541e", "prompt_id": "9e5afba2"}
+{"time": "2026-12-22T02:39:46.668+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "b80848ed"}
+{"time": "2026-12-22T02:39:47.002+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PreToolUse", "tool_name": "mcp__memory__memory_list", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "b80848ed", "tool_use_id": "48e7eaae"}
+{"time": "2026-12-22T02:39:48.818+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "2100541e", "prompt_id": "b80848ed", "background_tasks": []}
+{"time": "2026-12-22T02:39:55.700+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "0451590f"}
+{"time": "2026-12-22T02:39:56.825+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "0451590f", "tool_use_id": "Co4k1LS9"}
+{"time": "2026-12-22T02:39:56.973+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "0451590f"}
+{"time": "2026-12-22T02:40:03.969+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PostToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "0451590f", "tool_use_id": "Co4k1LS9"}
+{"time": "2026-12-22T02:40:04.070+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PostToolBatch", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "0451590f"}
+{"time": "2026-12-22T02:40:05.689+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "2100541e", "prompt_id": "0451590f", "background_tasks": []}
+{"time": "2026-12-22T02:40:18.167+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "7cfe1e7d"}
+{"time": "2026-12-22T02:40:19.421+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "7cfe1e7d", "tool_use_id": "aJHT481g"}
+{"time": "2026-12-22T02:40:19.561+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "7cfe1e7d"}
+{"time": "2026-12-22T02:40:24.530+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Interrupt", "source": "user", "reason": "permission_denied", "permission_mode": "default", "via": "client", "session_id": "2100541e", "prompt_id": "7cfe1e7d"}
+{"time": "2026-12-22T02:40:40.982+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "f4227dc2"}
+{"time": "2026-12-22T02:40:42.570+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "f4227dc2", "tool_use_id": "gqgipL2y"}
+{"time": "2026-12-22T02:40:42.717+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "f4227dc2"}
+{"time": "2026-12-22T02:40:48.671+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Notification", "notification_type": "permission_prompt", "session_id": "2100541e", "prompt_id": "f4227dc2"}
+{"time": "2026-12-22T02:40:49.356+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Interrupt", "source": "user", "reason": "permission_denied", "permission_mode": "default", "via": "client", "session_id": "2100541e", "prompt_id": "f4227dc2"}
+{"time": "2026-12-22T02:41:04.153+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "73bef833"}
+{"time": "2026-12-22T02:41:06.005+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "73bef833", "tool_use_id": "fMWsDD7Z"}
+{"time": "2026-12-22T02:41:06.124+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "73bef833"}
+{"time": "2026-12-22T02:41:12.101+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "73bef833", "tool_use_id": "fMWsDD7Z"}
+{"time": "2026-12-22T02:41:12.220+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "PostToolBatch", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "73bef833"}
+{"time": "2026-12-22T02:41:13.683+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Stop", "permission_mode": "default", "stop_hook_active": false, "session_id": "2100541e", "prompt_id": "73bef833", "background_tasks": []}
+{"time": "2026-12-22T02:41:32.725+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "UserPromptSubmit", "permission_mode": "default", "session_id": "2100541e", "prompt_id": "2eb0adb4"}
+{"time": "2026-12-22T02:41:35.228+00:00", "app": "claude", "entrypoint": "claude-desktop", "hook_event_name": "Interrupt", "source": "user", "reason": "stop", "permission_mode": "default", "via": "client", "session_id": "2100541e", "prompt_id": "2eb0adb4"}
