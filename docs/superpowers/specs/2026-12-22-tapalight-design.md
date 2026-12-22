@@ -26,7 +26,7 @@ Logging prompts, commands, paths or replies. Losing a user's other hooks or sett
 |---|---|---|
 | `Tapalight.Core` | net10.0 | State rules, LED records and packets, hook settings editing, app settings. No device or UI code. |
 | `Tapalight` | net10.0-windows (WinForms) | Tray icon, UDP listener, HID port, startup entry, command line. |
-| `tapalight-hook` | net48 (in Windows) | Reads a hook's JSON on stdin, sends the allowed fields by UDP, exits 0. Prints nothing. |
+| `tapalight-hook` | C++ (static, LLVM-MinGW): starts in about 15 ms, against 150 ms in .NET | Reads a hook's JSON on stdin, sends the allowed fields by UDP, exits 0. Prints nothing. |
 | `Tapalight.Tests` | net10.0 (xUnit) | Core tests, including a replay of anonymised real events; made-up lighting records. |
 
 ## Behaviour

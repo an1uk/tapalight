@@ -7,7 +7,7 @@
 **Architecture:** A device-free core (rules, lighting, settings editing) behind interfaces; a WinForms shell
 that owns UDP, HID and the tray; a tiny .NET Framework hook program.
 
-**Tech Stack:** C#, .NET 10 (`net10.0`, `net10.0-windows`), `net48` hook, xUnit, Inno Setup 6.
+**Tech Stack:** C#, .NET 10 (`net10.0`, `net10.0-windows`), a C++ hook built with LLVM-MinGW, xUnit, Inno Setup 6.
 
 **Spec:** `docs/superpowers/specs/2026-12-22-tapalight-design.md`
 
@@ -57,7 +57,7 @@ All throw `SettingsException(message)` and leave the file alone on anything unex
       spaces. See them fail, implement, pass, commit.
 
 ### Task 4: Hook program
-**Files:** `src/Tapalight.Hook/{Tapalight.Hook.csproj, Program.cs}`, `tests/.../HookProgramTests.cs`
+**Files:** `src/hook/hook.cpp`, `tests/.../HookProgramTests.cs`
 **Produces:** `tapalight-hook.exe claude|codex`, sends the allow-listed JSON of the spec.
 - [ ] Test runs the built exe against a UDP socket on an ephemeral port given by `TAPALIGHT_PORT`: allow-list
       only, IDs last 8, a planted secret absent, 5 MB payload forwarded, garbage exits 0 silently. Fail,

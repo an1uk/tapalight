@@ -8,11 +8,7 @@ namespace Tapalight.Tests;
 
 public class HookProgramTests
 {
-    private static string Exe()
-    {
-        var config = AppContext.BaseDirectory.Contains(@"\Release\") ? "Release" : "Debug";
-        return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Tapalight.Hook", "bin", config, "net48", "tapalight-hook.exe"));
-    }
+    private static string Exe() => Path.Combine(AppContext.BaseDirectory, "tapalight-hook.exe");
 
     private static (string? Sent, string Output, int Exit) Run(string stdin, string app = "claude")
     {
@@ -66,7 +62,21 @@ public class HookProgramTests
         Assert.Contains("\"codex\"", sent);
     }
 
+    [Fact]
+    public void Lookalike_text_inside_strings_and_nested_objects_is_not_read()
+    {
+        var (sent, _, _) = Run("""
+            {"note":"\"session_id\":\"fake\" } ]","tool_input":{"hook_event_name":"Fake","a":[1,{"b":"}"}]},
+             "n":-1.5e3,"t":true,"z":null,"hook_event_name":"Stop","session_id":"real"}
+            """);
+        using var doc = JsonDocument.Parse(sent!);
+        Assert.Equal("Stop", doc.RootElement.GetProperty("hook_event_name").GetString());
+        Assert.Equal("real", doc.RootElement.GetProperty("session_id").GetString());
+    }
+
     [Theory]
+    [InlineData("{\"hook_event_name\":\"Stop\",\"session_id\":\"s\"")]
+    [InlineData("{\"hook_event_name\":\"Stop\"} trailing")]
     [InlineData("")]
     [InlineData("not json")]
     [InlineData("[1,2]")]
