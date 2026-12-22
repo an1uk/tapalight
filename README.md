@@ -17,7 +17,7 @@ you wins.
 ## Status: early (0.2)
 
 0.2 is a rewrite in C++ with a settings window. Lighting the keys and restoring them has been confirmed on one
-real keypad; the installer has not been run. See [What is unverified](#what-is-unverified) before relying
+real keypad, and the installer has passed a silent install, upgrade and uninstall trial on one PC. See [What is unverified](#what-is-unverified) before relying
 on it.
 
 ## Requirements
@@ -107,7 +107,8 @@ following has been tried or seen:
 - The colour dialog, the tray icon, its tooltip and the first-run balloon.
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
-- Installing, upgrading from 0.1.0 and uninstalling with this installer.
+- The installer's windows and error prompts (it was trialled silently), its refusal to install or uninstall
+  while 0.2 is still running, and upgrading one 0.2 install over another.
 - Codex hooks on a real Codex, including whether it keeps trusting them after an upgrade.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
