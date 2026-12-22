@@ -48,8 +48,10 @@ $flags = @('-std=c++20', '-Os', '-flto', '-ffunction-sections', '-Wl,--gc-sectio
 $sources = @('tests\native', 'src\core', 'src\tools', 'src\actions' |
     ForEach-Object { Get-ChildItem $_ -Filter *.cpp } | ForEach-Object { Resolve-Path $_.FullName -Relative })
 New-Item -ItemType Directory -Force build | Out-Null
-# The tests take the app's parts that reach no device: hid_port.cpp is deliberately not among them.
-$sources += 'src\app\engine.cpp', 'src\app\control.cpp', 'src\app\connections.cpp', 'src\app\labels.cpp'
+# The tests take the app's parts that reach no device, send no key and open nothing: hid_port.cpp and
+# world.cpp are deliberately not among them.
+$sources += 'src\app\engine.cpp', 'src\app\control.cpp', 'src\app\connections.cpp', 'src\app\labels.cpp',
+    'src\app\hands.cpp'
 Invoke-Checked { g++ @flags @sources -o build\tests.exe -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid }
 Invoke-Checked { g++ @flags -mwindows src\hook\hook.cpp -o build\tapalight-hook.exe -lws2_32 }
 Assert-GuiProgram build\tapalight-hook.exe

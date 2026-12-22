@@ -8,65 +8,11 @@
 
 #include "actions/action.h"
 #include "check.h"
+#include "recorder.h"
 
 using namespace tl;
 
 namespace {
-
-using Log = std::vector<std::string>;
-
-const char *appName(App app) {
-    switch (app) {
-        case App::Claude: return "claude";
-        case App::Codex: return "codex";
-        case App::Terminal: return "terminal";
-        case App::None: break;
-    }
-    return "none";
-}
-
-struct Recorder : World {
-    Log log;
-    App inFront = App::None;
-    bool links = true;                                          // whether links open
-    std::set<App> open{App::Claude, App::Codex, App::Terminal};  // what can be brought forward
-    std::vector<SessionInfo> all;
-
-    void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
-    void up(const tl::Chord &chord) override { log.push_back("up " + text(chord)); }
-    void wheel(int notches, bool ctrl) override {
-        log.push_back("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : ""));
-    }
-    App front() override { return inFront; }
-    bool openLink(const std::string &uri) override {
-        log.push_back("link " + uri);
-        return links;
-    }
-    bool openTarget(const std::string &target) override {
-        log.push_back("open " + target);
-        return true;
-    }
-    bool bringForward(App app) override {
-        log.push_back(std::string("forward ") + appName(app));
-        return open.contains(app);
-    }
-    bool startApp(App app) override {
-        log.push_back(std::string("start ") + appName(app));
-        return true;
-    }
-    void lockPc() override { log.push_back("lock"); }
-    std::vector<SessionInfo> sessions() override { return all; }
-    void togglePause() override { log.push_back("pause"); }
-    void clearFinished() override { log.push_back("clear"); }
-
-    Log take() { return std::exchange(log, {}); }
-
-private:
-    static std::string text(const tl::Chord &chord) {
-        const std::string named = chordText(chord);
-        return named.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : named;
-    }
-};
 
 struct Rig {
     Recorder world;
@@ -87,8 +33,6 @@ struct Rig {
     }
     void tick(double now) { memory.dictating.tick(world, now); }
 };
-
-Log tapped(const std::string &keys) { return {"down " + keys, "up " + keys}; }
 
 }  // namespace
 
@@ -234,6 +178,54 @@ TEST(Open_opens_what_was_chosen) {
     CHECK(r.pressed("open").empty());
 }
 
+TEST(Only_whole_paths_and_web_addresses_are_opened) {
+    for (const char *good : {"C:\\a b\\c.txt", "d:/x", "\\\\server\\share\\x", "http://a", "HTTPS://example.com/?a=1&b=2"})
+        CHECK(safeTarget(good));
+    for (const char *bad : {"", "notepad", "notepad.exe", "..\\x.exe", "\\x", "C:x", "C:", "file:///C:/x", "javascript:x",
+                            "ms-settings:", "shell:AppsFolder", "http:", "https://", "\\\\.\\pipe\\x",
+                            "\\\\?\\C:\\x", "\\\\", "\"C:\\x\"", "https://a\n", "C:\\\xFF"})
+        CHECK(!safeTarget(bad));
+}
+
+TEST(What_could_not_be_opened_is_a_problem_that_names_nothing) {
+    Rig r;
+    r.binding.value = "C:\\secret.txt";
+    r.press("open");
+    CHECK(!r.memory.problem);
+    r.world.opens = false;
+    r.press("open");
+    REQUIRE(r.memory.problem);
+    CHECK(r.memory.problem->find("secret") == std::string::npos);
+    r.memory.problem.reset();
+    r.binding.value = "notepad";
+    CHECK(r.pressed("open") == Log{"open C:\\secret.txt", "open C:\\secret.txt"});  // the two above
+    CHECK(r.memory.problem);
+}
+
+TEST(What_each_control_asks_of_the_keypad) {
+    CHECK(wishesFor({})[0].take == false);
+    Keys keys = suggestedKeys();
+    const auto at = [](const KeyWishes &all, Control c) { return all[static_cast<int>(c)]; };
+    KeyWishes wishes = wishesFor(keys);
+    for (const Control c : {Control::Left, Control::Middle, Control::Right})
+        CHECK(at(wishes, c).take && !at(wishes, c).media);
+    CHECK(at(wishes, Control::Press).take && at(wishes, Control::Press).media == 8);
+    CHECK(at(wishes, Control::TurnLeft).take && at(wishes, Control::TurnLeft).media == 11);
+    CHECK(at(wishes, Control::TurnRight).take && at(wishes, Control::TurnRight).media == 10);
+    keys.left.action = "from-a-later-version";
+    keys.middle.action = "none";
+    keys.right.action = "volume";  // the dial's
+    keys.press.action = "own";
+    keys.turn.action = "scroll";
+    wishes = wishesFor(keys);
+    CHECK(!at(wishes, Control::Left).take);
+    CHECK(at(wishes, Control::Middle).take);
+    CHECK(!at(wishes, Control::Right).take);
+    CHECK(!at(wishes, Control::Press).take);
+    CHECK(at(wishes, Control::TurnLeft).take && !at(wishes, Control::TurnLeft).media);
+    CHECK(at(wishes, Control::TurnRight).take);
+}
+
 TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
     Rig r;
     CHECK(r.pressed("ai-stop").empty());
@@ -345,6 +337,7 @@ TEST(Dictation_holds_the_key_in_Claude_and_in_a_terminal) {
         r.press("ai-dictate");
         CHECK(r.memory.dictating.active());
         CHECK(r.world.take() == Log{std::string("down ") + keys});
+        r.world.inFront = App::None;  // it is still held, but nothing more is typed there
         r.tick(100);
         CHECK(r.world.take().empty());
         r.release("ai-dictate", 101);
@@ -353,6 +346,33 @@ TEST(Dictation_holds_the_key_in_Claude_and_in_a_terminal) {
         r.release("ai-dictate", 102);
         CHECK(r.world.take().empty());
     }
+}
+
+// Claude Code knows a held key only by its repeats, which Windows does not make for a key sent by a program.
+TEST(Dictation_repeats_the_key_in_a_terminal_as_a_keyboard_does) {
+    Rig r;
+    r.world.inFront = App::Terminal;
+    r.press("ai-dictate", 10);
+    CHECK(r.world.take() == Log{"down Space"});
+    r.tick(10.01);
+    CHECK(r.world.take().empty());
+    r.tick(10.04);
+    CHECK(r.world.take() == Log{"down Space"});
+    r.tick(10.05);
+    CHECK(r.world.take().empty());
+    r.world.inFront = App::Claude;
+    r.tick(11);
+    CHECK(r.world.take().empty());
+    r.world.inFront = App::Terminal;
+    r.tick(12);
+    CHECK(r.world.take() == Log{"down Space"});
+    r.release("ai-dictate", 13);
+    CHECK(r.world.take() == Log{"up Space"});
+
+    r.world.inFront = App::Claude;
+    r.press("ai-dictate", 20);
+    r.tick(21);
+    CHECK(r.world.take() == Log{"down RightCtrl"});
 }
 
 TEST(Dictation_taps_twice_in_Codex) {

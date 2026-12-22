@@ -62,11 +62,13 @@ void put(wchar_t (&to)[N], const std::wstring &text) {
 }  // namespace
 
 Tray::Tray(HINSTANCE instance, HWND owner, Engine &engine, Connections &connections,
-           const std::filesystem::path &folder, std::function<void()> quit)
+           const std::filesystem::path &folder, std::function<bool()> stop,
+           std::function<void()> quit)
     : owner_(owner),
       taskbarCreated_(RegisterWindowMessageW(L"TaskbarCreated")),
       model_(engine, connections, folder),
       window_(instance, model_, [this] { refresh(); }),
+      stop_(std::move(stop)),
       quit_(std::move(quit)) {
     model_.readLinks();
     colour_ = kSilver;
@@ -155,7 +157,7 @@ void Tray::menu(int x, int y) {
         window_.open();
     } else if (chosen == kQuit) {
         close();
-        if (!model_.engine.stop())
+        if (!stop_())
             MessageBoxW(nullptr, L"The keypad could not be restored. Unplug it and plug it in again.", L"Tapalight",
                         MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         quit_();

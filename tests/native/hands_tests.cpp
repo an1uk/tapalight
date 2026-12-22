@@ -1,0 +1,408 @@
+// What becomes of a key that was pressed. The hotkeys are pretended, and the World only records.
+#include <windows.h>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <set>
+#include <string>
+
+#include "app/hands.h"
+#include "check.h"
+#include "recorder.h"
+
+namespace {
+
+constexpr int kLeft = static_cast<int>(Control::Left), kMiddle = static_cast<int>(Control::Middle),
+              kRight = static_cast<int>(Control::Right), kPress = static_cast<int>(Control::Press),
+              kTurnLeft = static_cast<int>(Control::TurnLeft), kTurnRight = static_cast<int>(Control::TurnRight);
+constexpr unsigned kAll = (1u << kKeys) - 1;
+
+struct Hotkeys : Grabber {
+    std::set<int> grabbed, elsewhere, down;  // elsewhere: another program has it
+    int tries = 0;
+    bool grab(int key) override {
+        ++tries;
+        return !elsewhere.contains(key) && grabbed.insert(key).second;
+    }
+    void letGo(int key) override { grabbed.erase(key); }
+    bool held(int key) override { return down.contains(key); }
+};
+
+Keys chosen() {
+    Keys keys;
+    keys.left.action = "copy";
+    keys.middle.action = "ai-dictate";
+    keys.right.action = "ai-stop";
+    keys.turn.action = "scroll";
+    return keys;
+}
+
+struct Desk {
+    Recorder world;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    Desk() {
+        world.inFront = App::Claude;
+        bindings.set(chosen(), kAll);
+    }
+    void dictate(double now = 0) {
+        hotkeys.down.insert(kMiddle);
+        bindings.pressed(kMiddle, now);
+    }
+};
+
+}  // namespace
+
+TEST(Bindings_take_the_keys_that_have_an_action) {
+    Desk d;
+    CHECK(d.hotkeys.grabbed == std::set{kLeft, kMiddle, kRight, kTurnLeft, kTurnRight});  // the press is its own
+    d.bindings.set(chosen(), 1u << kLeft);
+    CHECK(d.hotkeys.grabbed == std::set{kLeft});
+    Keys keys = chosen();
+    keys.left.action = "none";
+    d.bindings.set(keys, 1u << kLeft);
+    CHECK(d.hotkeys.grabbed == std::set{kLeft});  // or its key would reach the app in front
+    keys.left.action = "from-a-later-version";
+    d.bindings.set(keys, 1u << kLeft);
+    CHECK(d.hotkeys.grabbed.empty());
+    CHECK(!d.bindings.problem());
+}
+
+TEST(Bindings_do_the_action_of_the_control) {
+    Desk d;
+    d.bindings.pressed(kLeft, 0);
+    CHECK(d.world.take() == tapped("Ctrl+C"));
+    d.bindings.pressed(kRight, 0);
+    CHECK(d.world.take() == tapped("Esc"));
+    d.bindings.pressed(kTurnLeft, 0);
+    d.bindings.pressed(kTurnRight, 0);
+    CHECK(d.world.take() == Log{"wheel 1", "wheel -1"});
+    CHECK(!d.bindings.busy());
+    for (const int key : {kPress, -1, kKeys, 1000}) d.bindings.pressed(key, 0);
+    CHECK(d.world.take().empty());
+    d.bindings.set(chosen(), 0);
+    d.bindings.pressed(kLeft, 0);  // was already on its way
+    CHECK(d.world.take().empty());
+}
+
+TEST(Bindings_find_the_release) {
+    Desk d;
+    d.dictate(1);
+    CHECK(d.bindings.busy());
+    d.bindings.tick(1.1);
+    CHECK(d.world.take() == Log{"down RightCtrl"});
+    d.bindings.pressed(kMiddle, 1.2);  // the keyboard's repeat of a key still held
+    CHECK(d.world.take().empty());
+    d.hotkeys.down.clear();
+    d.bindings.tick(2);
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+    CHECK(!d.bindings.busy());
+}
+
+TEST(Bindings_do_not_begin_to_dictate_once_the_key_is_let_go) {
+    Desk d;
+    d.world.inFront = App::None;
+    d.dictate(1);
+    CHECK(d.world.take() == Log{"forward claude"});
+    CHECK(d.bindings.busy());
+    d.hotkeys.down.clear();
+    d.world.inFront = App::Claude;  // both since the last look
+    d.bindings.tick(1.1);
+    CHECK(d.world.take().empty());
+    CHECK(!d.bindings.busy());
+}
+
+TEST(Bindings_end_what_has_run_too_long) {
+    Desk d;
+    d.dictate(1);
+    d.world.take();
+    d.bindings.tick(302);
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+    CHECK(!d.bindings.busy());  // though the key is still down
+}
+
+TEST(Bindings_are_not_busy_if_dictation_could_not_begin) {
+    Desk d;
+    d.world.inFront = App::None;
+    d.world.open.clear();
+    d.dictate();
+    CHECK(!d.bindings.busy());
+}
+
+TEST(Bindings_let_go_of_what_is_held) {
+    const std::function<void(Desk &)> ways[] = {
+        [](Desk &d) { d.bindings.releaseAll(); },
+        [](Desk &d) { d.bindings.set(chosen(), 0); },           // the keypad has gone, or its keys are back
+        [](Desk &d) { d.bindings.set(chosen(), kAll & ~1u); },
+        [](Desk &d) {
+            Keys keys = chosen();
+            keys.middle.action = "paste";
+            d.bindings.set(keys, kAll);
+        },
+        [](Desk &d) {
+            Keys keys = chosen();
+            keys.dictation.claude = "F9";
+            d.bindings.set(keys, kAll);
+        },
+        [](Desk &d) { d.bindings.setObserver([](int) {}); },
+    };
+    for (const auto &way : ways) {
+        Desk d;
+        d.dictate();
+        CHECK(d.world.take() == Log{"down RightCtrl"});
+        way(d);
+        CHECK(d.world.take() == Log{"up RightCtrl"});
+        CHECK(!d.bindings.busy());
+        d.bindings.tick(1);
+        d.bindings.releaseAll();
+        CHECK(d.world.take().empty());
+    }
+    Desk same;
+    same.dictate();
+    same.world.take();
+    same.bindings.set(chosen(), kAll);  // nothing has changed
+    CHECK(same.world.take().empty());
+    CHECK(same.bindings.busy());
+}
+
+TEST(Bindings_let_one_dictation_end_before_the_next) {
+    Desk d;
+    Keys keys = chosen();
+    keys.left.action = "ai-dictate";
+    d.bindings.set(keys, kAll);
+    d.dictate();
+    d.hotkeys.down.insert(kLeft);
+    d.bindings.pressed(kLeft, 1);
+    CHECK(d.world.take() == Log{"down RightCtrl", "up RightCtrl", "down RightCtrl"});
+    d.hotkeys.down.erase(kMiddle);
+    d.bindings.tick(2);
+    CHECK(d.world.take().empty());  // the left key still dictates
+    d.hotkeys.down.clear();
+    d.bindings.tick(3);
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+}
+
+TEST(Bindings_report_a_key_another_program_has) {
+    Desk d;
+    d.hotkeys.elsewhere = {kLeft};
+    d.bindings.set(chosen(), 0);
+    d.bindings.set(chosen(), kAll);
+    REQUIRE(d.bindings.problem());
+    CHECK(d.bindings.problem()->find("F21 (left key)") != std::string::npos);
+    CHECK(d.bindings.problem()->find("middle") == std::string::npos);
+    d.bindings.pressed(kRight, 0);
+    CHECK(d.world.take() == tapped("Esc"));  // the others work
+    d.bindings.pressed(kLeft, 0);
+    CHECK(d.world.take().empty());
+    d.hotkeys.elsewhere.clear();
+    d.bindings.set(chosen(), kAll);  // tried again
+    CHECK(!d.bindings.problem());
+    CHECK(d.hotkeys.grabbed.contains(kLeft));
+    d.hotkeys.elsewhere = {kLeft};
+    const int tries = d.hotkeys.tries;
+    d.bindings.set(chosen(), kAll);
+    CHECK(d.hotkeys.tries == tries);
+}
+
+TEST(Bindings_report_what_could_not_be_opened_until_the_next_press) {
+    Desk d;
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\secret.txt", ""};
+    d.bindings.set(keys, kAll);
+    d.world.opens = false;
+    d.bindings.pressed(kLeft, 0);
+    REQUIRE(d.bindings.problem());
+    CHECK(d.bindings.problem()->find("secret") == std::string::npos);
+    d.bindings.pressed(kRight, 0);
+    CHECK(!d.bindings.problem());
+}
+
+TEST(Bindings_only_show_presses_to_an_observer) {
+    Desk d;
+    std::vector<int> seen;
+    d.bindings.setObserver([&](int key) { seen.push_back(key); });
+    d.bindings.pressed(kLeft, 0);
+    d.dictate();
+    CHECK(seen == std::vector{kLeft, kMiddle});
+    CHECK(d.world.take().empty());
+    CHECK(!d.bindings.busy());
+    d.bindings.setObserver(nullptr);
+    d.bindings.pressed(kLeft, 0);
+    CHECK(d.world.take() == tapped("Ctrl+C"));
+}
+
+// The thread. Its window is this process's own, and takes no real hotkey.
+
+namespace {
+
+struct Bench {
+    std::shared_ptr<Recorder> world = std::make_shared<Recorder>();
+    std::shared_ptr<std::atomic<bool>> down = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<int>> grabbed = std::make_shared<std::atomic<int>>(0);
+
+    struct Pretended : Grabber {
+        std::shared_ptr<std::atomic<bool>> down;
+        std::shared_ptr<std::atomic<int>> grabbed;
+        bool grab(int) override { return ++*grabbed; }
+        void letGo(int) override { --*grabbed; }
+        bool held(int) override { return *down; }
+    };
+
+    Hands hands{world, [down = down, grabbed = grabbed](HWND) {
+                    auto made = std::make_unique<Pretended>();
+                    made->down = down;
+                    made->grabbed = grabbed;
+                    return made;
+                }};
+
+    Bench() { world->inFront = App::Claude; }
+
+    static HWND window() {
+        for (HWND at = nullptr; (at = FindWindowExW(HWND_MESSAGE, at, L"Tapalight.Keys", nullptr));) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(at, &process);
+            if (process == GetCurrentProcessId()) return at;
+        }
+        return nullptr;
+    }
+    // Returns once the thread has handled it, so that what it recorded can be read.
+    static void press(int key) {
+        REQUIRE(window());
+        SendMessageW(window(), WM_HOTKEY, static_cast<WPARAM>(key), 0);
+    }
+};
+
+bool soon(const std::function<bool()> &holds) {
+    for (int i = 0; i < 200 && !holds(); i++) Sleep(10);
+    return holds();
+}
+
+}  // namespace
+
+TEST(Hands_do_what_the_keys_say) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    b.press(kLeft);
+    CHECK(b.world->take() == tapped("Ctrl+C"));
+    b.press(kLeft + kKeys * 2);  // with Ctrl held
+    CHECK(b.world->take() == tapped("Ctrl+C"));
+    b.press(kKeys * 16 + kLeft);
+    CHECK(b.world->take().empty());
+}
+
+TEST(Hands_find_the_release_by_themselves) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    *b.down = true;
+    b.press(kMiddle);
+    Sleep(100);
+    b.press(kPress);  // which does nothing, but waits for the thread
+    CHECK(b.world->take() == Log{"down RightCtrl"});
+    *b.down = false;
+    Sleep(200);
+    b.press(kPress);
+    CHECK(b.world->take() == Log{"up RightCtrl"});
+}
+
+TEST(Hands_let_go_when_asked_and_when_they_end) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    *b.down = true;
+    b.press(kMiddle);
+    b.hands.releaseAll();  // waits
+    CHECK(b.world->take() == Log{"down RightCtrl", "up RightCtrl"});
+    b.press(kMiddle);
+    b.hands.stop();
+    CHECK(b.world->take() == Log{"down RightCtrl", "up RightCtrl"});
+    CHECK(*b.grabbed == 0);
+    CHECK(!b.window());
+    b.hands.set(chosen(), kAll);  // nothing any more
+    b.hands.releaseAll();
+    b.hands.stop();
+    CHECK(*b.grabbed == 0);
+}
+
+TEST(Hands_show_presses_to_an_observer) {
+    Bench b;
+    b.hands.set(chosen(), kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    const auto seen = std::make_shared<std::atomic<int>>(-1);
+    b.hands.setObserver([seen](int key) { *seen = key; });
+    b.press(kPress);  // the observer was posted before it, but a sent message overtakes
+    REQUIRE(soon([&] {
+        b.press(kLeft);
+        return *seen == kLeft;
+    }));
+    b.world->take();
+    b.press(kLeft);
+    CHECK(b.world->take().empty());
+}
+
+namespace {
+
+// Opening something may run a message loop inside the shell.
+struct Pumping : Recorder {
+    std::function<void()> inside;
+    bool openTarget(const std::string &target) override {
+        inside();
+        return Recorder::openTarget(target);
+    }
+};
+
+}  // namespace
+
+TEST(Hands_put_off_what_arrives_while_something_is_being_opened) {
+    const auto world = std::make_shared<Pumping>();
+    Bench b;
+    b.hands.stop();
+    Hands hands(world, [&](HWND) {
+        auto made = std::make_unique<Bench::Pretended>();
+        made->down = b.down;
+        made->grabbed = b.grabbed;
+        return made;
+    });
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\x", ""};
+    hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    std::atomic<int> during = -1;
+    world->inside = [&] {
+        hands.set(keys, 0);
+        MSG message;
+        for (int i = 0; i < 5; i++, Sleep(10))
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+        SendMessageW(b.window(), WM_HOTKEY, static_cast<WPARAM>(kTurnLeft), 0);
+        during = b.grabbed->load();
+    };
+    b.press(kLeft);
+    CHECK(during == 5);
+    CHECK(*b.grabbed == 0);
+    CHECK(world->take() == Log{"open C:\\x"});
+}
+
+TEST(Hands_do_not_wait_for_ever_for_something_stuck) {
+    const auto world = std::make_shared<Pumping>();
+    const auto down = std::make_shared<std::atomic<bool>>(false);
+    const auto grabbed = std::make_shared<std::atomic<int>>(0);
+    Hands hands(world, [=](HWND) {
+        auto made = std::make_unique<Bench::Pretended>();
+        made->down = down;
+        made->grabbed = grabbed;
+        return made;
+    });
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\x", ""};
+    hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *grabbed == 5; }));
+    world->inside = [] { Sleep(3000); };
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kLeft), 0);
+    Sleep(100);
+    const ULONGLONG from = GetTickCount64();
+    hands.stop();
+    CHECK(GetTickCount64() - from < 2000);
+    CHECK(soon([&] { return *grabbed == 0; }));  // and it lets go as soon as it can
+}

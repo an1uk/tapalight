@@ -1,0 +1,294 @@
+#include "app/world.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <string_view>
+
+#include "core/files.h"
+#include "core/text.h"
+
+namespace tl {
+namespace {
+
+namespace fs = std::filesystem;
+
+// What both have in common: the engine is this copy's own.
+struct EngineWorld : World {
+    std::weak_ptr<Engine> engine;
+    explicit EngineWorld(std::weak_ptr<Engine> e) : engine(std::move(e)) {}
+
+    std::vector<SessionInfo> sessions() override {
+        const auto there = engine.lock();
+        return there ? there->snapshot().sessions : std::vector<SessionInfo>{};
+    }
+    void togglePause() override {
+        if (const auto there = engine.lock()) there->setPaused(!there->snapshot().paused);
+    }
+    void clearFinished() override {
+        if (const auto there = engine.lock()) there->clearFinished();
+    }
+};
+
+// Keys
+
+// Those that a keyboard sends with the E0 prefix. MapVirtualKey does not say so for all of them.
+bool isExtended(WORD key) {
+    switch (key) {
+        case VK_RCONTROL: case VK_RMENU: case VK_LWIN: case VK_RWIN: case VK_APPS: case VK_INSERT: case VK_DELETE:
+        case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT: case VK_LEFT: case VK_RIGHT: case VK_UP:
+        case VK_DOWN: case VK_SNAPSHOT: case VK_DIVIDE: case VK_NUMLOCK:
+            return true;
+    }
+    return key >= VK_VOLUME_MUTE && key <= VK_MEDIA_PLAY_PAUSE;
+}
+
+// The scan code goes with it, as some apps tell keys, and left from right, by that alone.
+INPUT keyInput(WORD key, bool up) {
+    if (key == VK_CONTROL) key = VK_LCONTROL;
+    if (key == VK_SHIFT) key = VK_LSHIFT;
+    if (key == VK_MENU) key = VK_LMENU;
+    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = key;
+    input.ki.wScan = key == VK_SNAPSHOT ? 0x37 : static_cast<WORD>(MapVirtualKeyExW(key, MAPVK_VK_TO_VSC, layout));
+    input.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (isExtended(key) ? KEYEVENTF_EXTENDEDKEY : 0);
+    return input;
+}
+
+void send(std::vector<INPUT> &inputs) {
+    if (!inputs.empty()) SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+// Windows
+
+App appOf(HWND window) {
+    // A console's window is said to be of the program in it, which may be Claude Code's own claude.exe.
+    wchar_t kind[64] = L"";
+    GetClassNameW(window, kind, static_cast<int>(std::size(kind)));
+    if (std::wstring_view(kind) == L"ConsoleWindowClass") return App::Terminal;
+
+    DWORD id = 0;
+    GetWindowThreadProcessId(window, &id);
+    const HANDLE process = id ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id) : nullptr;
+    if (!process) return App::None;
+    std::wstring path(32768, L'\0');
+    DWORD length = static_cast<DWORD>(path.size());
+    const BOOL named = QueryFullProcessImageNameW(process, 0, path.data(), &length);
+    CloseHandle(process);
+    if (!named) return App::None;
+    path.resize(length);
+    std::wstring name = path.substr(path.rfind(L'\\') + 1);
+    CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
+    if (name == L"claude.exe") return App::Claude;
+    if (name == L"chatgpt.exe" || name == L"codex.exe") return App::Codex;
+    for (const wchar_t *terminal : {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe", L"cmd.exe",
+                                    L"wezterm-gui.exe", L"alacritty.exe"})
+        if (name == terminal) return App::Terminal;
+    return App::None;
+}
+
+struct Search {
+    App app;
+    HWND found = nullptr;
+};
+
+// The front one first, so the first that fits is the one used last.
+BOOL CALLBACK look(HWND window, LPARAM lParam) {
+    auto &search = *reinterpret_cast<Search *>(lParam);
+    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) || !GetWindowTextLengthW(window) ||
+        GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)
+        return TRUE;
+    if (appOf(window) != search.app) return TRUE;
+    search.found = window;
+    return FALSE;
+}
+
+// The shell
+
+// file is one path or address, and is not read as a command line. Shows nothing if it fails.
+bool shellOpen(const std::wstring &file, const std::wstring &folder = {}) {
+    AllowSetForegroundWindow(ASFW_ANY);  // it may be a program already running that comes forward
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpFile = file.c_str();
+    info.lpDirectory = folder.empty() ? nullptr : folder.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&info) != FALSE;
+}
+
+// Whether some app opens such links. If none does, Windows would offer to look for one in its shop.
+bool hasApp(const wchar_t *scheme) {
+    IApplicationAssociationRegistration *registration = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ApplicationAssociationRegistration, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_IApplicationAssociationRegistration, reinterpret_cast<void **>(&registration))))
+        return false;
+    LPWSTR name = nullptr;
+    const bool found = SUCCEEDED(registration->QueryCurrentDefault(scheme, AT_URLPROTOCOL, AL_EFFECTIVE, &name));
+    CoTaskMemFree(name);
+    registration->Release();
+    return found;
+}
+
+struct RealWorld : EngineWorld {
+    using EngineWorld::EngineWorld;
+
+    void down(const tl::Chord &chord) override {
+        std::vector<INPUT> inputs;
+        for (const uint16_t key : chord.keys) inputs.push_back(keyInput(key, false));
+        send(inputs);
+    }
+    void up(const tl::Chord &chord) override {
+        std::vector<INPUT> inputs;
+        for (auto key = chord.keys.rbegin(); key != chord.keys.rend(); ++key) inputs.push_back(keyInput(*key, true));
+        send(inputs);
+    }
+    void wheel(int notches, bool ctrl) override {
+        INPUT turn{};
+        turn.type = INPUT_MOUSE;
+        turn.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        turn.mi.mouseData = static_cast<DWORD>(notches * WHEEL_DELTA);
+        std::vector<INPUT> inputs;
+        if (ctrl) inputs.push_back(keyInput(VK_CONTROL, false));
+        inputs.push_back(turn);
+        if (ctrl) inputs.push_back(keyInput(VK_CONTROL, true));
+        send(inputs);
+    }
+    App front() override {
+        const HWND window = GetForegroundWindow();
+        return window ? appOf(window) : App::None;
+    }
+    bool openLink(const std::string &uri) override {
+        for (const auto &[start, scheme] : {std::pair("codex:", L"codex"), std::pair("claude:", L"claude")})
+            if (uri.starts_with(start)) return hasApp(scheme) && shellOpen(wide(uri));
+        return false;
+    }
+    bool openTarget(const std::string &target) override {
+        if (!safeTarget(target)) return false;
+        const std::wstring file = wide(target);
+        if (target[1] == 't' || target[1] == 'T') return shellOpen(file);  // http or https
+        // Windows tries other names for a path that is not there, such as C:\Program.exe.
+        if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+        return shellOpen(file, fs::path(file).parent_path().native());
+    }
+    bool bringForward(App app) override {
+        Search search{app};
+        EnumWindows(look, reinterpret_cast<LPARAM>(&search));
+        if (!search.found) return false;
+        if (IsIconic(search.found)) ShowWindowAsync(search.found, SW_RESTORE);  // which does not wait for it
+        SetForegroundWindow(search.found);
+        return true;
+    }
+    // As the installed apps are called on 2026-12-22. The Codex app names itself ChatGPT.
+    bool startApp(App app) override {
+        if (app == App::Claude) return shellOpen(L"shell:AppsFolder\\AnthropicPBC.Claude_fnn82j28hfe8t!Claude");
+        if (app == App::Codex) return shellOpen(L"shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App");
+        return false;
+    }
+    void lockPc() override { LockWorkStation(); }
+};
+
+struct Hotkeys : Grabber {
+    static constexpr int kModifiers = 16;  // every combination of Alt, Ctrl, Shift and Win
+    HWND window;
+    explicit Hotkeys(HWND w) : window(w) {}
+
+    // The key works too while the user, or an action, holds a modifier. Only the bare one has to be free.
+    bool grab(int key) override {
+        for (int modifiers = 0; modifiers < kModifiers; modifiers++)
+            if (!RegisterHotKey(window, key + kKeys * modifiers, static_cast<UINT>(modifiers) | MOD_NOREPEAT,
+                                static_cast<UINT>(VK_F19 + key)) &&
+                modifiers == 0)
+                return false;
+        return true;
+    }
+    void letGo(int key) override {
+        for (int modifiers = 0; modifiers < kModifiers; modifiers++) UnregisterHotKey(window, key + kKeys * modifiers);
+    }
+    bool held(int key) override { return (GetAsyncKeyState(VK_F19 + key) & 0x8000) != 0; }
+};
+
+// Simulated
+
+struct SimulatedWorld : EngineWorld {
+    fs::path folder;
+    SimulatedWorld(std::weak_ptr<Engine> e, fs::path f) : EngineWorld(std::move(e)), folder(std::move(f)) {}
+
+    void down(const tl::Chord &chord) override { say("down " + name(chord)); }
+    void up(const tl::Chord &chord) override { say("up " + name(chord)); }
+    void wheel(int notches, bool ctrl) override { say("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : "")); }
+    App front() override {
+        std::string text;
+        try {
+            text = readFile(folder / L"front.txt", true).value_or("");
+        } catch (const FileError &) {
+            // being written
+        }
+        text.erase(std::ranges::find_if(text, [](char c) { return c < 'a' || c > 'z'; }), text.end());
+        for (const App app : {App::Claude, App::Codex, App::Terminal})
+            if (text == name(app)) return app;
+        return App::None;
+    }
+    bool openLink(const std::string &uri) override { return say("link " + uri); }
+    bool openTarget(const std::string &target) override { return say("open " + target); }
+    bool bringForward(App app) override { return say(std::string("forward ") + name(app)); }
+    bool startApp(App app) override { return say(std::string("start ") + name(app)); }
+    void lockPc() override { say("lock"); }
+    void togglePause() override {
+        say("pause");
+        EngineWorld::togglePause();
+    }
+    void clearFinished() override {
+        say("clear");
+        EngineWorld::clearFinished();
+    }
+
+private:
+    static const char *name(App app) {
+        return app == App::Claude ? "claude" : app == App::Codex ? "codex" : app == App::Terminal ? "terminal" : "none";
+    }
+    static std::string name(const tl::Chord &chord) {
+        const std::string text = chordText(chord);
+        return text.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : text;
+    }
+    bool say(const std::string &line) {
+        const HANDLE file = CreateFileW((folder / L"actions.txt").c_str(), FILE_APPEND_DATA,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        const std::string text = line + "\r\n";
+        DWORD written = 0;
+        WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+        CloseHandle(file);
+        return true;
+    }
+};
+
+struct SimulatedGrabber : Grabber {
+    fs::path file;
+    explicit SimulatedGrabber(fs::path f) : file(std::move(f)) {}
+    bool grab(int) override { return true; }
+    void letGo(int) override {}
+    bool held(int) override { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; }
+};
+
+}  // namespace
+
+std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine) { return std::make_shared<RealWorld>(std::move(engine)); }
+
+std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, fs::path folder) {
+    return std::make_shared<SimulatedWorld>(std::move(engine), std::move(folder));
+}
+
+std::unique_ptr<Grabber> hotkeys(HWND window) { return std::make_unique<Hotkeys>(window); }
+
+std::function<std::unique_ptr<Grabber>(HWND)> simulatedGrabber(fs::path folder) {
+    return [file = std::move(folder) / L"held.txt"](HWND) { return std::make_unique<SimulatedGrabber>(file); };
+}
+
+}  // namespace tl

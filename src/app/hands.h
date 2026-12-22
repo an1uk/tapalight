@@ -1,0 +1,86 @@
+// Takes the neutral keys the keypad sends and does the action the user chose for each.
+#pragma once
+#include <windows.h>
+
+#include <functional>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include "actions/action.h"
+
+namespace tl {
+
+// The hotkeys. Those of the tests and of --simulate take nothing. Keys are controls, 0 to 5.
+struct Grabber {
+    virtual ~Grabber() = default;
+    virtual bool grab(int key) = 0;  // false if another program has it
+    virtual void letGo(int key) = 0;
+    virtual bool held(int key) = 0;
+};
+
+// What to do for each key, and what is still held. One thread owns it. Times are in seconds, from a clock that
+// never goes back.
+class Bindings {
+public:
+    Bindings(World &world, Grabber &grabber) : world_(world), grabber_(grabber) {}
+
+    // Takes the keys of the controls that are both in taken (bits) and have an action. If anything is
+    // different from before, it lets go of what is held first. Tries again for a key it could not have.
+    void set(const Keys &keys, unsigned taken);
+    void pressed(int key, double now);
+    void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
+    void releaseAll();
+    bool busy() const { return held_ || memory_.dictating.active(); }
+    std::optional<std::string> problem() const;
+    // While set, presses are shown to it and not acted on.
+    void setObserver(std::function<void(int key)> seen);
+
+private:
+    struct Held {
+        int key;
+        const Action *action;
+        Binding binding;  // both as they were at the press
+        Dictation dictation;
+    };
+
+    World &world_;
+    Grabber &grabber_;
+    Keys keys_;
+    unsigned taken_ = 0, grabbed_ = 0, refused_ = 0;
+    Memory memory_;
+    std::optional<Held> held_;  // one at most: only dictation holds anything
+    std::function<void(int)> seen_;
+};
+
+// The thread that owns the hotkeys and does the actions: opening something may take a while. Its window, of
+// class "Tapalight.Keys", gets WM_HOTKEY with the control's number.
+class Hands {
+public:
+    // Both are used on that thread only. The window is the one the hotkeys are to report to.
+    Hands(std::shared_ptr<World> world, std::function<std::unique_ptr<Grabber>(HWND)> makeGrabber);
+    ~Hands() { stop(); }
+
+    // As Bindings::set(). Does not wait, and costs little if nothing has changed.
+    void set(const Keys &keys, unsigned taken);
+    // Lets go of what is held. Returns when that is done, or after 1 s.
+    void releaseAll();
+    // Lets go of everything, for good. Waits as releaseAll() does.
+    void stop();
+    std::optional<std::string> problem();
+    // seen is called on that thread, and must not wait for another. nullptr ends it.
+    void setObserver(std::function<void(int key)> seen);
+
+private:
+    struct State;
+    static void run(const std::shared_ptr<State> &state);
+    static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+
+    std::shared_ptr<State> state_;  // the thread holds it too, so that one that is stuck can be left behind
+    std::thread thread_;
+    std::future<void> ended_;
+};
+
+}  // namespace tl

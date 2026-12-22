@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 
+#include "actions/action.h"
 #include "app/engine.h"
 #include "check.h"
 #include "temp.h"
@@ -18,6 +19,8 @@ namespace {
 struct Pad {
     SimulatedPort port;
     std::atomic<bool> gone = false;
+    std::atomic<bool> lightsFail = false, keysFail = false;
+    std::atomic<int> connects = 0, keyReads = 0, keyWrites = 0;
     std::atomic<int> checks = 0, slow = 0;  // slow: milliseconds each read takes
 };
 
@@ -26,15 +29,17 @@ struct Wrapper : LedPort {
     explicit Wrapper(std::shared_ptr<Pad> p) : pad(std::move(p)) {}
     Record read(int led) override {
         if (pad->slow) Sleep(pad->slow);
-        if (pad->gone) throw PortError("No FiiO KB1 found.");
+        if (pad->gone || pad->lightsFail) throw PortError("No FiiO KB1 found.");
         return pad->port.read(led);
     }
     void write(int led, const Record &record, const Record &original) override { pad->port.write(led, record, original); }
     Record readKey(int key) override {
-        if (pad->gone) throw PortError("No FiiO KB1 found.");
+        ++pad->keyReads;
+        if (pad->gone || pad->keysFail) throw PortError("No FiiO KB1 found.");
         return pad->port.readKey(key);
     }
     void writeKey(int key, const Record &record, const Record &original) override {
+        ++pad->keyWrites;
         pad->port.writeKey(key, record, original);
     }
 };
@@ -42,7 +47,12 @@ struct Wrapper : LedPort {
 // Port 0 takes any free port.
 std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &data, int port = 0) {
     auto made = std::make_unique<Engine>(
-        port, data, [pad] { return std::make_unique<Wrapper>(pad); },
+        port, data,
+        [pad] {
+            ++pad->connects;
+            if (pad->gone) throw PortError("No FiiO KB1 found.");
+            return std::make_unique<Wrapper>(pad);
+        },
         [pad] {
             ++pad->checks;
             return Keypad::Connected;
@@ -77,6 +87,24 @@ SOCKET boundSocket(int &port) {
     getsockname(s, reinterpret_cast<sockaddr *>(&at), &size);
     port = ntohs(at.sin_port);
     return s;
+}
+
+// The suggested layout, of which the dial and its press need nothing from Tapalight.
+constexpr unsigned kThree = 1u << static_cast<int>(Control::Left) | 1u << static_cast<int>(Control::Middle) |
+                            1u << static_cast<int>(Control::Right);
+
+Config suggested() {
+    Config config;
+    config.keys = suggestedKeys();
+    return config;
+}
+
+bool taken(Engine &e, unsigned bits, double seconds = 2) {
+    return within(seconds, [&] { return e.snapshot().keysTaken == bits; });
+}
+
+bool assigned(const fs::path &data) {
+    return get(data / L"keys.json").find("\"Assigned\": true") != std::string::npos;
 }
 
 }  // namespace
@@ -276,4 +304,229 @@ TEST(engine_drops_events_once_a_thousand_are_waiting) {
     CHECK(e->stop());  // which works through what is waiting
     CHECK(e->snapshot().secondsSinceHeard.count("claude") == 1);
     CHECK(e->snapshot().secondsSinceHeard.count("codex") == 0);
+}
+
+// The keys.
+
+TEST(engine_opens_nothing_for_the_keys_by_default) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    e->deviceChanged();
+    e->setConfig({});
+    Sleep(500);
+    e->sleep();
+    e->wake();
+    Sleep(200);
+    e->endingSession();
+    CHECK(e->stop());
+    CHECK(pad->connects == 0);
+    CHECK(e->snapshot().keysTaken == 0);
+    CHECK(!e->snapshot().keysProblem);
+    CHECK(!fs::exists(dir.path / L"keys.json"));
+}
+
+TEST(engine_lends_keys_for_the_chosen_actions_and_gives_them_back) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.keys;
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    CHECK(e->snapshot().keys == suggestedKeys());
+    CHECK(assigned(dir.path));
+    e->setConfig({});  // every action removed
+    REQUIRE(taken(*e, 0));
+    CHECK(!assigned(dir.path));
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    CHECK(e->stop());
+    CHECK(pad->port.keys == own);
+    CHECK(!assigned(dir.path));
+    CHECK(e->snapshot().keysTaken == 0);
+}
+
+TEST(engine_lends_keys_from_the_stored_configuration) {
+    TempDir dir;
+    saveConfig(dir.path, suggested());
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    CHECK(taken(*e, kThree));
+}
+
+TEST(engine_gives_the_keys_back_for_sleep_and_lends_them_on_wake) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.keys;
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    e->sleep();
+    CHECK(pad->port.keys == own);
+    CHECK(e->snapshot().keysTaken == 0);
+    CHECK(!assigned(dir.path));
+    e->deviceChanged();
+    e->setConfig(suggested());
+    Sleep(1300);
+    CHECK(e->snapshot().keysTaken == 0);  // nothing until it wakes
+    e->wake();
+    CHECK(taken(*e, kThree));
+}
+
+TEST(engine_gives_the_keys_back_at_sign_out_and_stays_quiet) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.keys;
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    e->endingSession();
+    CHECK(pad->port.keys == own);
+    CHECK(!assigned(dir.path));
+    e->deviceChanged();
+    Config other = suggested();
+    other.keys.left.action = "copy";
+    e->setConfig(other);
+    e->wake();
+    Sleep(1300);
+    CHECK(e->snapshot().keysTaken == 0);
+}
+
+TEST(engine_gives_back_the_keys_of_one_that_was_killed) {
+    for (const bool stillWanted : {false, true}) {
+        TempDir dir;
+        auto pad = std::make_shared<Pad>();
+        const auto own = pad->port.keys;
+        // What a killed one leaves: neutral keys on the keypad, and the user's own on file.
+        KeypadKeys(dir.path).apply(pad->port, wishesFor(suggestedKeys()));
+        REQUIRE(pad->port.keys != own);
+        if (stillWanted) saveConfig(dir.path, suggested());
+        auto e = engine(pad, dir.path);
+        if (stillWanted) CHECK(taken(*e, kThree));
+        else CHECK(within(2, [&] { return !assigned(dir.path); }));
+        CHECK(e->stop());
+        CHECK(pad->port.keys == own);
+    }
+}
+
+TEST(engine_restores_the_lights_though_the_keys_fail_and_the_reverse) {
+    for (const bool lightsFail : {false, true}) {
+        TempDir dir;
+        auto pad = std::make_shared<Pad>();
+        const auto lights = pad->port.records;
+        const auto keys = pad->port.keys;
+        auto e = engine(pad, dir.path);
+        e->setConfig(suggested());
+        REQUIRE(taken(*e, kThree));
+        e->preview(Status::Running);
+        REQUIRE(shown(*e, Status::Running));
+        (lightsFail ? pad->lightsFail : pad->keysFail) = true;
+        CHECK(!e->stop());
+        CHECK((pad->port.records == lights) == !lightsFail);
+        CHECK((pad->port.keys == keys) == lightsFail);
+        CHECK(e->snapshot().keysTaken == 0);
+        CHECK(e->snapshot().keysProblem.has_value() == !lightsFail);
+        CHECK(assigned(dir.path) == !lightsFail);
+    }
+}
+
+TEST(engine_pausing_the_lights_leaves_the_keys) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    e->setPaused(true);
+    REQUIRE(within(2, [&] { return e->snapshot().paused; }));
+    e->deviceChanged();
+    Sleep(500);
+    CHECK(e->snapshot().keysTaken == kThree);
+}
+
+TEST(engine_notices_a_keypad_that_goes_and_comes_back) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.keys;
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    pad->gone = true;
+    e->deviceChanged();
+    REQUIRE(taken(*e, 0, 1));
+    CHECK(e->snapshot().keysProblem == "No FiiO KB1 found.");
+    CHECK(!e->snapshot().problem);
+    pad->port.keys = own;  // nothing touches the port while it is gone; a replug brings these back
+    pad->gone = false;
+    e->deviceChanged();
+    REQUIRE(taken(*e, kThree, 3));
+    CHECK(!e->snapshot().keysProblem);
+    CHECK(pad->port.keys != own);
+}
+
+TEST(engine_looks_again_soon_after_a_change_that_came_too_early) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    pad->gone = true;
+    e->setConfig(suggested());
+    REQUIRE(within(2, [&] { return e->snapshot().keysProblem.has_value(); }));
+    e->deviceChanged();
+    Sleep(500);
+    pad->gone = false;  // ready only after Windows has said so
+    CHECK(taken(*e, kThree, 3));
+}
+
+TEST(engine_uses_keys_the_user_set_and_writes_nothing) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    for (int key = 0; key < kKeys; key++) pad->port.keys[key] = neutral(key, pad->port.keys[key]);
+    const auto own = pad->port.keys;
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    CHECK(taken(*e, (1u << kKeys) - 1));
+    CHECK(e->stop());
+    CHECK(pad->port.keys == own);
+    CHECK(pad->keyWrites == 0);
+}
+
+TEST(engine_does_not_read_the_keys_without_a_pause) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    e->setConfig(suggested());
+    REQUIRE(taken(*e, kThree));
+    const int before = pad->keyReads;
+    Sleep(2500);
+    CHECK(pad->keyReads == before);
+    for (int i = 0; i < 20; i++) e->deviceChanged();  // Windows says it many times over
+    Sleep(600);
+    CHECK(pad->keyReads > before);
+    CHECK(pad->keyReads <= before + 3 * 2 * kKeys);
+}
+
+TEST(engine_lists_the_sessions_and_clears_the_finished) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    int port = 0;
+    closesocket(boundSocket(port));
+    auto e = engine(pad, dir.path, port);
+    int from = 0;
+    const SOCKET s = boundSocket(from);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(static_cast<u_short>(port));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (const char *name : {"UserPromptSubmit", "Stop"}) {
+        const std::string message = std::string("{\"app\":\"claude\",\"hook_event_name\":\"") + name +
+                                    "\",\"session_id\":\"s\"}";
+        sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr *>(&to), sizeof to);
+    }
+    closesocket(s);
+    REQUIRE(shown(*e, Status::Done));
+    const auto sessions = e->snapshot().sessions;
+    REQUIRE(sessions.size() == 1);
+    CHECK(sessions[0].tool == "claude" && sessions[0].session == "s" && sessions[0].status == Status::Done);
+    e->clearFinished();
+    CHECK(shown(*e, Status::Idle));
+    CHECK(e->snapshot().sessions.empty());
 }

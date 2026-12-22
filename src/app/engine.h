@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "app/hid_port.h"
 #include "core/config.h"
@@ -28,6 +29,10 @@ struct Snapshot {
     std::optional<std::string> problem;
     std::optional<Keypad> keypad;  // only while the window is open
     std::map<std::string, double> secondsSinceHeard;  // by tool id
+    unsigned keysTaken = 0;  // the controls, as bits, that now send their neutral key
+    Keys keys;               // what the user chose for them, as of keysTaken
+    std::optional<std::string> keysProblem;
+    std::vector<SessionInfo> sessions;  // the most urgent first
 };
 
 class Engine {
@@ -44,12 +49,16 @@ public:
     const Config &loadedConfig() const { return config_; }
     void setPaused(bool paused);
     void forget(std::string tool);
-    // Before sleep: restores, and paints nothing until wake(). Returns when restored, or after 8 s.
+    void clearFinished();
+    // Windows says that some device has come or gone: looks at the keypad's keys soon.
+    void deviceChanged();
+    // Before sleep: restores the lights and keys, and touches neither until wake(). Returns when restored, or
+    // after 8 s.
     void sleep();
     void wake();
     // Sign-out or shutdown may still be cancelled, so quiet only for a while. Waits as sleep() does.
     void endingSession();
-    // Restores and stops. False if a status colour may still be showing. Waits as sleep() does.
+    // Restores and stops. False if a status colour or a lent key may still be there. Waits as sleep() does.
     bool stop();
     void setConfig(const Config &config);
     void preview(Status status);

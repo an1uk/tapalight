@@ -2,6 +2,7 @@
 // check), and for testing --simulate (no keypad) and --port N. TAPALIGHT_DATA moves the data folder and
 // makes this a test copy, with its own instance and pipe names, that never changes what Windows starts.
 #include <windows.h>
+#include <dbt.h>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -15,8 +16,11 @@
 #include "app/connections.h"
 #include "app/control.h"
 #include "app/engine.h"
+#include "app/hands.h"
 #include "app/tray.h"
+#include "app/world.h"
 #include "core/files.h"
+#include "core/key_keeper.h"
 #include "core/text.h"
 
 using namespace tl;
@@ -114,7 +118,7 @@ int afterAnswer(const std::string &answer) {
     return answer.substr(0, space) == "restored" ? 0 : 2;
 }
 
-// 0 once nothing is running and the lighting is the user's own; 2 if that cannot be said. The keypad is
+// 0 once nothing is running and the lighting and keys are the user's own; 2 if that cannot be said. The keypad is
 // touched here only when no app is running, and the uninstaller deletes the saved lighting on a 0.
 int quit(const Options &options) {
     const std::wstring suffix = suffixOf(options), pipe = pipeName(suffix), mutex = mutexName(suffix);
@@ -130,9 +134,11 @@ int quit(const Options &options) {
     StatusBoard board;
     LightingStore store(options.data);
     KeypadLights lights(store);
-    Controller controller(board, lights, connector(options));
+    const Connect connect = connector(options);
+    Controller controller(board, lights, connect);
     controller.setLooks(loadConfig(options.data).looks);
-    return controller.restore() ? 0 : 2;
+    const bool lightsBack = controller.restore(), keysBack = KeyKeeper(options.data, connect).keep({});
+    return lightsBack && keysBack ? 0 : 2;
 }
 
 void writeLines(const fs::path &file, const std::vector<std::string> &lines) {
@@ -188,8 +194,29 @@ struct Told {
 
 struct Host {
     Engine *engine;
+    Hands *hands;
     Tray *tray;
     Told *told;
+
+    void updateHands() {
+        try {
+            const Snapshot snapshot = engine->snapshot();
+            hands->set(snapshot.keys, snapshot.keysTaken);
+        } catch (const std::exception &) {
+            // out of memory: the app must stay up, and the engine soon tells of a change again
+        }
+    }
+    // Before the keypad, which may take seconds, and again for a key pressed meanwhile.
+    void lettingGo(void (Engine::*restore)()) {
+        hands->releaseAll();
+        (engine->*restore)();
+        updateHands();
+        hands->releaseAll();
+    }
+    bool stop() {
+        hands->stop();
+        return engine->stop();
+    }
 };
 
 // A top-level window that is never shown: only such a window hears of sleep, sign-out and shutdown.
@@ -198,25 +225,31 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
     if (host) {
         // Cleared here, where every message loop brings it (a message box, a menu and a drag have their
         // own), and before the change is read, so that one made meanwhile is told again.
-        if (message == Tray::kChanged) host->told->pending = false;
+        if (message == Tray::kChanged) {
+            host->told->pending = false;
+            host->updateHands();
+        }
         if (host->tray->message(message, wParam, lParam)) return 0;
         Engine *engine = host->engine;
         switch (message) {
             case WM_POWERBROADCAST:
                 if (wParam == PBT_APMSUSPEND)
-                    engine->sleep();
+                    host->lettingGo(&Engine::sleep);
                 else if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)
                     engine->wake();
                 return TRUE;
             case WM_QUERYENDSESSION:
-                engine->endingSession();
+                host->lettingGo(&Engine::endingSession);
+                return TRUE;
+            case WM_DEVICECHANGE:
+                if (wParam == DBT_DEVNODES_CHANGED) engine->deviceChanged();
                 return TRUE;
             case WM_ENDSESSION:
-                if (wParam) engine->endingSession();
+                if (wParam) host->lettingGo(&Engine::endingSession);
                 return 0;
             case kStop:
                 host->tray->close();
-                return engine->stop() ? 1 : 0;
+                return host->stop() ? 1 : 0;
         }
     }
     if (message == kExit) {
@@ -234,9 +267,9 @@ int run(const Options &options, HINSTANCE instance) {
     if (!single || error == ERROR_ALREADY_EXISTS) return 0;
 
     const auto told = std::make_shared<Told>();  // the engine thread may outlive this function
-    std::unique_ptr<Engine> engine;
+    std::shared_ptr<Engine> engine;
     try {
-        engine = std::make_unique<Engine>(options.port, options.data, connector(options), checker(options), [told] {
+        engine = std::make_shared<Engine>(options.port, options.data, connector(options), checker(options), [told] {
             const HWND to = told->window;
             if (to && !told->pending.exchange(true) && !PostMessageW(to, Tray::kChanged, 0, 0)) told->pending = false;
         });
@@ -256,8 +289,13 @@ int run(const Options &options, HINSTANCE instance) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the window names its controls through COM
     // A test copy, or one with a pretend keypad, never changes what Windows starts.
     Connections connections(options.data, !options.testData && !options.simulate);
-    Tray tray(instance, window, *engine, connections, options.data, [window] { PostMessageW(window, kExit, 0, 0); });
-    Host host{engine.get(), &tray, told.get()};
+    // With --simulate no hotkey is taken, no key sent and nothing opened.
+    Hands hands(options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine),
+                options.simulate ? simulatedGrabber(options.data) : hotkeys);
+    Host host{engine.get(), &hands, nullptr, told.get()};
+    Tray tray(instance, window, *engine, connections, options.data, [&host] { return host.stop(); },
+              [window] { PostMessageW(window, kExit, 0, 0); });
+    host.tray = &tray;
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));
     told->window = window;
     engine->start();
@@ -284,7 +322,7 @@ int run(const Options &options, HINSTANCE instance) {
     told->window = nullptr;
     SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     tray.close();
-    engine->stop();
+    host.stop();
     return 0;
 }
 

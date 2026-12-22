@@ -129,7 +129,11 @@ user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 user32.GetDlgItem.restype = wintypes.HWND
+user32.FindWindowExW.restype = wintypes.HWND
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
 WM_QUERYENDSESSION, WM_POWERBROADCAST, SUSPEND, RESUME = 0x11, 0x218, 0x4, 0x12
+WM_HOTKEY, WM_DEVICECHANGE, DEVNODES_CHANGED = 0x312, 0x219, 0x7
+RIGHT, MIDDLE, LEFT = 0, 1, 2  # the keypad's own numbers
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
@@ -297,6 +301,86 @@ def power_tests(app, started):
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for sleep and sign-out")
 
 
+def keys_window(pid):
+    """The test copy's window for the keys. No real hotkey reports to it, as it runs with --simulate."""
+    window = None
+    while True:
+        window = user32.FindWindowExW(wintypes.HWND(-3), window, "Tapalight.Keys", None)  # HWND_MESSAGE
+        if not window:
+            return None
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        if owner.value == pid:
+            return window
+
+
+def keys_tests(app, started):
+    """Keys that are said to be pressed, by messages to the test copy only. What it would do is in actions.txt."""
+    def write(name, text):
+        with open(os.path.join(app.data, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def assigned():
+        try:
+            with open(os.path.join(app.data, "keys.json"), encoding="utf-8") as f:
+                return json.load(f)["Assigned"]
+        except (OSError, ValueError):
+            return None
+
+    def done():
+        try:
+            with open(os.path.join(app.data, "actions.txt"), encoding="utf-8") as f:
+                return f.read().split("\n")[:-1]
+        except OSError:
+            return []
+
+    def press(process, key):
+        user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
+
+    os.mkdir(app.data)
+    write("config.json", json.dumps({"Keys": {"Left": {"Action": "copy"}, "Middle": {"Action": "ai-dictate"},
+                                              "Right": {"Action": "ai-stop"}}}))
+    write("front.txt", "claude")
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: assigned() is True and keys_window(process.pid)), "chosen actions lend keys")
+    events = windows(process.pid, "Tapalight.Events")[0]
+    check(within(5, lambda: press(process, LEFT) or done()), "a pressed key does its action")
+    check(done()[:2] == ["down Ctrl+C", "up Ctrl+C"], "which is the one chosen")
+    user32.SendMessageW(events, WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
+
+    held = os.path.join(app.data, "held.txt")
+    write("held.txt", "")
+    before = len(done())
+    press(process, MIDDLE)
+    time.sleep(0.5)
+    check(done()[before:] == ["down RightCtrl"], "dictation holds its key while the keypad's is held")
+    os.remove(held)
+    check(within(2, lambda: done()[before:] == ["down RightCtrl", "up RightCtrl"]), "and lets go with it")
+
+    write("held.txt", "")
+    before = len(done())
+    press(process, MIDDLE)
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)
+    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and assigned() is False,
+          "suspend lets go and gives the keys back before it returns")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: assigned() is True), "resume lends them again")
+    time.sleep(0.5)
+    before = len(done())
+    press(process, MIDDLE)
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit while a key is held ends the app")
+    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and assigned() is False,
+          "and lets go and gives the keys back")
+
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: assigned() is True), "keys lent by another copy")
+    killed.kill()
+    killed.wait(10)
+    check(app.run("--quit") == 0 and assigned() is False, "--quit gives them back after a copy that was killed")
+
+
 def main(exe):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
@@ -305,10 +389,12 @@ def main(exe):
         started = []
         os.mkdir(os.path.join(root, "window"))
         os.mkdir(os.path.join(root, "power"))
+        os.mkdir(os.path.join(root, "keys"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
             power_tests(App(exe, os.path.join(root, "power")), started)
+            keys_tests(App(exe, os.path.join(root, "keys")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

@@ -11,6 +11,7 @@
 
 #include "core/chord.h"
 #include "core/config.h"
+#include "core/keypad_keys.h"
 #include "core/status.h"
 
 namespace tl {
@@ -54,13 +55,14 @@ private:
     App last_ = App::None;  // the last app it dictated to
     Dictation dictation_;   // as it was at the press
     Chord chord_;           // what the press sent
-    double pressed_ = 0;
+    double pressed_ = 0, repeated_ = 0;
 };
 
 // What the actions remember from one call to the next. Whoever runs them keeps one.
 struct Memory {
     Dictating dictating;
     std::optional<std::pair<std::string, std::string>> session;  // tool and id of the one the dial opened last
+    std::optional<std::string> problem;  // why the last action could not be done, for the user
 };
 
 enum class Kind { Key, Turn };
@@ -89,7 +91,14 @@ struct Action {
 std::span<const Action *const> allActions();  // in the order shown, those of a group together
 // The "own" action if there is none: the control keeps its own function.
 const Action &findAction(std::string_view id, Kind kind);
+// What the user chose for that control, 0 to 5 in the keypad's own order.
+const Binding &bindingOf(const Keys &keys, int key);
+const Action &actionOf(const Keys &keys, int key);
+KeyWishes wishesFor(const Keys &keys);
 bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _
+// Whether it may be opened: a whole path, or an http or https address. Never a bare name, which Windows would
+// look for in several places, nor any other kind of address.
+bool safeTarget(std::string_view target);
 
 inline void tap(World &world, const Chord &chord) {
     world.down(chord);

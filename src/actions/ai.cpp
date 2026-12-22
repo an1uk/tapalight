@@ -13,6 +13,7 @@ namespace {
 constexpr const wchar_t *kGroup = L"AI";
 constexpr double kWaitForApp = 2;     // seconds for the app to come to the front
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
+constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
 
 App appOf(std::string_view tool) {
     return tool == "claude" ? App::Claude : tool == "codex" ? App::Codex : App::None;
@@ -119,7 +120,7 @@ bool safeSessionId(std::string_view id) {
 void Dictating::press(World &world, const Dictation &dictation, double now) {
     release(world);  // a press that is still on has lost its release
     dictation_ = dictation;
-    pressed_ = now;
+    pressed_ = repeated_ = now;
     app_ = world.front();
     if (app_ != App::None) return begin(world);
     app_ = go(world);
@@ -139,8 +140,13 @@ void Dictating::tick(World &world, double now) {
     if (stage_ == Stage::Waiting) {
         if (elapsed > kWaitForApp) stage_ = Stage::Idle;
         else if (world.front() == app_) begin(world);
+        repeated_ = now;
     } else if (stage_ == Stage::Talking && elapsed >= kLongestTalk) {
         release(world);
+    } else if (stage_ == Stage::Talking && app_ == App::Terminal && now - repeated_ >= kRepeat) {
+        // Claude Code knows a held key by its repeats, and Windows makes none for a key sent by a program.
+        repeated_ = now;
+        if (world.front() == app_) world.down(chord_);
     }
 }
 

@@ -31,4 +31,29 @@ const Action &findAction(std::string_view id, Kind kind) {
     return **(found != all.end() ? found : find("own"));
 }
 
+const Binding &bindingOf(const Keys &keys, int key) {
+    switch (static_cast<Control>(key)) {
+        case Control::Right: return keys.right;
+        case Control::Middle: return keys.middle;
+        case Control::Left: return keys.left;
+        case Control::Press: return keys.press;
+        case Control::TurnLeft: case Control::TurnRight: break;
+    }
+    return keys.turn;
+}
+
+const Action &actionOf(const Keys &keys, int key) {
+    return findAction(bindingOf(keys, key).action, key < static_cast<int>(Control::TurnLeft) ? Kind::Key : Kind::Turn);
+}
+
+// "none" too needs the neutral key, or the control would do what it does by itself.
+KeyWishes wishesFor(const Keys &keys) {
+    KeyWishes wishes;
+    for (int key = 0; key < kKeys; key++) {
+        const Action &action = actionOf(keys, key);
+        wishes[key] = {action.id != "own", action.media[key == static_cast<int>(Control::TurnRight)]};
+    }
+    return wishes;
+}
+
 }  // namespace tl

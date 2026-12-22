@@ -9,15 +9,21 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <vector>
 
+#include "actions/action.h"
+#include "core/key_keeper.h"
 #include "tools/tool.h"
 
 namespace tl {
 namespace {
 
 constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 60;
+constexpr double kKeysCheck = 30, kNever = std::numeric_limits<double>::infinity();
+constexpr double kDevicePause = 0.2;  // Windows tells of one change many times over
+constexpr double kSettling = 5;       // a keypad just plugged in may take this long to answer
 constexpr auto kAnswer = std::chrono::seconds(8);
 constexpr size_t kMostWaiting = 1000;  // events beyond this are a flood, and are dropped
 
@@ -32,11 +38,14 @@ struct Engine::State {
     LightingStore store;
     KeypadLights lights;
     Controller controller;
+    KeyKeeper keeper;
+    Keys keys;  // what the user chose for them
     std::function<Keypad()> check;
     std::function<void()> changed;
     std::optional<Keypad> keypad;
     std::optional<std::string> configProblem, owedProblem;
     double previewEnd = 0, quietUntil = 0, nextCheck = 0, owedChecked = 0;
+    double keysDue = 0, deviceChanged = -kNever;
     bool asleep = false, windowOpen = false, owed = false;
 
     // Shared, under the mutex.
@@ -50,7 +59,7 @@ struct Engine::State {
     SOCKET socket = INVALID_SOCKET;
 
     State(const std::filesystem::path &data, Connect connect)
-        : store(data), lights(store), controller(board, lights, std::move(connect)) {}
+        : store(data), lights(store), controller(board, lights, connect), keeper(data, std::move(connect)) {}
 
     ~State() { closeSocket(); }
 
@@ -62,6 +71,26 @@ struct Engine::State {
     void apply(const Config &config) {
         controller.setLooks(config.looks);
         board.setDoneTimeout(config.clearMinutes * 60.0, seconds());
+        if (config.keys == keys) return;
+        keys = config.keys;
+        keysSoon(0);
+    }
+
+    void keysSoon(double pause) { keysDue = std::max(quietUntil, std::min(keysDue, seconds() + pause)); }
+
+    // Both, whether or not the other can be: false if either is still owed.
+    bool restore() {
+        const bool lightsBack = controller.restore(), keysBack = keeper.keep({});
+        return lightsBack && keysBack;
+    }
+
+    void tendKeys() {
+        if (asleep || seconds() < keysDue) return;
+        const KeyWishes wishes = wishesFor(keys);
+        const bool kept = keeper.keep(wishes);
+        const double now = seconds();
+        if (!kept) keysDue = now + (now - deviceChanged < kSettling ? 1 : kOwedCheck);
+        else keysDue = std::ranges::any_of(wishes, &KeyWish::take) ? now + kKeysCheck : kNever;
     }
 
     // Urgent work goes ahead of what is already waiting, and keeps its own order.
@@ -88,6 +117,7 @@ struct Engine::State {
     void step() {
         const double now = seconds();
         controller.tick(now);
+        tendKeys();
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
             keypad = check();
@@ -95,6 +125,13 @@ struct Engine::State {
     }
 
     void publish() {
+        {
+            const std::lock_guard lock(mutex);
+            published.keys = keys;
+            published.keysTaken = keeper.taken();
+            published.keysProblem = keeper.problem();
+            published.sessions = board.sessions(seconds());
+        }
         const std::optional<std::string> problem = controller.problem();
         const double now = seconds();
         // painted() reads files and may write them, so it is asked when the problem changes and then rarely.
@@ -133,8 +170,9 @@ struct Engine::State {
             {
                 std::unique_lock lock(mutex);
                 double wait = kEverySecond;  // and sooner, to end a preview on time
-                const double left = previewEnd - seconds();
+                const double now = seconds(), left = previewEnd - now;
                 if (left > -0.05) wait = std::clamp(left + 0.02, 0.02, kEverySecond);
+                if (!asleep) wait = std::clamp(keysDue - now + 0.02, 0.02, wait);
                 wake.wait_for(lock, std::chrono::duration<double>(wait),
                               [&] { return stopping || !urgent.empty() || !work.empty(); });
                 auto &next = urgent.empty() ? work : urgent;
@@ -225,6 +263,17 @@ void Engine::forget(std::string tool) {
     });
 }
 
+void Engine::clearFinished() {
+    state_->post([state = state_.get()] { state->board.clearFinished(seconds()); });
+}
+
+void Engine::deviceChanged() {
+    state_->post([state = state_.get()] {
+        state->deviceChanged = seconds();
+        state->keysSoon(kDevicePause);
+    });
+}
+
 void Engine::setConfig(const Config &config) {
     state_->post([state = state_.get(), config] { state->apply(config); });
 }
@@ -276,7 +325,7 @@ void Engine::sleep() {
     call(state_, [state = state_.get()] {
         state->asleep = true;
         state->controller.suspend();  // which does not restore by itself
-        state->controller.restore();
+        state->restore();
     });
 }
 
@@ -285,6 +334,7 @@ void Engine::wake() {
     state_->post([state = state_.get()] {
         state->asleep = false;
         state->controller.resume();
+        state->keysSoon(0);
     }, true);
 }
 
@@ -293,7 +343,8 @@ void Engine::endingSession() {
     call(state_, [state = state_.get()] {
         state->quietUntil = seconds() + kQuiet;
         state->controller.quietUntil(state->quietUntil);
-        state->controller.restore();
+        state->keysDue = state->quietUntil;
+        state->restore();
     });
 }
 
@@ -302,7 +353,7 @@ bool Engine::stop() {
     if (!thread_.joinable()) return false;
     auto restored = std::make_shared<std::atomic<bool>>(false);
     const bool answered = call(state_, [state = state_.get(), restored] {
-        *restored = state->controller.restore();
+        *restored = state->restore();
         state->asleep = true;
         state->controller.suspend();
     });
