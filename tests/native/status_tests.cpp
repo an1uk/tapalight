@@ -273,7 +273,7 @@ TEST(Forgetting_an_app_drops_its_sessions_only) {
 }
 
 TEST(Replay_of_real_events) {
-    std::ifstream file("tests/Tapalight.Tests/events.jsonl");  // build.ps1 runs the tests from the repo root
+    std::ifstream file("tests/native/events.jsonl");  // build.ps1 runs the tests from the repo root
     REQUIRE(file.is_open());
     StatusBoard m;
     int asked = 0;
