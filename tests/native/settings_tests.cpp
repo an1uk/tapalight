@@ -765,6 +765,18 @@ TEST(Config_folder_variables_are_honoured) {
     CHECK(settingsFile(claudeTool(), blank, L"C:\\Users\\u").native() == L"C:\\Users\\u\\.claude\\settings.json");
 }
 
+// As 0.1.0 joined them: a separator goes in unless there is one, even after a bare drive.
+TEST(the_file_name_is_always_put_after_a_separator) {
+    const auto in = [](const wchar_t *folder) {
+        const Env env = [folder](const wchar_t *) -> std::optional<std::wstring> { return folder; };
+        return settingsFile(claudeTool(), env, L"C:\\Users\\u").native();
+    };
+    CHECK(in(L"C:") == L"C:\\settings.json");
+    CHECK(in(L"D:\\cfg\\") == L"D:\\cfg\\settings.json");
+    CHECK(in(L"D:/cfg/") == L"D:/cfg/settings.json");
+    CHECK(in(L"D:/cfg") == L"D:/cfg\\settings.json");
+}
+
 TEST(the_tools_are_those_of_the_hook_list) {
     REQUIRE(allTools().size() == kHookTools.size());
     for (size_t i = 0; i < kHookTools.size(); ++i) {

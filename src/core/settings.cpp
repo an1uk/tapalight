@@ -422,7 +422,10 @@ std::pair<Link, std::string> linkState(const fs::path &file) {
 fs::path settingsFile(const Tool &tool, const Env &env, const fs::path &home) {
     const auto folder = env(tool.variable);
     const bool set = folder && !std::all_of(folder->begin(), folder->end(), space);
-    return (set ? fs::path(*folder) : home / tool.folder) / tool.file;
+    std::wstring path = set ? *folder : (home / tool.folder).native();
+    // Not path's own joining, which leaves "C:" drive-relative: 0.1.0 put a separator after that too.
+    if (!path.ends_with(L'\\') && !path.ends_with(L'/')) path += L'\\';
+    return path + tool.file;
 }
 
 }  // namespace tl
