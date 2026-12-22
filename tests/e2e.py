@@ -4,6 +4,7 @@ Safe beside an installed, running Tapalight. Every start of the program goes thr
 refuses to run it without --simulate and temporary folders, and nothing that reaches the control pipe is
 sent until the test copy has been seen to serve a pipe of its own.
 """
+import ctypes
 import json
 import os
 import re
@@ -11,7 +12,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from ctypes import wintypes
 
 PORT = 47693  # never 47652, the installed app's
 RUNNING, ATTENTION, DONE = (0x00, "0000FF"), (0x02, "FF8000"), (0x00, "00FF00")
@@ -36,19 +39,36 @@ def within(seconds, holds):
     return holds()
 
 
-def on_disk(holds):
-    """As within(), for what the app writes. Anything that has the lighting file open stops the app replacing
-    it until its next look, 10 s later, so read it seldom, and only once the app has had time to write."""
-    for _ in range(30):
-        time.sleep(0.5)
-        if holds():
-            return True
-    return False
-
-
 def pipes():
     """The Tapalight pipes there are now. Listing them sends nothing to anyone."""
     return {name for name in os.listdir("\\\\.\\pipe\\") if name.startswith("Tapalight-")}
+
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateMutexW.restype = kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
+kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateNamedPipeW.argtypes = [wintypes.LPCWSTR] + [wintypes.DWORD] * 6 + [wintypes.LPVOID]
+kernel32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+kernel32.ReadFile.argtypes = kernel32.WriteFile.argtypes = [
+    wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+kernel32.FlushFileBuffers.argtypes = kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def impostor(pipe, reply):
+    """Answers one asker on the test copy's pipe name, as an app that never ends would."""
+    server = kernel32.CreateNamedPipeW("\\\\.\\pipe\\" + pipe, 3, 0, 1, 256, 256, 0, None)
+    if server == wintypes.HANDLE(-1).value:
+        fail("the pretended pipe could not be made")
+
+    def serve():
+        kernel32.ConnectNamedPipe(server, None)
+        buffer, count = ctypes.create_string_buffer(64), wintypes.DWORD()
+        kernel32.ReadFile(server, buffer, 64, ctypes.byref(count), None)
+        kernel32.WriteFile(server, reply, len(reply), ctypes.byref(count), None)
+        kernel32.FlushFileBuffers(server)
+        kernel32.CloseHandle(server)
+
+    threading.Thread(target=serve, daemon=True).start()
 
 
 class App:
@@ -134,14 +154,14 @@ def run_tests(app, started):
             ("PostToolUse", {"tool_name": "Bash", "tool_use_id": "t1"}, RUNNING),
             ("Stop", {}, DONE)):
         app.send(event, **fields)
-        check(on_disk(lambda: app.painted() is True and app.wrote(look)), "%s: painted" % event)
+        check(within(5, lambda: app.painted() is True and app.wrote(look)), "%s: painted" % event)
     app.send("SessionEnd")
-    check(on_disk(lambda: app.painted() is False), "SessionEnd: the user's own lighting is back")
+    check(within(5, lambda: app.painted() is False), "SessionEnd: the user's own lighting is back")
 
     check(app.run() == 0 and first.poll() is None, "a second copy exits 0 and leaves the first running")
 
     app.send("UserPromptSubmit")
-    check(on_disk(lambda: app.painted() is True), "painted again")
+    check(within(5, lambda: app.painted() is True), "painted again")
     check(app.run("--quit") == 0, "--quit exits 0")
     check(first.wait(10) == 0, "the app ends")
     check(app.painted() is False, "--quit restored the lighting")
@@ -152,10 +172,46 @@ def run_tests(app, started):
     started.append(killed)
     check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a new copy runs")
     app.send("UserPromptSubmit")
-    check(on_disk(lambda: app.painted() is True), "painted by the new copy")
+    check(within(5, lambda: app.painted() is True), "painted by the new copy")
     killed.kill()
     killed.wait(10)
     check(app.run("--quit") == 0 and app.painted() is False, "--quit restores after a copy that was killed")
+
+    # A silent asker holds the pipe of a running app: --quit must keep trying, not restore beside it.
+    live = app.start()
+    started.append(live)
+    check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a third copy runs")
+    pipe = next(p for p in pipes() - before if ours.match(p))
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted by the third copy")
+    silent = open("\\\\.\\pipe\\" + pipe, "r+b", buffering=0)
+    code = app.run("--quit")
+    silent.close()
+    check(code == 0 and within(5, lambda: live.poll() is not None), "--quit gets past a silent asker and the app ends")
+    check(app.painted() is False, "and the lighting is restored")
+    live.kill()
+    live.wait(10)
+
+    # An app that is there (its mutex) but never answers: the keypad is left to it.
+    mute = app.start()
+    started.append(mute)
+    check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a fourth copy runs")
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted by the fourth copy")
+    mute.kill()
+    mute.wait(10)
+    suffix = pipe.rsplit("-", 1)[1]
+    mutex = kernel32.CreateMutexW(None, False, "Local\\Tapalight-" + suffix)
+    began = time.monotonic()
+    code = app.run("--quit")
+    took = time.monotonic() - began
+    check(code == 2 and 18 < took < 28, "--quit exits 2 after about 20 s of no answer (%s, %.0f s)" % (code, took))
+    check(app.painted() is True, "and leaves the lighting alone")
+    kernel32.CloseHandle(mutex)
+    check(app.run("--quit") == 0 and app.painted() is False, "once the mutex is gone --quit restores")
+
+    impostor(pipe, b"restored %d\r\n" % os.getpid())  # names a process that does not end
+    check(app.run("--quit") == 2, "--quit exits 2 if the app does not end in 10 s")
 
     listing = sorted(os.listdir(app.data))
     check(app.run("--disconnect-all") == 0, "--disconnect-all exits 0")

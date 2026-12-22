@@ -84,18 +84,41 @@ std::wstring suffixOf(const Options &options) {
     return instanceSuffix(options.testData ? options.data : fs::path());
 }
 
-// 0 once nothing is running and the lighting is the user's own; 2 if it could not be restored.
-int quit(const Options &options) {
-    if (const auto answer = sendControl(pipeName(suffixOf(options)), "quit")) {
-        const size_t space = answer->find(' ');
-        if (space != std::string::npos) {
-            const DWORD id = std::strtoul(answer->c_str() + space + 1, nullptr, 10);
-            if (const HANDLE process = id ? OpenProcess(SYNCHRONIZE, FALSE, id) : nullptr) {
-                WaitForSingleObject(process, 10000);
-                CloseHandle(process);
-            }
+// Whether an instance holds that mutex, answering or not.
+bool instanceExists(const std::wstring &mutex) {
+    if (const HANDLE found = OpenMutexW(SYNCHRONIZE, FALSE, mutex.c_str())) {
+        CloseHandle(found);
+        return true;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED;  // there, but not ours to open
+}
+
+// What the running app's answer comes to, once its process has ended.
+int afterAnswer(const std::string &answer) {
+    const size_t space = answer.find(' ');
+    if (space != std::string::npos) {
+        const DWORD id = std::strtoul(answer.c_str() + space + 1, nullptr, 10);
+        if (const HANDLE process = id ? OpenProcess(SYNCHRONIZE, FALSE, id) : nullptr) {
+            const DWORD ended = WaitForSingleObject(process, 10000);
+            CloseHandle(process);
+            if (ended != WAIT_OBJECT_0) return 2;
         }
-        return answer->substr(0, space) == "restored" ? 0 : 2;
+    }
+    return answer.substr(0, space) == "restored" ? 0 : 2;
+}
+
+// 0 once nothing is running and the lighting is the user's own; 2 if that cannot be said. The keypad is
+// touched here only when no app is running, and the uninstaller deletes the saved lighting on a 0.
+int quit(const Options &options) {
+    const std::wstring suffix = suffixOf(options), pipe = pipeName(suffix), mutex = mutexName(suffix);
+    const ULONGLONG end = GetTickCount64() + 20000;
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        const unsigned left = now < end ? static_cast<unsigned>(end - now) : 0;
+        if (const auto answer = sendControl(pipe, "quit", std::max(left, 1000u))) return afterAnswer(*answer);
+        if (!instanceExists(mutex)) break;
+        if (GetTickCount64() >= end) return 2;
+        Sleep(200);  // starting, busy or held by someone else
     }
     StatusBoard board;
     LightingStore store(options.data);
@@ -180,8 +203,10 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 }
 
 int run(const Options &options, HINSTANCE instance) {
-    const HANDLE single = CreateMutexW(nullptr, TRUE, mutexName(suffixOf(options)).c_str());
-    if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    const std::wstring mutex = mutexName(suffixOf(options));
+    const HANDLE single = CreateMutexW(nullptr, TRUE, mutex.c_str());
+    const DWORD error = GetLastError();  // before anything else can change it
+    if (!single || error == ERROR_ALREADY_EXISTS) return 0;
 
     std::unique_ptr<Engine> engine;
     try {

@@ -31,6 +31,22 @@ std::optional<std::string> readFile(const fs::path &file) {
     return text;
 }
 
+namespace {
+
+// A scanner, indexer or backup that has the old file open makes the replace fail for a moment, so it is
+// tried for about a second.
+bool replace(const fs::path &temp, const fs::path &file) {
+    for (const DWORD pause : {50, 100, 150, 200, 250, 250, 0}) {
+        if (MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) break;
+        if (pause) Sleep(pause);
+    }
+    return false;
+}
+
+}  // namespace
+
 // Replaces the file as a whole, and returns only when the new contents are on the disk.
 void writeFile(const fs::path &file, const std::string &text) {
     std::error_code error;
@@ -44,7 +60,7 @@ void writeFile(const fs::path &file, const std::string &text) {
     bool ok = WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
               written == text.size() && FlushFileBuffers(handle);
     ok = CloseHandle(handle) && ok;
-    ok = ok && MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    ok = ok && replace(temp, file);
     if (!ok) {
         DeleteFileW(temp.c_str());
         cannot("write", file);

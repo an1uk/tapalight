@@ -18,13 +18,14 @@ namespace {
 struct Pad {
     SimulatedPort port;
     std::atomic<bool> gone = false;
-    std::atomic<int> checks = 0;
+    std::atomic<int> checks = 0, slow = 0;  // slow: milliseconds each read takes
 };
 
 struct Wrapper : LedPort {
     std::shared_ptr<Pad> pad;
     explicit Wrapper(std::shared_ptr<Pad> p) : pad(std::move(p)) {}
     Record read(int led) override {
+        if (pad->slow) Sleep(pad->slow);
         if (pad->gone) throw PortError("No FiiO KB1 found.");
         return pad->port.read(led);
     }
@@ -217,4 +218,20 @@ TEST(engine_hears_datagrams_and_forgets_a_tool) {
     e->forget("claude");
     CHECK(shown(*e, Status::Idle));
     CHECK(e->snapshot().secondsSinceHeard.empty());
+}
+
+TEST(engine_restores_ahead_of_the_work_already_waiting) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    auto e = engine(pad, dir.path);
+    pad->slow = 30;  // a repaint now takes about a third of a second
+    for (int i = 0; i < 40; i++) e->preview(i % 2 ? Status::Running : Status::Done);
+    Sleep(100);
+    const ULONGLONG from = GetTickCount64();
+    e->sleep();
+    CHECK(GetTickCount64() - from < 3000);
+    CHECK(pad->port.records == own);
+    CHECK(e->stop());
+    CHECK(pad->port.records == own);
 }

@@ -41,7 +41,7 @@ struct Engine::State {
     // Shared, under the mutex.
     std::mutex mutex;
     std::condition_variable wake;
-    std::deque<std::function<void()>> work;
+    std::deque<std::function<void()>> urgent, work;  // urgent: sleep, wake, sign-out, stop
     bool stopping = false;
     Snapshot published;
     std::map<std::string, double> heard;
@@ -63,11 +63,12 @@ struct Engine::State {
         board.setDoneTimeout(config.clearMinutes * 60.0);
     }
 
-    bool post(std::function<void()> action) {
+    // Urgent work goes ahead of what is already waiting, and keeps its own order.
+    bool post(std::function<void()> action, bool first = false) {
         {
             const std::lock_guard lock(mutex);
             if (stopping) return false;
-            work.push_back(std::move(action));
+            (first ? urgent : work).push_back(std::move(action));
         }
         wake.notify_one();
         return true;
@@ -123,10 +124,12 @@ struct Engine::State {
                 double wait = kEverySecond;  // and sooner, to end a preview on time
                 const double left = previewEnd - seconds();
                 if (left > -0.05) wait = std::clamp(left + 0.02, 0.02, kEverySecond);
-                wake.wait_for(lock, std::chrono::duration<double>(wait), [&] { return stopping || !work.empty(); });
-                if (!work.empty()) {
-                    action = std::move(work.front());
-                    work.pop_front();
+                wake.wait_for(lock, std::chrono::duration<double>(wait),
+                              [&] { return stopping || !urgent.empty() || !work.empty(); });
+                auto &next = urgent.empty() ? work : urgent;
+                if (!next.empty()) {
+                    action = std::move(next.front());
+                    next.pop_front();
                 } else if (stopping) {
                     return;
                 }
@@ -249,7 +252,7 @@ bool call(const std::shared_ptr<State> &state, std::function<void()> action) {
             action();
             raw->publish();
             done->set_value();
-        }))
+        }, true))
         return false;
     return finished.wait_for(kAnswer) == std::future_status::ready;
 }
@@ -266,10 +269,11 @@ void Engine::sleep() {
 }
 
 void Engine::wake() {
+    // As urgent as sleep(), so that the two are never taken out of turn.
     state_->post([state = state_.get()] {
         state->asleep = false;
         state->controller.resume();
-    });
+    }, true);
 }
 
 void Engine::endingSession() {
@@ -296,12 +300,14 @@ bool Engine::stop() {
     }
     state_->wake.notify_one();
     state_->closeSocket();  // ends the listener's wait
-    listener_.join();
+    if (listener_.joinable()) listener_.join();
     // A thread stuck in the keypad's driver is left behind; it holds the state it needs.
-    if (answered)
-        thread_.join();
-    else
-        thread_.detach();
+    if (thread_.joinable()) {
+        if (answered)
+            thread_.join();
+        else
+            thread_.detach();
+    }
     restored_ = answered && *restored;
     return *restored_;
 }

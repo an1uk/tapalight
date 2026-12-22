@@ -15,7 +15,7 @@ namespace {
 constexpr wchar_t kIds[] = L"vid_8089&pid_0008";
 constexpr USAGE kUsagePage = 0xFF11, kUsage = 0x0002;
 constexpr unsigned kModel = 0x0058, kFirmware = 0x0903;
-constexpr DWORD kTimeout = 1000;
+constexpr ULONGLONG kTimeout = 2000;  // for a whole request, however many reports it takes
 static_assert(sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) == 8, "the size SetupDi expects on x64");
 
 struct Handle {
@@ -102,11 +102,16 @@ private:
     std::vector<uint8_t> request(const Packet &packet) {
         const uint8_t command = packet[6], index = packet[7];
         HidD_FlushQueue(device_.value);  // a late reply must not pass for this one
+        const ULONGLONG end = GetTickCount64() + kTimeout;
+        const auto left = [end] {
+            const ULONGLONG now = GetTickCount64();
+            return now < end ? static_cast<DWORD>(end - now) : DWORD{0};
+        };
         Packet out = packet;
-        if (transfer(out, true) != out.size()) throw PortError("The keypad did not accept a request.");
-        for (int i = 0; i < 32; i++) {  // skip unsolicited broadcasts
+        if (transfer(out, true, left()) != out.size()) throw PortError("The keypad did not accept a request.");
+        for (int i = 0; i < 32 && left(); i++) {  // skip unsolicited broadcasts
             Packet in{};
-            const DWORD length = transfer(in, false);
+            const DWORD length = transfer(in, false, left());
             if (length == 0) break;
             if (length != in.size()) continue;  // a short read is never parsed
             const auto reply = parseReply(in, command, index);
@@ -119,7 +124,7 @@ private:
     }
 
     // The bytes moved; 0 if nothing moved in time.
-    DWORD transfer(Packet &buffer, bool write) {
+    DWORD transfer(Packet &buffer, bool write, DWORD timeout) {
         OVERLAPPED overlapped{};
         overlapped.hEvent = done_.value;
         ResetEvent(done_.value);
@@ -127,7 +132,7 @@ private:
         const BOOL ok = write ? WriteFile(device_.value, buffer.data(), size, nullptr, &overlapped)
                               : ReadFile(device_.value, buffer.data(), size, nullptr, &overlapped);
         if (!ok && GetLastError() != ERROR_IO_PENDING) ioFailed("Keypad I/O failed");
-        const bool finished = WaitForSingleObject(done_.value, kTimeout) == WAIT_OBJECT_0;
+        const bool finished = WaitForSingleObject(done_.value, timeout) == WAIT_OBJECT_0;
         if (!finished) CancelIoEx(device_.value, &overlapped);
         // Wait for the kernel to let go of the buffer either way.
         DWORD moved = 0;

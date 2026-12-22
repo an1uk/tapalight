@@ -17,7 +17,8 @@ std::wstring pipeName(const std::wstring &suffix);
 // long as the process. replied() is called once each answer has reached the asker or cannot.
 void serveControl(std::wstring pipe, std::function<std::string(const std::string &)> handle,
                   std::function<void(const std::string &)> replied);
-// The running app's answer, or nothing if none is running.
-std::optional<std::string> sendControl(const std::wstring &pipe, const std::string &command);
+// The app's answer, or nothing if it gave none within timeout milliseconds. No answer does not mean that
+// none is running: its mutex tells that.
+std::optional<std::string> sendControl(const std::wstring &pipe, const std::string &command, unsigned timeout = 15000);
 
 }  // namespace tl
