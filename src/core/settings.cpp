@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "core/files.h"
+#include "core/settings_seam.h"
 #include "core/text.h"
 #include "tools/tool.h"
 
@@ -38,6 +39,11 @@ fs::path anyLength(const fs::path &file) {
     full.resize(length);
     if (full.starts_with(L"\\\\.\\")) return full;  // a device
     return full.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
+std::wstring withoutPrefix(const std::wstring &path) {
+    if (path.starts_with(L"\\\\?\\UNC\\")) return L"\\\\" + path.substr(8);
+    return path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
 }
 
 // False only when there is certainly no file there; a folder is not one. Throws if it cannot be told.
@@ -96,10 +102,7 @@ fs::path linkTarget(const fs::path &file) {
         // A relative link starts from the folder that really holds it, which the path to it may not name.
         const auto folder = finalPath(file, target.parent_path());
         if (!folder) unchanged(file, "it is a link that cannot be followed.");
-        std::wstring plain = *folder;
-        if (plain.starts_with(L"\\\\?\\UNC\\")) plain.replace(0, 8, L"\\\\");
-        else if (plain.starts_with(L"\\\\?\\")) plain.erase(0, 4);
-        target = anyLength(fs::path(plain) / next);
+        target = anyLength(fs::path(withoutPrefix(*folder)) / next);
     }
     unchanged(file, "it is a link that leads back to itself.");
 }
@@ -257,8 +260,8 @@ bool mentionsUs(const fs::path &file) {
 }
 
 // Writes a whole file and flushes it to the disk. A file that was made but not written is removed.
-bool write(const fs::path &file, std::string_view contents, DWORD disposition) {
-    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, disposition, FILE_ATTRIBUTE_NORMAL,
+bool write(const fs::path &file, std::string_view contents) {
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                       nullptr);
     if (handle == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
@@ -276,26 +279,86 @@ bool write(const fs::path &file, std::string_view contents, DWORD disposition) {
     return ok;
 }
 
-// Returns the backup's path.
-fs::path backUp(const fs::path &file, const fs::path &target, std::string_view contents) {
-    const std::string stamp = backupStamp();
-    for (int n = 0;; ++n) {
-        fs::path backup = target;
-        backup += L".tapalight-" + wide(stamp) + (n ? L"-" + std::to_wstring(n) : std::wstring()) + L".bak";
-        if (write(backup, contents, CREATE_NEW)) return backup;
-        if (GetLastError() != ERROR_FILE_EXISTS) unchanged(file, "a backup could not be written. " + windowsError());
-    }
-}
-
-// A file of ours that is removed unless it is wanted after all: the temporary file unless it has taken the
-// settings file's place, and the backup unless the settings file was replaced.
-struct Unwanted {
+// The temporary file, removed unless it has taken another file's place.
+struct Temporary {
     fs::path path;
     bool made = false;
-    ~Unwanted() {
+    ~Temporary() {
         if (made) DeleteFileW(path.c_str());
     }
 };
+
+void writeTemporary(const fs::path &file, const fs::path &target, std::string_view contents, Temporary &temporary) {
+    temporary.path = target;
+    temporary.path += L".tapalight.tmp";
+    if (!write(temporary.path, contents)) unchanged(file, windowsError());
+    temporary.made = true;
+}
+
+bool taken(const fs::path &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// A backup name nothing has: ReplaceFileW would overwrite a file of that name.
+fs::path unusedBackup(const fs::path &file, const fs::path &target) {
+    const std::wstring stamp = wide(backupStamp());
+    for (int n = 0;; ++n) {
+        fs::path backup = target;
+        backup += L".tapalight-" + stamp + (n ? L"-" + std::to_wstring(n) : std::wstring()) + L".bak";
+        if (taken(backup)) continue;
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) unchanged(file, "a backup cannot be made. " + windowsError());
+        return backup;
+    }
+}
+
+std::string shown(const fs::path &path) { return utf8(withoutPrefix(path.native())); }
+
+// Nothing if the file cannot be read.
+std::optional<std::string> readIfPossible(const fs::path &file) {
+    try {
+        return readFile(file);
+    } catch (const FileError &) {
+        return std::nullopt;
+    }
+}
+
+SettingsError changedMeanwhile(const fs::path &file) {
+    return SettingsError(name(file) + " changed while being edited. Try again.");
+}
+
+// Replaces `target`, which becomes `backup`. A failure leaves the settings file under its own name, or says
+// where it is.
+void swapIn(const fs::path &file, const fs::path &target, Temporary &temporary, const fs::path &backup) {
+    if (seam::replaceFile(target.c_str(), temporary.path.c_str(), backup.c_str())) {
+        temporary.made = false;
+        return;
+    }
+    const std::string error = "Windows error " + std::to_string(GetLastError()) + ".";
+    // It can fail having renamed the settings file already: that is undone, never over another file.
+    if (taken(backup) && !MoveFileExW(backup.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+        unchanged(file, error + " Its content is now in " + shown(backup) + ".");
+    unchanged(file, error);
+}
+
+// Another program saved between the last check and the replace, so its version is now in `backup`, which is
+// kept. A copy of it takes the settings file's place again, unless something newer is already there.
+[[noreturn]] void putBack(const fs::path &file, const fs::path &target, const fs::path &backup,
+                          const std::string &ours) {
+    std::string where = " The other program's version is in " + shown(backup) + ".";
+    try {
+        const auto theirs = readIfPossible(backup);
+        if (theirs && readIfPossible(target) == ours) {
+            Temporary copy;
+            writeTemporary(file, target, *theirs, copy);
+            const fs::path aside = unusedBackup(file, target);
+            swapIn(file, target, copy, aside);
+            // What was moved aside is our own text, unless yet another save came in: then it is kept too.
+            if (readIfPossible(aside) == ours) DeleteFileW(aside.c_str());
+            else where += " A still newer one is in " + shown(aside) + ".";
+        }
+    } catch (const SettingsError &e) {
+        where += std::string(" It could not be put back: ") + e.what();
+    }
+    throw SettingsError(name(file) + " changed while being edited. Try again." + where);
+}
 
 void replace(const fs::path &file, const std::function<bool(Json &)> &change) {
     const fs::path target = linkTarget(file);
@@ -307,34 +370,33 @@ void replace(const fs::path &file, const std::function<bool(Json &)> &change) {
     const std::string after = writeJson(root, newline) + std::string(newline);
 
     if (!makeFolders(target.parent_path())) unchanged(file, "its folder could not be made. " + windowsError());
-    Unwanted temporary{target};
-    temporary.path += L".tapalight.tmp";
-    if (!write(temporary.path, after, CREATE_ALWAYS)) unchanged(file, windowsError());
-    temporary.made = true;
+    Temporary temporary;
+    writeTemporary(file, target, after, temporary);
 
-    const auto changed = [&] { return SettingsError(name(file) + " changed while being edited. Try again."); };
-    Unwanted backup{};
-    DWORD flags = MOVEFILE_WRITE_THROUGH;
-    if (before) {
-        backup.path = backUp(file, target, before->bytes);
-        backup.made = true;
-        // Compared last of all, so that nothing saved while the backup was written is replaced.
-        std::optional<std::string> now;
-        try {
-            now = readFile(target);
-        } catch (const FileError &) {
-            unchanged(file, "it cannot be read again.");
+    if (!before) {
+        // A file another program has made meanwhile is left as it is.
+        if (!MoveFileExW(temporary.path.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            if (GetLastError() == ERROR_ALREADY_EXISTS) throw changedMeanwhile(file);
+            unchanged(file, windowsError());
         }
-        if (now != before->bytes) throw changed();
-        flags |= MOVEFILE_REPLACE_EXISTING;
+        temporary.made = false;
+        return;
     }
-    // Without that flag, a file another program has made meanwhile is left as it is.
-    if (!MoveFileExW(temporary.path.c_str(), target.c_str(), flags)) {
-        if (GetLastError() == ERROR_ALREADY_EXISTS) throw changed();
-        unchanged(file, windowsError());
+
+    const DWORD attributes = GetFileAttributesW(target.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY))
+        unchanged(file, "it is read-only.");
+    const fs::path backup = unusedBackup(file, target);
+    std::optional<std::string> now;
+    try {
+        now = readFile(target);
+    } catch (const FileError &) {
+        unchanged(file, "it cannot be read again.");
     }
-    temporary.made = false;
-    backup.made = false;
+    if (now != before->bytes) throw changedMeanwhile(file);
+    swapIn(file, target, temporary, backup);
+    // The backup is what was really replaced. If that is not what was edited, the edit is undone.
+    if (readIfPossible(backup) != before->bytes) putBack(file, target, backup, after);
 }
 
 }  // namespace
@@ -347,6 +409,15 @@ std::string (*backupStamp)() = [] {
                   now.wMinute, now.wSecond, now.wMilliseconds);
     return std::string(text);
 };
+
+namespace seam {
+
+bool (*replaceFile)(const wchar_t *, const wchar_t *, const wchar_t *) =
+    [](const wchar_t *target, const wchar_t *replacement, const wchar_t *backup) {
+        return ReplaceFileW(target, replacement, backup, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr) != 0;
+    };
+
+}  // namespace seam
 
 void editSettings(const fs::path &file, const std::function<bool(Json &)> &change) {
     try {
