@@ -47,6 +47,10 @@ TEST(depth_is_limited) {
     CHECK(!parseJson(std::string(1'000'000, '[')));
 }
 
+TEST(names_repeat_freely_in_different_objects) {
+    CHECK(parseJson("{\"a\":{\"a\":1},\"b\":[{\"a\":2},{\"a\":3}]}"));
+}
+
 TEST(malformed_input_is_refused) {
     for (auto bad : {
              " ", "{", "[", "\"a", "{\"a\"}", "{\"a\":}", "{\"a\" 1}", "{\"a\":1,}", "{a:1}", "{1:2}", "{'a':1}", "[1 2]",
