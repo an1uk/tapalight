@@ -4,7 +4,7 @@
 
 **Goal:** The KB1's three keys and dial do actions chosen in Tapalight's settings window.
 
-**Architecture:** The engine thread, which already owns the keypad, temporarily gives controls the keys F13 to F18 and puts the user's own back. A second thread ("hands") takes those keys with `RegisterHotKey` and runs the action bound to each. Actions are one file per kind and act only through an interface, so tests and `--simulate` copies record instead of doing.
+**Architecture:** The engine thread, which already owns the keypad, temporarily gives controls the keys F19 to F24 and puts the user's own back. A second thread ("hands") takes those keys with `RegisterHotKey` and runs the action bound to each. Actions are one file per kind and act only through an interface, so tests and `--simulate` copies record instead of doing.
 
 **Tech Stack:** C++20, Win32, LLVM-MinGW, the test harness in `tests/native/check.h`, `tests/e2e.py`.
 
@@ -22,12 +22,14 @@
 - Tests first and seen to fail. `powershell -NoProfile -File build.ps1 -TestsOnly` must end with 0 failures before each commit.
 - Commit on branch `keys` only. Never push. End messages with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
+- The neutral keys are F19 to F24 (USB `0x6E` to `0x73`, `VK_F19` to `VK_F24`), one for each control in the keypad's own order. Never F13 to F18: the owner says many keyboards have F13.
+
 ## Review Focus
 
 - The keypad is unplugged while a key is held: held keys are let go, and nothing stays "down" in Windows.
-- The app is killed while controls are assigned, then started again: the user's own records, not F13, are restored.
-- The user already set F13 to F18 with the SayoDevice configurator: actions work, nothing is written, nothing "restored".
-- Another program already has F13: that control reports a problem and the others keep working.
+- The app is killed while controls are assigned, then started again: the user's own records, not F19, are restored.
+- The user already set F19 to F24 with the SayoDevice configurator: actions work, nothing is written, nothing "restored".
+- Another program already has F19: that control reports a problem and the others keep working.
 - A session id from UDP holding `&`, `/`, quotes or spaces never reaches a link.
 
 ---
@@ -43,7 +45,7 @@ constexpr int kKeys = 6;
 enum class Control { Right, Middle, Left, Press, TurnLeft, TurnRight };  // the keypad's own numbers, 0 to 5
 Packet readKeyPacket(int key);   // command 0x10
 Packet writeKeyPacket(int key, const Record &record, const Record &original);
-Record neutral(int key, const Record &original);  // first layer: mode 1, values {0, 0x68 + key, 0, 0}
+Record neutral(int key, const Record &original);  // first layer: mode 1, values {0, 0x6E + key, 0, 0}
 // port.h, added to LedPort (SimulatedPort gains `keys`, starting as the six records of the spec's table)
 virtual Record readKey(int key) = 0;
 virtual void writeKey(int key, const Record &record, const Record &original) = 0;
@@ -69,7 +71,7 @@ Rules for `apply`, mirroring `KeypadLights::apply` (reuse its file helpers; move
 - A record that is neither the own nor the neutral one is left alone, its bit is clear, and it does not make `apply` throw.
 - A damaged `keys.json`: controls holding their neutral key are not written; if any does, throw `Damaged` with "Your saved key assignments are damaged. Unplug the keypad, delete <path>, then plug it in again."; if none does, keep a copy of the file aside and start afresh.
 
-- [ ] Write failing tests: exact 64 bytes of the write packet for the left key (`21 92 34 17 3c 00 10 02` then the record, from the owner's keypad: own record `01000000e2046c070807080764000000` `030000000e000000` `03` + 31 zero bytes) and of the restore packet (`21 92 44 af 3c 00 10 02`); refusal of any other byte change, another control's F key, modifiers, layer 1, key 6 and key -1; each `apply` rule above; crash between the file and the first write; crash after two of three writes; replug (records back to own) then `apply` again; a write that does not read back throws and stays owed.
+- [ ] Write failing tests: exact 64 bytes of the write packet for the left key (`21 92 34 1f 3c 00 10 02` then the record, from the owner's keypad: own record `01000000e2046c070807080764000000` `030000000e000000` `03` + 31 zero bytes) and of the restore packet (`21 92 44 af 3c 00 10 02`); refusal of any other byte change, another control's F key, modifiers, layer 1, key 6 and key -1; each `apply` rule above; crash between the file and the first write; crash after two of three writes; replug (records back to own) then `apply` again; a write that does not read back throws and stays owed.
 - [ ] See them fail, implement, see them pass, run the whole suite, commit.
 
 ### Task 2: Configuration and sessions
@@ -184,7 +186,7 @@ class Hands;       // the thread: a message-only window of class "Tapalight.Keys
 - Restores in `sleep`, `endingSession`, `stop`; assigns again after `wake` and the quiet time. `stop()` is true only if lights and keys are both restored. A failure of one never stops the other from being restored. All inside the existing 8 s limit.
 - `--quit` with no app running restores the keys too. `main.cpp` hands `WM_DEVICECHANGE` (`DBT_DEVNODES_CHANGED`) to `deviceChanged()`.
 - Pausing the lights leaves the keys alone.
-- The thread takes F13 + key (`VK_F13` + control) for the bits of `keysTaken` that have an action, with `MOD_NOREPEAT` and each of the 16 combinations of modifiers. Only the bare one failing counts as "another program has it".
+- The thread takes F19 + key (`VK_F19` + control) for the bits of `keysTaken` that have an action, with `MOD_NOREPEAT` and each of the 16 combinations of modifiers. Only the bare one failing counts as "another program has it".
 - `held` asks `GetAsyncKeyState` for that one key, polled every 15 ms only while `busy()`; otherwise the thread sleeps in `GetMessage`.
 - `releaseAll` runs when the bits change, when the keypad goes, on sleep, sign-out and stop, and before the thread ends.
 - The real `World`: `SendInput` with scan codes, extended keys flagged; `front()` by the front window's program name: `claude.exe`; `chatgpt.exe` or `codex.exe`; `windowsterminal.exe`, `conhost.exe`, `powershell.exe`, `pwsh.exe`, `cmd.exe`, `wezterm-gui.exe`, `alacritty.exe`. `bringForward` finds that program's visible top-level window, restores it if minimised, and otherwise starts the app through `shell:AppsFolder` only for `ai-claude` and `ai-codex`. `openTarget` uses `ShellExecuteEx` without a shell command line; a refusal becomes a problem text without the target's name.
@@ -201,7 +203,7 @@ class Hands;       // the thread: a message-only window of class "Tapalight.Keys
 - Five rows as drawn in the spec: a drop-down of `allActions()` of the right kind, listed under their groups, and a `...` button enabled when the action has a `Detail`. Choosing one that needs a detail opens it at once; cancelling puts the old choice back.
 - Detail dialogs: record a shortcut (a box that shows what is pressed, with Tab and Esc reachable by typing the shortcut's name instead); a file or folder picked with the standard dialog, or an address typed (only `http` and `https`); the three dictation shortcuts and where to go, with the text: "Claude: turn on "Dictate anywhere" in Claude's desktop settings. Codex: do not give its system-wide dictation the same key as Claude's."
 - "Use suggested layout" sets `suggestedKeys()` and keeps the dictation settings. "Bring back my own keys" sets every control to `own`. Both apply at once.
-- Text on the page: "Changes are temporary: quitting Tapalight brings your own keys back. Quit Tapalight before using a keypad configurator. F13 to F18 are taken from every keyboard while in use."
+- Text on the page: "Changes are temporary: quitting Tapalight brings your own keys back. Quit Tapalight before using a keypad configurator. F19 to F24 are taken from every keyboard while in use."
 - A row is highlighted for a moment when its control is used, and no action is done while this page is in front (observer mode). For a control that is `own` there is nothing to see; the page says "Press a key that has an action to find it in this list."
 - `keysProblem` and `Bindings::problem()` are shown in the problem box and the tray tooltip.
 - Works from the keyboard, names every control for screen readers, scales on a display change.
@@ -215,7 +217,7 @@ class Hands;       // the thread: a message-only window of class "Tapalight.Keys
 
 - e2e: dictation held and released with `front.txt` and `held.txt`; suspend while held; sign-out; kill while assigned, start again, `--quit`: `keys.json` says `Assigned: false`; a 0.2.0 data folder starts with nothing assigned.
 - Installer: version 0.3.0; uninstall removes `keys.json` under the same rule as the lighting files.
-- README: what the keys can do, the suggested layout, dictation set-up for each app, the SayoDevice fallback with its table (Right F13, Middle F14, Left F15, Press F16, Turn left F17, Turn right F18), that nothing is saved to the keypad, and an honest list of what has not been checked on hardware.
+- README: what the keys can do, the suggested layout, dictation set-up for each app, the SayoDevice fallback with its table (Right F19, Middle F20, Left F21, Press F22, Turn left F23, Turn right F24), that nothing is saved to the keypad, and an honest list of what has not been checked on hardware.
 - Credit github.com/paulboony/fiio-kb1k-config (MIT) for the key record layout.
 
 - [ ] e2e checks fail first where they test new behaviour, then pass; full `build.ps1` passes its size limits; commit.

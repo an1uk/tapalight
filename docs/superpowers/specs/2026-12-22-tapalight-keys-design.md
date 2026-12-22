@@ -37,15 +37,16 @@ layers of 8. In a layer byte 0 is the mode and bytes 4 to 7 are its values.
 | 4 | Dial left | media 11, volume down |
 | 5 | Dial right | media 10, volume up |
 
-Mode 1 is a keyboard key: value 0 holds the modifiers and value 1 the USB key code; F13 to F18 are `0x68` to
-`0x6D`. The layout and the control names come from github.com/paulboony/fiio-kb1k-config (MIT), and the records
+Mode 1 is a keyboard key: value 0 holds the modifiers and value 1 the USB key code; F19 to F24 are `0x6E` to
+`0x73`. The layout and the control names come from github.com/paulboony/fiio-kb1k-config (MIT), and the records
 read from the owner's keypad agree with it.
 
 ## Approaches
 1. **Temporary assignment (chosen by the owner, as it needs no setting up).** While Tapalight runs, a
-   control that has an action sends a key nothing else uses (F13 to F18). Tapalight takes that key and does the action. Nothing is saved, so quitting or
+   control that has an action sends a key nothing else uses (F19 to F24). Tapalight takes that key and does the action. Nothing is saved, so quitting or
    replugging brings the user's own assignment back.
-2. **The user assigns F13 to F18 once in the SayoDevice configurator (the owner's fallback).** The keys then do
+   F13 to F18 are left alone, because many keyboards can have F13 (the owner's rule).
+2. **The user assigns F19 to F24 once in the SayoDevice configurator (the owner's fallback).** The keys then do
    nothing while Tapalight is closed. Both work with the same program: a control that already sends its own
    neutral key is used as it is, and nothing is written to it.
 3. Leave the keys alone and intercept the media keys they send. Rejected: Windows does not reliably say which
@@ -54,7 +55,8 @@ read from the owner's keypad agree with it.
 ## Hardware test that decides between 1 and 2
 On the left key only. The owner asked for building to go ahead on assumptions while they were away, and to
 check later:
-- an unsaved write takes effect and reads back (**seen on 2026-12-22**: accepted and read back);
+- an unsaved write takes effect and reads back (**seen on 2026-12-22** with F13: accepted and read back; F19 to
+  F24 use the same record);
 - press and release arrive separately, so that hold-to-talk works (assumed);
 - a replug brings the user's own assignment back (assumed; quitting writes it back in any case).
 
@@ -109,7 +111,7 @@ goes into a link only if it is made of letters, digits, `-` and `_` **(call)**, 
 Same rules as for the lights:
 - The packet builder takes the control, the new record and that control's own record. It throws unless the new
   one is the original itself, or the original with only the first layer changed to mode 1, no modifiers and that
-  control's own key out of F13 to F18. Save still has no builder.
+  control's own key out of F19 to F24. Save still has no builder.
 - The user's own records are on disk, flushed, before the first write. Every write is read back.
 - A record that is neither the user's own nor ours was set by someone else and is never overwritten.
 - A control found holding its neutral key with no record of an original counts as assigned by the user, and is
