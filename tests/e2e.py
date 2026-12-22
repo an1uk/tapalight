@@ -150,6 +150,7 @@ class App:
 
 # The settings window, driven only by messages to the test copy's own windows, found by its process id.
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # so that sizes are those the app has, on every screen
 user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
@@ -167,6 +168,7 @@ STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUT
 STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
     110, 111, 165, 170, 175, 176, 178, 179
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
+ABOUT_ICON = 320
 TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
 FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
 WM_VSCROLL, WM_MOUSEWHEEL, WM_NEXTDLGCTL, SB_TOP, SB_BOTTOM = 0x115, 0x20A, 0x28, 6, 7
@@ -175,7 +177,7 @@ WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
 TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
 CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = \
     0x146, 0x147, 0x14E, 0x14F, 0x158, 1
-CB_GETLBTEXT = 0x148
+CB_GETLBTEXT, STM_GETICON = 0x148, 0x171
 
 
 def windows(pid, name):
@@ -198,6 +200,62 @@ class GuiThreadInfo(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
                 ("focus", wintypes.HWND), ("capture", wintypes.HWND), ("menu", wintypes.HWND),
                 ("moving", wintypes.HWND), ("caret", wintypes.HWND), ("place", wintypes.RECT)]
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("whole", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+user32.GetIconInfo.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+
+
+def work_area(monitor):
+    info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+    user32.GetMonitorInfoW(monitor, ctypes.byref(info))
+    return info.work
+
+
+def monitors():
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    def each(monitor, *_):
+        found.append(monitor)
+        return True
+
+    user32.EnumDisplayMonitors(None, None, each, 0)
+    return found
+
+
+def dpi_of(window):
+    return user32.GetDpiForWindow(wintypes.HWND(window))
+
+
+def move(window, left, top):
+    user32.SetWindowPos(window, None, left, top, 0, 0, 0x15)  # its size, order and activation stay
+    time.sleep(0.5)
+
+
+def other_scales(window):
+    """Moves the window to a monitor of each other scale there is, and back at the end."""
+    before, seen = rect(window), {dpi_of(window)}
+    for monitor in monitors():
+        area = work_area(monitor)
+        move(window, area.left + 20, area.top)
+        if dpi_of(window) not in seen:
+            seen.add(dpi_of(window))
+            yield dpi_of(window) * 100 // 96
+    move(window, before.left, before.top)
+    if len(seen) == 1:
+        print("--  not checked: moving to another scale, as every monitor has the same")
+
+
+def fits(window):
+    r, area = rect(window), work_area(user32.MonitorFromWindow(wintypes.HWND(window), 2))
+    return r.bottom - r.top <= area.bottom - area.top
 
 
 def rect(window):
@@ -789,10 +847,19 @@ def page_tests(app, started):
     push(dialog, IDOK)
     check(gone() and within(5, lambda: chosen("Left") == {"Action": "ai-open", "Value": "codex", "Value2": ""}),
           "and the one chosen is stored")
+    check(within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Codex"), "and shown on the page")
     window.click(KEY_MORE)
     dialog = details("its details can be opened again")
     check(read(dialog, TOOL_CHOICE) == "Codex", "and show that one")
-    push(dialog, IDCANCEL)
+    user32.SendMessageW(user32.GetDlgItem(dialog, TOOL_CHOICE), CB_SETCURSEL, 0, 0)
+    push(dialog, IDOK)
+    check(gone() and within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Claude"),
+          "the page follows a change there")
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "another action takes its place")
+    choose(0, "AI: Open an AI app")
+    details("whose name in the list is the plain one again")
+    push(window.dialogs()[1][0], IDCANCEL)
     check(gone(), "and closed")
 
     choose(4, "Keyboard: Two shortcuts of your own")
@@ -915,6 +982,15 @@ def about_tests(app, window):
         check(within(3, lambda: app.done()[before:] == ["open " + address]), "Enter on a link opens " + address)
         before += 1
     check(window.dialogs()[1] == [about.handle], "and leaves the box open")
+
+    def icon_fits():
+        picture = rect(about.item(ABOUT_ICON))
+        icon = user32.SendMessageW(about.item(ABOUT_ICON), STM_GETICON, 0, 0)
+        return icon_height(icon) == picture.bottom - picture.top
+
+    check(icon_fits(), "its icon is as high as its place")
+    for scale in other_scales(about.handle):
+        check(icon_fits(), "and at %d %% too" % scale)
     user32.SendMessageW(about.handle, WM_NEXTDLGCTL, about.item(SOURCE_LINK), 1)
     window.key(VK_TAB)
     check(within(3, lambda: window.focus() == SUPPORT_LINK), "Tab goes from one link to the other")
@@ -922,6 +998,20 @@ def about_tests(app, window):
     check(within(3, lambda: window.focus() == IDCANCEL), "and on to Close")
     window.key(VK_RETURN)
     check(about.gone(), "which closes it")
+
+
+def icon_height(icon):
+    class IconInfo(ctypes.Structure):
+        _fields_ = [("icon", wintypes.BOOL), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+                    ("mask", wintypes.HANDLE), ("colour", wintypes.HANDLE)]
+
+    gdi32, info, sizes = ctypes.WinDLL("gdi32"), IconInfo(), (ctypes.c_long * 8)()
+    if not user32.GetIconInfo(icon, ctypes.byref(info)):
+        return None
+    gdi32.GetObjectW(wintypes.HANDLE(info.colour), 32, sizes)
+    for bitmap in (info.mask, info.colour):
+        gdi32.DeleteObject(wintypes.HANDLE(bitmap))
+    return sizes[2]
 
 
 def file_version(path):
@@ -973,6 +1063,7 @@ def many_tests(app, started):
     check(within(3, lambda: 130 <= window.focus() < 160), "and Tab leaves the list at its end")
 
     first, last = order[0], order[-1]
+    scale_tests(window, order)
     user32.SendMessageW(window.list(), WM_VSCROLL, SB_TOP, 0)
     check(window.seen(first) and not window.seen(last), "the scroll bar goes to the top")
     for _ in range(40):
@@ -1009,6 +1100,25 @@ def many_tests(app, started):
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy with 20 tools")
 
 
+def scale_tests(window, order):
+    """The list and the height of the window as it goes to a monitor of another scale and back."""
+    def top_row():
+        return next(ident for ident in order if rect(window.item(ident)).bottom > rect(window.list()).top)
+
+    height = rect(window.dialog).bottom - rect(window.dialog).top
+    check(fits(window.dialog), "the window fits above the taskbar")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[-1]), 1)
+    for scale in other_scales(window.dialog):
+        check(window.focus() == order[-1] and window.seen(order[-1]), "at %d %% the row with the focus is still seen" % scale)
+        check(fits(window.dialog), "and the window fits there")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[9]), 1)
+    row = top_row()
+    for scale in other_scales(window.dialog):
+        check(top_row() == row and window.seen(order[9]), "at %d %% the list shows the same rows" % scale)
+    check(top_row() == row and rect(window.dialog).bottom - rect(window.dialog).top == height,
+          "and all is as it was once it is back")
+
+
 def many_dialog_tests(app, window):
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
 
@@ -1040,6 +1150,10 @@ def many_dialog_tests(app, window):
     check(asked.choices(TOOL_CHOICE) == ["Aspen", "Cedar Code", "Claude Code", "Codex", dogwood, "Gorse for Studio",
                                          "Hazel for Studio", "Kauri", "Nutmeg", "Rowan"],
           "of the tools that can listen")
+    asked.choose(TOOL_CHOICE, "Hazel for Studio")
+    asked.put(SHORTCUT, "F6")
+    asked.choose(TOOL_CHOICE, "Gorse for Studio")
+    check(asked.text(SHORTCUT) == "F6", "two tools of one app have one shortcut for it")
     asked.choose(TOOL_CHOICE, "Cedar Code")
     check(asked.text(SHORTCUT) == "Ctrl+Space" and not asked.shows(SHORTCUT + 1),
           "one with a terminal only has one box")
@@ -1053,7 +1167,7 @@ def many_dialog_tests(app, window):
     asked.choose(WHERE, "Go to Rowan")
     asked.push(IDOK)
     check(asked.gone() and within(5, lambda: config_of(app)["Keys"]["Dictation"] ==
-                                  {"Apps": {"rowan": "F10"}, "Terminals": {"cedar": "F9"}, "Where": "rowan"}),
+                                  {"Apps": {"gorse": "F6", "rowan": "F10"}, "Terminals": {"cedar": "F9"}, "Where": "rowan"}),
           "OK stores what was changed for each")
 
 

@@ -90,7 +90,7 @@ On the **Keys and dial** page each of the three keys, the dial's press and its t
 The other choices:
 
 - **AI:** open an AI app, start a new session in one, pause the lights, clear a finished light. For the first two
-  you choose which app, now Claude or Codex; the **...** button beside the action changes it.
+  you choose which app, now Claude or Codex. It is shown with the action, and the **...** button beside it changes it.
 - **Keyboard:** a shortcut of your own, copy, paste, undo, screenshot, Enter. Enter can approve something you
   have not read; there is no "approve" action.
 - **Open:** an app, file, folder or web page.
@@ -201,6 +201,8 @@ measured on a copy using the pretend keypad.
 - Windows ignores keys sent to a program that runs as administrator, so actions do nothing there.
 - **Open an AI app** can start Claude and Codex only as they are packaged today; if the app is already open, it is
   brought to the front.
+- On a 1080-pixel-high screen the settings window should fit above the taskbar at up to 200 % scale (calculated, and
+  seen on such a screen with larger letters instead). At more than that its bottom buttons may be out of sight.
 - Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
   terminal.
 
@@ -232,8 +234,9 @@ The lights and the program, not tried with 0.2 either:
 - The colour dialog, the tray icon, its tooltip and the first-run balloon.
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
-- The installer's windows and error prompts (it was trialled silently), its refusal to install or uninstall
-  while Tapalight is still running, and any install, upgrade or uninstall of 0.3.
+- The installer's windows and error prompts (it was trialled silently), and its refusal to install or uninstall
+  while Tapalight is still running. 0.3.0 has been installed on one PC; the upgrade from it to 0.3.1 and uninstalling
+  0.3 have not been tried.
 - Codex hooks on a real Codex, including whether it keeps trusting them after an upgrade.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
@@ -263,8 +266,9 @@ one, but for the part that reads the settings of 0.3.0. To add a tool that takes
    tool's desktop app (its programs, links and dictation shortcut) and its dictation key in a terminal.
 2. Add a line for it in `list.h` and one in `all.cpp`.
 
-The window, the actions and the dictation settings then offer it, and leave out what the tool does not have. A tool
-with another kind of settings file also gives its own functions to connect, disconnect and look (see `tool.h`).
+The window, the actions and the dictation settings then offer it, and leave out what the tool does not have. Tools whose
+apps are the same program share one dictation shortcut for it. A tool with another kind of settings file also gives its
+own functions to connect, disconnect and look (see `tool.h`).
 
 How the KB1 describes its keys was learnt from
 [fiio-kb1k-config](https://github.com/paulboony/fiio-kb1k-config) (MIT) by paulboony.

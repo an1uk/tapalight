@@ -93,8 +93,6 @@ void readDictation(Json &value, Dictation &dictation) {
     for (const auto &[name, inTerminal] : kShortcuts)
         if (Json *shortcuts = value.find(name)) readShortcuts(*shortcuts, dictation, inTerminal);
     readStrings(value, dictation, kWhere);
-    const std::string &where = dictation.where;
-    if (where != "attention" && where != "last" && !findTool(where)) dictation.where = Dictation{}.where;
 }
 
 Json writeDictation(const Dictation &dictation) {

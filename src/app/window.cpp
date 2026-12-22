@@ -10,6 +10,7 @@
 
 #include "app/about.h"
 #include "app/controls.h"
+#include "app/fit.h"
 #include "app/labels.h"
 #include "app/resource.h"
 #include "tools/tool.h"
@@ -26,7 +27,8 @@ constexpr ULONGLONG kLinksOpen = 3000;
 constexpr UINT_PTR kMinutesTimer = 1;
 constexpr UINT kTypingPause = 600;  // milliseconds
 constexpr UINT kFit = WM_APP + 22;  // to itself: its scale has changed
-constexpr int kLowestList = 43;     // in dialog units: with less, the page of the keys would not fit
+// In dialog units. With a lower list the page of the keys would not fit.
+constexpr int kLowestList = 43, kLowestProblem = 13, kProblem = 34;
 
 int minutesTyped(HWND dialog, int otherwise) {
     BOOL number = FALSE;
@@ -177,7 +179,7 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
             PostMessageW(dialog_, kFit, 0, 0);
             return FALSE;  // the dialog still has to scale itself
         case kFit:
-            fitToolList();
+            fitHeight();
             return TRUE;
         case WM_DESTROY:
             keys_.closed();
@@ -232,7 +234,7 @@ void SettingsWindow::build() {
     for (size_t i = 0; i < allTools().size(); i++)
         tools.emplace_back(model_.links[i].first == Link::Connected, allTools()[i]->name);
     tools_.build(instance_, item(IDC_TOOLLIST), listed_order(tools));
-    fitToolList();
+    fitHeight();
     nameButtons(true);
     const HWND tabs = GetDlgItem(dialog_, IDC_TABS);
     int at = 0;
@@ -271,29 +273,34 @@ void SettingsWindow::showPage(bool keys) {
 
 void SettingsWindow::watchKeys() { keys_.watch(dialog_ && keysShown_ && front_ && !IsIconic(dialog_)); }
 
-void SettingsWindow::fitToolList() {
-    const HWND list = item(IDC_TOOLLIST);
-    RECT window{}, now{}, least{0, 0, 0, kLowestList};
+void SettingsWindow::fitHeight() {
+    const HWND list = item(IDC_TOOLLIST), problem = item(IDC_PROBLEM);
+    RECT window{}, now{}, box{}, least{0, 0, 0, kLowestList}, boxes{0, kLowestProblem, 0, kProblem};
     GetWindowRect(dialog_, &window);
     GetWindowRect(list, &now);
+    GetWindowRect(problem, &box);
     MapDialogRect(dialog_, &least);
+    MapDialogRect(dialog_, &boxes);
     MONITORINFO monitor{sizeof monitor, {}, {}, 0};
     GetMonitorInfoW(MonitorFromWindow(dialog_, MONITOR_DEFAULTTOPRIMARY), &monitor);
-    const LONG width = window.right - window.left, height = window.bottom - window.top, listed = now.bottom - now.top;
-    const LONG room = monitor.rcWork.bottom - monitor.rcWork.top - (height - listed);
-    const LONG wanted = std::max(least.bottom, std::min<LONG>(tools_.wantedHeight(), room)), down = wanted - listed;
+    const int height = window.bottom - window.top, listed = now.bottom - now.top, boxed = box.bottom - box.top;
+    const int room = monitor.rcWork.bottom - monitor.rcWork.top - (height - listed - boxed);
+    const Heights heights = shareHeight(room, tools_.wantedHeight(), least.bottom, boxes.bottom, boxes.top);
+    int down = heights.list - listed;
     const auto resize = [](HWND what, LONG x, LONG y) {
         SetWindowPos(what, nullptr, 0, 0, x, y, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     };
-    if (down) {
+    if (down || heights.problem != boxed) {
         for (HWND child = item(IDC_LIGHTS); child; child = GetWindow(child, GW_HWNDNEXT)) {
             RECT r{};
             GetWindowRect(child, &r);
             MapWindowPoints(nullptr, dialog_, reinterpret_cast<POINT *>(&r), 2);
             SetWindowPos(child, nullptr, r.left, r.top + down, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (child == problem) down += heights.problem - boxed;
         }
-        resize(dialog_, width, height + down);
-        resize(list, now.right - now.left, wanted);
+        resize(dialog_, window.right - window.left, height + down);
+        resize(problem, box.right - box.left, heights.problem);
+        resize(list, now.right - now.left, heights.list);
     }
     tools_.layOut();
 }

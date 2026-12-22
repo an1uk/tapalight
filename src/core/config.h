@@ -20,7 +20,8 @@ struct Dictation {
     // The shortcuts that are not the tool's own, by the tool's id and written as "Ctrl+Shift+D": those of the
     // apps, and those of the tools in a terminal. One of a tool this version does not know is kept.
     std::map<std::string, std::string> apps, terminals;
-    std::string where = "attention";  // when no AI app is in front: attention, last or a tool's id
+    // Where to go when no AI app is in front: attention, last or a tool's id. Any other counts as attention.
+    std::string where = "attention";
     bool operator==(const Dictation &) const = default;
 };
 

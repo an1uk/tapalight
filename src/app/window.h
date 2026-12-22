@@ -63,8 +63,8 @@ private:
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     INT_PTR message(UINT message, WPARAM wParam, LPARAM lParam);
     void build();
-    // Gives the list of tools the height it needs, or what the screen has room for.
-    void fitToolList();
+    // Gives the list of tools and the box of problems the heights they need, or what the screen has room for.
+    void fitHeight();
     void loadIcons(UINT dpi);
     // Tells screen readers which button is which of those that all say "Try", "Connect" or "...".
     void nameButtons(bool name);

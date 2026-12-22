@@ -14,11 +14,16 @@ using namespace tl;
 
 using Log = std::vector<std::string>;
 
-// Where a test says it is: a tool's id, "terminal", or nothing.
+// Where a test says it is: a tool's id, "terminal", or nothing. Its program is the tool's first, or the one given.
 struct Place {
     std::string name;
-    Place(const char *n) : name(n) {}
-    operator Front() const { return {findTool(name), name == "terminal"}; }
+    std::wstring program;
+    Place(const char *n, const wchar_t *p = L"") : name(n), program(p) {}
+    operator Front() const {
+        const Tool *tool = findTool(name);
+        const bool first = program.empty() && tool && tool->app;
+        return {tool, name == "terminal", first ? std::wstring(tool->app->programs.front()) : program};
+    }
 };
 namespace at {
 inline const Place none = "", claude = "claude", codex = "codex", terminal = "terminal";

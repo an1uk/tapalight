@@ -95,6 +95,14 @@ TEST(action_text_has_the_group_first) {
     CHECK(action_text(findAction("scroll", Kind::Turn)) == L"Keyboard: Scroll");
 }
 
+TEST(chosen_text_says_which_app_an_action_is_for) {
+    const Action &open = findAction("ai-open", Kind::Key), &copy = findAction("copy", Kind::Key);
+    CHECK(chosen_text(open, {"ai-open", "codex", ""}) == L"AI: Open an AI app: Codex");
+    CHECK(chosen_text(open, {"ai-open", "claude", ""}) == L"AI: Open an AI app: Claude");
+    CHECK(chosen_text(open, {"ai-open", "from-a-later-version", ""}) == L"AI: Open an AI app");
+    CHECK(chosen_text(copy, {"copy", "codex", ""}) == L"Keyboard: Copy");
+}
+
 TEST(pressed_text_names_each_control) {
     CHECK(pressed_text(0) == L"That was the right key.");
     CHECK(pressed_text(1) == L"That was the middle key.");

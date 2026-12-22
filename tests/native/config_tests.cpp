@@ -145,12 +145,16 @@ TEST(a_bad_member_of_the_keys_takes_its_default_alone) {
     CHECK(keys.dictation == Dictation{});
 }
 
-TEST(dictation_goes_only_to_a_place_there_is) {
+TEST(where_to_dictate_is_kept_even_if_this_version_does_not_know_it) {
     const auto where = [](const std::string &value) {
         return load("{\"Keys\":{\"Dictation\":{\"Where\":\"" + value + "\"}}}").keys.dictation.where;
     };
-    for (const char *known : {"attention", "last", "claude", "codex"}) CHECK(where(known) == known);
-    for (const char *unknown : {"", "Claude", "elsewhere"}) CHECK(where(unknown) == "attention");
+    for (const char *value : {"attention", "last", "claude", "codex", "from-a-later-version"}) CHECK(where(value) == value);
+    TempDir dir;
+    Config config;
+    config.keys.dictation.where = "from-a-later-version";
+    saveConfig(dir.path, config);
+    CHECK(same(loadConfig(dir.path), config));
 }
 
 TEST(a_string_of_the_keys_longer_than_2000_bytes_reads_as_absent) {

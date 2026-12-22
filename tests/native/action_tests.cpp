@@ -675,7 +675,8 @@ TEST(Dictation_never_sends_Enter_or_a_shortcut_it_cannot_read) {
 namespace {
 
 constexpr HookTool kBare{"bare", {}, {}}, kPlain{"plain", {}, {}}, kFirst{"first", {}, {}}, kSecond{"second", {}, {}};
-constexpr std::wstring_view kPlainPrograms[] = {L"plain.exe"}, kShared[] = {L"shared.exe"}, kOwn[] = {L"own.exe"};
+constexpr std::wstring_view kPlainPrograms[] = {L"plain.exe"}, kShared[] = {L"shared.exe"}, kOwn[] = {L"own.exe"},
+                            kOwnAndShared[] = {L"own.exe", L"shared.exe"};
 
 }  // namespace
 
@@ -742,19 +743,56 @@ TEST(A_terminal_gets_the_key_of_the_tool_heard_from_last) {
     CHECK(said({}, {{{"first", "F7"}}, {}, "attention"}) == Log{"down F8"});  // that is its app's
 }
 
-TEST(Two_tools_of_one_app_are_both_reached) {
-    const AiApp one{.name = L"One", .programs = kShared, .dictation = "F8"};
-    const AiApp two{.name = L"Two", .programs = kShared, .dictation = "F9"};
+TEST(An_app_of_two_tools_has_one_shortcut_however_it_came_to_the_front) {
+    const AiApp app{.name = L"App", .programs = kShared, .dictation = "F8"}, silent{.name = L"App", .programs = kShared};
+    const Tool first = toolWith(kFirst, &app), second = toolWith(kSecond, &app), mute = toolWith(kPlain, &silent);
+    for (const auto &tools : {std::vector{&first, &second}, std::vector{&mute, &first, &second}}) {
+        const OtherTools with({tools.begin(), tools.end()});
+        const char *front = tools.front()->hook->id.data();  // as whatever is in front is said to be the first's
+        CHECK(dictationOwner(second) == &first && dictationOwner(first) == &first);
+        Rig r;
+        r.world.open = {"second"};
+        r.dictation.apps["first"] = "F9";
+        r.dictation.where = "second";
+        r.press("ai-dictate", 1);
+        r.world.inFront = front;
+        r.tick(1.1);
+        CHECK(r.world.take() == Log{"forward second", "down F9"});
+        r.release("ai-dictate", 2);
+        r.world.take();
+        r.press("ai-dictate", 3);  // it is in front now
+        CHECK(r.world.take() == Log{"down F9"});
+    }
+}
+
+TEST(A_stop_is_kept_while_another_program_of_the_tool_in_front_is_there) {
+    const AiApp one{.name = L"One", .programs = kOwnAndShared};
+    const AiApp two{.name = L"Two", .programs = kShared, .dictation = "F9", .listening = Listening::Tapped};
     const Tool first = toolWith(kFirst, &one), second = toolWith(kSecond, &two);
     const OtherTools with({&first, &second});
-    CHECK(findProgram(L"shared.exe") == &first);
+    const Place shared{"first", L"shared.exe"}, own{"first", L"own.exe"};
     Rig r;
     r.world.open = {"second"};
     r.dictation.where = "second";
     r.press("ai-dictate", 1);
-    r.world.inFront = "first";  // as whatever is in front is said to be the first's
+    r.world.inFront = own;
     r.tick(1.1);
-    CHECK(r.world.take() == Log{"forward second", "down F9"});
+    CHECK(r.world.take() == Log{"forward second"});  // not there yet
+    r.world.inFront = shared;
+    r.tick(1.2);
+    CHECK(r.world.take() == tapped("F9"));
+    r.world.inFront = at::none;
+    r.release("ai-dictate", 2);
+    r.world.inFront = own;
+    r.world.process = 2;
+    r.tick(3);
+    CHECK(r.world.take().empty());
+    CHECK(r.memory.dictating.owes());
+    r.world.inFront = shared;
+    r.world.process = 1;
+    r.tick(4);
+    CHECK(r.world.take() == tapped("F9"));
+    CHECK(!r.memory.dictating.owes());
 }
 
 TEST(Two_apps_still_listening_are_each_told_to_stop) {

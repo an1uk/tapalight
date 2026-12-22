@@ -89,7 +89,7 @@ BEGIN
     EDITTEXT IDC_MINUTES, 89, 173, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT "minutes", IDC_MINUTESLABEL, 113, 175, 36, 9
     PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 173, 54, 14
-    // Everything that is wrong, scrollable; hidden while nothing is.
+    // Everything that is wrong, scrollable; hidden while nothing is, and lower if the screen is.
     EDITTEXT IDC_PROBLEM, 7, 191, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
     AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 231, 110, 10
     PUSHBUTTON "About", IDC_ABOUT, 141, 229, 54, 14

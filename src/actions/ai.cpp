@@ -19,9 +19,7 @@ constexpr double kStopOwed = 60;      // seconds; the tap would start an app tha
 
 // Whether that is where it is to be. Tools may share an app, which is then said to be the first one's.
 bool isAt(const Front &front, const Front &wanted) {
-    if (front == wanted) return true;
-    if (!front.tool || !front.tool->app || !wanted.tool) return false;
-    return std::ranges::any_of(front.tool->app->programs, [&](auto program) { return runsAs(*wanted.tool, program); });
+    return wanted.tool ? runsAs(*wanted.tool, front.program) : wanted.terminal && front.terminal;
 }
 
 // These return what is now on its way to the front, if anything.
@@ -70,10 +68,10 @@ const Tool *toolInTerminal(World &world) {
     return first == all.end() ? nullptr : *first;
 }
 
-// The tool that can be dictated to there, or nullptr.
+// The tool whose shortcut dictates there, or nullptr.
 const Tool *listener(World &world, const Front &place) {
     if (place.terminal) return toolInTerminal(world);
-    return place.tool && ownDictation(*place.tool, false) ? place.tool : nullptr;
+    return place.tool ? dictationOwner(*place.tool) : nullptr;
 }
 
 void attention(const Call &call) {
@@ -207,15 +205,20 @@ void Dictating::tick(World &world, double now) {
     const bool settled = stage_ == Stage::Talking || settle(world, now);
     if (stage_ == Stage::Waiting) {
         if (!waiting_) waiting_ = now;
-        if (now - *waiting_ > kWaitForApp) stage_ = Stage::Idle;
-        else if (settled && isAt(world.front(), place_)) begin(world);
+        const Front front = world.front();
+        if (now - *waiting_ > kWaitForApp) {
+            stage_ = Stage::Idle;
+        } else if (settled && isAt(front, place_)) {
+            place_.program = front.program;
+            begin(world);
+        }
         repeated_ = now;
     } else if (stage_ == Stage::Talking && elapsed >= kLongestTalk) {
         release(world);
     } else if (stage_ == Stage::Talking && place_.terminal && now - repeated_ >= kRepeat) {
         // A tool there knows a held key by its repeats, and Windows makes none for a key sent by a program.
         repeated_ = now;
-        if (world.front() == place_) world.down(chord_);
+        if (isAt(world.front(), place_)) world.down(chord_);
     }
 }
 

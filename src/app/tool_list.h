@@ -22,7 +22,8 @@ public:
     void build(HINSTANCE instance, HWND list, const std::vector<size_t> &order);
     // The height that shows all rows, or as many as are to be seen at once.
     int wantedHeight() const;
-    // Puts the rows where they belong at the window's present size and scale.
+    // Puts the rows where they belong at the window's present size and scale. The same ones stay in sight, above all
+    // the one with the focus.
     void layOut();
     // Shows how each tool, in the order of allTools(), is connected and when it was last heard from. True if a
     // button says something else now.

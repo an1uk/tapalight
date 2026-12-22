@@ -87,6 +87,9 @@ int ToolList::nameWidth() const {
 }
 
 void ToolList::layOut() {
+    const auto first = std::ranges::find_if(rows_, [this](const Row &row) { return row.bottom > top_; });
+    const int into = first == rows_.end() ? 0 : top_ - first->top;
+    const int before = first == rows_.end() ? 1 : first->bottom - first->top;
     int down = 0;
     for (Row &row : rows_) {
         row.top = pixels(0, down, 0, 0).top;
@@ -96,6 +99,7 @@ void ToolList::layOut() {
     RECT inside{};
     GetClientRect(list_, &inside);
     const int all = rows_.empty() ? 0 : rows_.back().bottom;
+    if (first != rows_.end()) top_ = first->top + MulDiv(into, first->bottom - first->top, before);
     top_ = std::clamp(top_, 0, std::max(0, all - static_cast<int>(inside.bottom)));
     SCROLLINFO bar{};
     bar.cbSize = sizeof bar;
@@ -123,6 +127,8 @@ void ToolList::layOut() {
         if (row.cannot) place(row.cannot, state, row.top + pixels(0, kRow - 2, 0, 0).top, right, line);
     }
     InvalidateRect(list_, nullptr, TRUE);
+    const auto focused = std::ranges::find(rows_, GetFocus(), &Row::button);
+    if (focused != rows_.end()) show(*focused);
 }
 
 bool ToolList::refresh(const std::vector<std::pair<Link, std::string>> &links,

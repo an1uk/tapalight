@@ -56,6 +56,9 @@ const Tool *findTool(std::string_view id);  // nullptr if there is none
 bool runsAs(const Tool &tool, std::wstring_view program);  // whether that is its app; a file name in lower case
 const Tool *findProgram(std::wstring_view program);        // the first whose app that is, or nullptr
 const char *ownDictation(const Tool &tool, bool inTerminal);  // the shortcut for it there, or nullptr
+// Whose shortcut dictates in that tool's app, or nullptr. Tools that share a program have one between them: that of
+// the first that can be dictated to in it.
+const Tool *dictationOwner(const Tool &tool);
 // What stands before the colon, if some tool has a link that begins so. Empty for any other link.
 std::string linkScheme(std::string_view uri);
 // A hook's message as the status rules are to see it: parsed, then translated by its tool.

@@ -55,12 +55,21 @@ void KeysPage::fill() {
     waiting_ = -1;
     std::wstring warnings;
     for (int row = 0; row < kCount; row++) {
-        const Action &action = findAction((model_.config.keys.*kRows[row].binding).action, kRows[row].kind);
+        const Binding &binding = model_.config.keys.*kRows[row].binding;
+        const Action &action = findAction(binding.action, kRows[row].kind);
         const HWND list = GetDlgItem(dialog_, IDC_KEYACTION + row), more = GetDlgItem(dialog_, IDC_KEYMORE + row);
         const LRESULT count = SendMessageW(list, CB_GETCOUNT, 0, 0);
-        for (LRESULT at = 0; at < count; at++)
-            if (SendMessageW(list, CB_GETITEMDATA, static_cast<WPARAM>(at), 0) == reinterpret_cast<LPARAM>(&action))
-                SendMessageW(list, CB_SETCURSEL, static_cast<WPARAM>(at), 0);
+        for (LRESULT at = 0; at < count; at++) {
+            const WPARAM index = static_cast<WPARAM>(at);
+            const auto *offered = reinterpret_cast<const Action *>(SendMessageW(list, CB_GETITEMDATA, index, 0));
+            if (offered->detail == Detail::Tool) {  // only the one chosen says for which app
+                const std::wstring text = offered == &action ? chosen_text(action, binding) : action_text(*offered);
+                SendMessageW(list, CB_DELETESTRING, index, 0);
+                SendMessageW(list, CB_INSERTSTRING, index, reinterpret_cast<LPARAM>(text.c_str()));
+                SendMessageW(list, CB_SETITEMDATA, index, reinterpret_cast<LPARAM>(offered));
+            }
+            if (offered == &action) SendMessageW(list, CB_SETCURSEL, index, 0);
+        }
         EnableWindow(more, action.detail != Detail::None);
         if (*action.warning && warnings.find(action.warning) == std::wstring::npos)
             warnings += (warnings.empty() ? L"" : L" ") + std::wstring(action.warning);

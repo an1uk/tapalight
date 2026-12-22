@@ -9,6 +9,8 @@
 namespace tl {
 namespace {
 
+constexpr UINT kScaled = WM_APP + 23;  // to itself: its scale has changed
+
 struct About {
     HINSTANCE instance;
     const std::function<bool(const std::string &)> &open;
@@ -34,6 +36,12 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_INITDIALOG:
             loadIcon(dialog, *about);
             SetDlgItemTextW(dialog, IDC_ABOUTNAME, L"Tapalight " TL_VERSION);
+            return TRUE;
+        case WM_DPICHANGED:
+            PostMessageW(dialog, kScaled, 0, 0);
+            return FALSE;  // the dialog still has to scale itself
+        case kScaled:
+            loadIcon(dialog, *about);
             return TRUE;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDCANCEL || LOWORD(wParam) == IDOK) EndDialog(dialog, 0);

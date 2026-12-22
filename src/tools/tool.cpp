@@ -25,6 +25,15 @@ const char *ownDictation(const Tool &tool, bool inTerminal) {
     return inTerminal ? tool.terminalDictation : tool.app ? tool.app->dictation : nullptr;
 }
 
+const Tool *dictationOwner(const Tool &tool) {
+    if (!tool.app) return nullptr;
+    for (const Tool *other : allTools())
+        if (ownDictation(*other, false) &&
+            std::ranges::any_of(tool.app->programs, [&](const auto program) { return runsAs(*other, program); }))
+            return other == &tool ? other : dictationOwner(*other);  // which may share another with one before it
+    return nullptr;
+}
+
 std::string linkScheme(std::string_view uri) {
     const auto scheme = uri.substr(0, uri.find(':') + 1);  // with the colon; empty if there is none
     if (scheme.size() < 2) return {};

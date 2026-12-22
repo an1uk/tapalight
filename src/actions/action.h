@@ -22,8 +22,8 @@ struct Tool;
 struct Front {
     const Tool *tool = nullptr;
     bool terminal = false;
+    std::wstring program = {};  // its file name in lower case, by which it may be the app of other tools too
     explicit operator bool() const { return tool || terminal; }
-    bool operator==(const Front &) const = default;
 };
 
 // All an action can reach. The one of the tests and of --simulate only records.

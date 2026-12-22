@@ -209,7 +209,7 @@ struct RealWorld : EngineWorld {
         const HWND window = GetForegroundWindow();
         const std::wstring program = window ? programOf(window) : L"";
         const Tool *tool = findProgram(program);
-        return {tool, !tool && isTerminal(program)};
+        return {tool, !tool && isTerminal(program), program};
     }
     unsigned frontProcess() override {
         DWORD id = 0;
@@ -277,7 +277,8 @@ struct SimulatedWorld : EngineWorld {
             // being written
         }
         text.erase(std::ranges::find_if(text, [](char c) { return c <= ' '; }), text.end());
-        return {findTool(text), text == "terminal"};
+        const Tool *tool = findTool(text);
+        return {tool, text == "terminal", tool && tool->app ? std::wstring(tool->app->programs.front()) : L""};
     }
     unsigned frontProcess() override {  // one for each app
         const auto all = allTools();

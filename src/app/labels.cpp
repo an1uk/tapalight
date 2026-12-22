@@ -127,6 +127,11 @@ std::wstring action_text(const Action &action) {
     return *action.group ? std::wstring(action.group) + L": " + action.name : action.name;
 }
 
+std::wstring chosen_text(const Action &action, const Binding &binding) {
+    const Tool *tool = action.detail == Detail::Tool ? findTool(binding.value) : nullptr;
+    return action_text(action) + (tool && tool->app ? L": " + app_name(*tool) : L"");
+}
+
 std::wstring pressed_text(int key) {
     constexpr const wchar_t *kNames[] = {L"right key",     L"middle key",        L"left key",
                                          L"dial, pressed", L"dial, turned left", L"dial, turned right"};

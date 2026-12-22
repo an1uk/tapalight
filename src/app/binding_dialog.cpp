@@ -130,15 +130,20 @@ private:
         }
     }
 
+    // The tool whose shortcut that is: tools that share an app show, and change, the same one.
+    static const Tool *owner(const Tool &tool, bool inTerminal) {
+        return !inTerminal ? dictationOwner(tool) : tool.terminalDictation ? &tool : nullptr;
+    }
+
     void listDictation() {
         const auto inApp = [](const Tool &tool) { return ownDictation(tool, false) != nullptr; };
         const auto anywhere = [](const Tool &tool) { return ownDictation(tool, false) || ownDictation(tool, true); };
         choices_ = {{"attention", L"Go to the session that needs you"}, {"last", L"Go to the app used last"}};
         for (const auto &[id, name] : toolsByName(inApp, app_name)) choices_.emplace_back(id, L"Go to " + name);
         tools_ = toolsByName(anywhere, [](const Tool &tool) { return std::wstring(tool.name); });
-        for (const auto &[id, name] : tools_)
-            for (const bool inTerminal : {false, true})
-                if (const Tool *tool = findTool(id); ownDictation(*tool, inTerminal))
+        for (const bool inTerminal : {false, true})
+            for (const auto &[id, name] : tools_)
+                if (const Tool *tool = findTool(id); owner(*tool, inTerminal) == tool)
                     places_.push_back({tool, inTerminal, shown_text(shortcutOf(dictation_, *tool, inTerminal))});
         shortcuts_.resize(shown_.size());
     }
@@ -155,8 +160,9 @@ private:
         shown_.fill(nullptr);
         std::wstring notes;
         size_t used = 0;
+        const Tool *tool = findTool(id);
         for (Place &place : places_) {
-            if (place.tool->hook->id != id) continue;
+            if (!tool || place.tool != owner(*tool, place.inTerminal)) continue;
             shown_[used++] = &place;
             const wchar_t *note = place.inTerminal ? place.tool->terminalNote : place.tool->app->dictationNote;
             if (note) notes += (notes.empty() ? L"" : L" ") + std::wstring(note);
