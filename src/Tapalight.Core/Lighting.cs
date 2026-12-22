@@ -4,7 +4,8 @@ namespace Tapalight.Core;
 public interface ILedPort : IDisposable
 {
     byte[] Read(int index);
-    void Write(int index, byte[] record);
+    /// <param name="original">The user's own record, which bounds what may be written.</param>
+    void Write(int index, byte[] record, byte[] original);
 }
 
 public static class Looks
@@ -68,7 +69,7 @@ public sealed class KeypadLights(LightingStore store)
             if (!Looks.IsOurs(current[i], originals[i])) continue;
             var wanted = Looks.Paint(originals[i], status);
             if (current[i].AsSpan().SequenceEqual(wanted)) continue;
-            port.Write(i, wanted);
+            port.Write(i, wanted, originals[i]);
             if (!port.Read(i).AsSpan().SequenceEqual(wanted)) throw new IOException($"LED {i} did not change");
         }
 

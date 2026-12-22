@@ -35,8 +35,9 @@ public sealed class LightingTests : IDisposable
             return copy;
         }
 
-        public void Write(int i, byte[] record)
+        public void Write(int i, byte[] record, byte[] original)
         {
+            Packets.WriteLed(i, record, original);
             BeforeWrite?.Invoke(i);
             if (Writes.Count >= FailAfterWrites) throw new IOException("unplugged");
             Writes.Add(i);
