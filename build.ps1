@@ -45,7 +45,7 @@ if (-not $TestsOnly) {
 $flags = @('-std=c++20', '-Os', '-flto', '-ffunction-sections', '-Wl,--gc-sections', '-s', '-static', '-municode',
     '-DUNICODE', '-D_UNICODE', '-D_WIN32_WINNT=0x0A00', '-Wall', '-Wextra', '-Werror',
     "-ffile-prefix-map=$PSScriptRoot=.", '-Isrc')
-$sources = @('tests\native', 'src\core', 'src\tools' |
+$sources = @('tests\native', 'src\core', 'src\tools', 'src\actions' |
     ForEach-Object { Get-ChildItem $_ -Filter *.cpp } | ForEach-Object { Resolve-Path $_.FullName -Relative })
 New-Item -ItemType Directory -Force build | Out-Null
 # The tests take the app's parts that reach no device: hid_port.cpp is deliberately not among them.
@@ -55,7 +55,7 @@ Invoke-Checked { g++ @flags -mwindows src\hook\hook.cpp -o build\tapalight-hook.
 Assert-GuiProgram build\tapalight-hook.exe
 # The app, which tests\e2e.py runs.
 Invoke-Checked { windres --include-dir src\app src\app\app.rc -O coff -o build\app.res.o }
-$appSources = @('src\app', 'src\core', 'src\tools' | ForEach-Object { Get-ChildItem $_ -Filter *.cpp } |
+$appSources = @('src\app', 'src\core', 'src\tools', 'src\actions' | ForEach-Object { Get-ChildItem $_ -Filter *.cpp } |
     ForEach-Object { Resolve-Path $_.FullName -Relative })
 Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe -lws2_32 -lhid -lsetupapi -lgdi32 -lcomdlg32 -ladvapi32 -lshell32 -lole32 -luuid }
 Assert-GuiProgram build\Tapalight.exe

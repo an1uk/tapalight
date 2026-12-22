@@ -1,0 +1,530 @@
+// What each action does, told by a World that only records.
+#include <windows.h>
+
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "actions/action.h"
+#include "check.h"
+
+using namespace tl;
+
+namespace {
+
+using Log = std::vector<std::string>;
+
+const char *appName(App app) {
+    switch (app) {
+        case App::Claude: return "claude";
+        case App::Codex: return "codex";
+        case App::Terminal: return "terminal";
+        case App::None: break;
+    }
+    return "none";
+}
+
+struct Recorder : World {
+    Log log;
+    App inFront = App::None;
+    bool links = true;                                          // whether links open
+    std::set<App> open{App::Claude, App::Codex, App::Terminal};  // what can be brought forward
+    std::vector<SessionInfo> all;
+
+    void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
+    void up(const tl::Chord &chord) override { log.push_back("up " + text(chord)); }
+    void wheel(int notches, bool ctrl) override {
+        log.push_back("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : ""));
+    }
+    App front() override { return inFront; }
+    bool openLink(const std::string &uri) override {
+        log.push_back("link " + uri);
+        return links;
+    }
+    bool openTarget(const std::string &target) override {
+        log.push_back("open " + target);
+        return true;
+    }
+    bool bringForward(App app) override {
+        log.push_back(std::string("forward ") + appName(app));
+        return open.contains(app);
+    }
+    bool startApp(App app) override {
+        log.push_back(std::string("start ") + appName(app));
+        return true;
+    }
+    void lockPc() override { log.push_back("lock"); }
+    std::vector<SessionInfo> sessions() override { return all; }
+    void togglePause() override { log.push_back("pause"); }
+    void clearFinished() override { log.push_back("clear"); }
+
+    Log take() { return std::exchange(log, {}); }
+
+private:
+    static std::string text(const tl::Chord &chord) {
+        const std::string named = chordText(chord);
+        return named.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : named;
+    }
+};
+
+struct Rig {
+    Recorder world;
+    Binding binding;
+    Dictation dictation;
+    Memory memory;
+
+    Call call(bool right, double now) { return {world, binding, dictation, right, now, memory}; }
+    void press(const char *id, double now = 0) { findAction(id, Kind::Key).press(call(false, now)); }
+    void release(const char *id, double now = 0) { findAction(id, Kind::Key).release(call(false, now)); }
+    Log pressed(const char *id) {
+        press(id);
+        return world.take();
+    }
+    Log turned(const char *id, bool right) {
+        findAction(id, Kind::Turn).press(call(right, 0));
+        return world.take();
+    }
+    void tick(double now) { memory.dictating.tick(world, now); }
+};
+
+Log tapped(const std::string &keys) { return {"down " + keys, "up " + keys}; }
+
+}  // namespace
+
+TEST(Action_ids_are_unique_and_every_action_is_whole) {
+    std::set<std::pair<std::string_view, Kind>> seen;
+    for (const Action *action : allActions()) {
+        CHECK(seen.emplace(action->id, action->kind).second);
+        CHECK(&findAction(action->id, action->kind) == action);
+        CHECK(action->name && *action->name);
+        CHECK(action->group);
+        CHECK(action->warning);
+        CHECK(action->press);
+    }
+    for (const char *id : {"own", "none", "ai-attention", "ai-dictate", "ai-stop", "ai-claude", "ai-codex",
+                           "ai-new-claude", "ai-new-codex", "lights-pause", "lights-clear", "shortcut", "copy",
+                           "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
+                           "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
+        CHECK(seen.erase({id, Kind::Key}) == 1);
+    for (const char *id : {"own", "none", "volume", "scroll", "zoom", "tabs", "undo-redo", "tracks", "sessions",
+                           "shortcuts"})
+        CHECK(seen.erase({id, Kind::Turn}) == 1);
+    CHECK(seen.empty());
+}
+
+TEST(An_unknown_action_is_the_controls_own_function) {
+    for (const Kind kind : {Kind::Key, Kind::Turn}) {
+        CHECK(findAction("from-a-later-version", kind).id == "own");
+        CHECK(findAction("", kind).id == "own");
+        CHECK(findAction("", kind).kind == kind);
+    }
+    CHECK(findAction("volume", Kind::Key).id == "own");
+    CHECK(findAction("ai-stop", Kind::Turn).id == "own");
+}
+
+TEST(The_suggested_actions_exist) {
+    const Keys keys = suggestedKeys();
+    for (const Binding *binding : {&keys.left, &keys.middle, &keys.right, &keys.press})
+        CHECK(findAction(binding->action, Kind::Key).id == binding->action);
+    CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
+}
+
+TEST(Media_codes_are_the_keypads) {
+    const auto is = [](const char *id, Kind kind, std::optional<uint8_t> first, std::optional<uint8_t> second) {
+        const Action &action = findAction(id, kind);
+        return action.id == id && action.media[0] == first && action.media[1] == second;
+    };
+    CHECK(is("media-play", Kind::Key, 12, {}));
+    CHECK(is("media-next", Kind::Key, 15, {}));
+    CHECK(is("media-previous", Kind::Key, 14, {}));
+    CHECK(is("media-mute", Kind::Key, 8, {}));
+    CHECK(is("volume", Kind::Turn, 11, 10));
+    CHECK(is("tracks", Kind::Turn, 14, 15));
+    int withMedia = 0;
+    for (const Action *action : allActions()) withMedia += action->media[0] || action->media[1];
+    CHECK(withMedia == 6);
+}
+
+TEST(Details_and_warnings) {
+    CHECK(findAction("shortcut", Kind::Key).detail == Detail::Shortcut);
+    CHECK(findAction("shortcuts", Kind::Turn).detail == Detail::TwoShortcuts);
+    CHECK(findAction("open", Kind::Key).detail == Detail::Target);
+    CHECK(findAction("ai-dictate", Kind::Key).detail == Detail::Dictation);
+    CHECK(findAction("copy", Kind::Key).detail == Detail::None);
+    CHECK(findAction("enter", Kind::Key).warning == std::wstring(L"Enter can approve something you have not read."));
+    CHECK(findAction("copy", Kind::Key).warning == std::wstring());
+}
+
+TEST(Only_dictation_has_something_to_let_go) {
+    for (const Action *action : allActions()) CHECK((action->release != nullptr) == (action->id == "ai-dictate"));
+}
+
+TEST(Own_and_none_do_nothing) {
+    Rig r;
+    for (const char *id : {"own", "none"}) {
+        CHECK(r.pressed(id).empty());
+        CHECK(r.turned(id, true).empty());
+    }
+}
+
+TEST(Keyboard_actions_send_their_keys) {
+    Rig r;
+    CHECK(r.pressed("copy") == tapped("Ctrl+C"));
+    CHECK(r.pressed("paste") == tapped("Ctrl+V"));
+    CHECK(r.pressed("undo") == tapped("Ctrl+Z"));
+    CHECK(r.pressed("screenshot") == tapped("Win+Shift+S"));
+    CHECK(r.pressed("enter") == tapped("Enter"));
+    r.binding.value = "Ctrl+Alt+K";
+    CHECK(r.pressed("shortcut") == tapped("Ctrl+Alt+K"));
+    for (const char *bad : {"", "nonsense", "F19"}) {
+        r.binding.value = bad;
+        CHECK(r.pressed("shortcut").empty());
+    }
+}
+
+TEST(Dial_actions_send_their_keys) {
+    Rig r;
+    CHECK(r.turned("scroll", false) == Log{"wheel 1"});
+    CHECK(r.turned("scroll", true) == Log{"wheel -1"});
+    CHECK(r.turned("zoom", false) == Log{"wheel -1 ctrl"});
+    CHECK(r.turned("zoom", true) == Log{"wheel 1 ctrl"});
+    CHECK(r.turned("tabs", false) == tapped("Ctrl+Shift+Tab"));
+    CHECK(r.turned("tabs", true) == tapped("Ctrl+Tab"));
+    CHECK(r.turned("undo-redo", false) == tapped("Ctrl+Z"));
+    CHECK(r.turned("undo-redo", true) == tapped("Ctrl+Y"));
+    r.binding.value = "Left";
+    r.binding.value2 = "Ctrl+Right";
+    CHECK(r.turned("shortcuts", false) == tapped("Left"));
+    CHECK(r.turned("shortcuts", true) == tapped("Ctrl+Right"));
+    r.binding.value2 = "";
+    CHECK(r.turned("shortcuts", true).empty());
+}
+
+TEST(Media_actions_send_media_keys) {
+    Rig r;
+    const auto vk = [](int code) { return tapped("vk" + std::to_string(code)); };
+    CHECK(r.pressed("media-play") == vk(VK_MEDIA_PLAY_PAUSE));
+    CHECK(r.pressed("media-next") == vk(VK_MEDIA_NEXT_TRACK));
+    CHECK(r.pressed("media-previous") == vk(VK_MEDIA_PREV_TRACK));
+    CHECK(r.pressed("media-mute") == vk(VK_VOLUME_MUTE));
+    CHECK(r.turned("volume", false) == vk(VK_VOLUME_DOWN));
+    CHECK(r.turned("volume", true) == vk(VK_VOLUME_UP));
+    CHECK(r.turned("tracks", false) == vk(VK_MEDIA_PREV_TRACK));
+    CHECK(r.turned("tracks", true) == vk(VK_MEDIA_NEXT_TRACK));
+}
+
+TEST(Windows_and_light_actions) {
+    Rig r;
+    CHECK(r.pressed("win-lock") == Log{"lock"});
+    CHECK(r.pressed("win-desktop") == tapped("Win+D"));
+    CHECK(r.pressed("win-dictation") == tapped("Win+H"));
+    CHECK(r.pressed("lights-pause") == Log{"pause"});
+    CHECK(r.pressed("lights-clear") == Log{"clear"});
+}
+
+TEST(Open_opens_what_was_chosen) {
+    Rig r;
+    CHECK(r.pressed("open").empty());
+    r.binding.value = "C:\\Caf\xC3\xA9\\notes & more.txt";
+    CHECK(r.pressed("open") == Log{"open " + r.binding.value});
+    r.binding.value = std::string("C:\\a.txt\0.exe", 13);
+    CHECK(r.pressed("open").empty());
+    r.binding.value = "https://example.com/\r\n";
+    CHECK(r.pressed("open").empty());
+}
+
+TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
+    Rig r;
+    CHECK(r.pressed("ai-stop").empty());
+    for (const App app : {App::Claude, App::Codex, App::Terminal}) {
+        r.world.inFront = app;
+        CHECK(r.pressed("ai-stop") == tapped("Esc"));
+    }
+}
+
+TEST(Opening_an_app_starts_it_only_if_it_is_not_there) {
+    Rig r;
+    CHECK(r.pressed("ai-claude") == Log{"forward claude"});
+    CHECK(r.pressed("ai-codex") == Log{"forward codex"});
+    r.world.open.clear();
+    CHECK(r.pressed("ai-claude") == Log{"forward claude", "start claude"});
+    CHECK(r.pressed("ai-codex") == Log{"forward codex", "start codex"});
+}
+
+TEST(New_sessions) {
+    Rig r;
+    CHECK(r.pressed("ai-new-claude") == Log{"link claude://code/new"});
+    CHECK(r.pressed("ai-new-codex") == Log{"link codex://threads/new"});
+    r.world.links = false;
+    CHECK(r.pressed("ai-new-claude") == Log{"link claude://code/new", "forward claude"});
+    CHECK(r.pressed("ai-new-codex") == Log{"link codex://threads/new", "forward codex"});
+}
+
+TEST(Session_ids_that_may_go_into_a_link) {
+    CHECK(safeSessionId("019a-B_c"));
+    CHECK(safeSessionId(std::string(128, 'a')));
+    CHECK(!safeSessionId(std::string(129, 'a')));
+    for (const char *id : {"", "a b", "a&b", "a/b", "a\"b", "a'b", "a?b", "a#b", "a%41", "..", "a\nb", "\xC3\xA9"})
+        CHECK(!safeSessionId(id));
+    CHECK(!safeSessionId(std::string_view("a\0", 2)));
+}
+
+TEST(Attention_goes_to_the_most_pressing_session) {
+    Rig r;
+    CHECK(r.pressed("ai-attention").empty());
+    // The order of sessions(): the most urgent first, "failed" before "done".
+    r.world.all = {{"codex", "asks", Status::Attention, 1}, {"codex", "asked-before", Status::Attention, 0},
+                   {"codex", "failed", Status::Failed, 9},  {"codex", "done", Status::Done, 8},
+                   {"codex", "runs", Status::Running, 7}};
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/asks"});
+    r.world.all.erase(r.world.all.begin(), r.world.all.begin() + 2);
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/done"});
+    r.world.all.erase(r.world.all.begin() + 1);
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/failed"});
+    r.world.all.erase(r.world.all.begin());
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/runs"});
+}
+
+TEST(Attention_brings_the_app_forward_when_there_is_no_link) {
+    Rig r;
+    r.world.all = {{"claude", "c", Status::Attention, 1}};
+    CHECK(r.pressed("ai-attention") == Log{"link claude://code/needs-input"});
+    r.world.links = false;
+    CHECK(r.pressed("ai-attention") == Log{"link claude://code/needs-input", "forward claude"});
+    r.world.open = {App::Terminal};
+    CHECK(r.pressed("ai-attention") == Log{"link claude://code/needs-input", "forward claude", "forward terminal"});
+    r.world.links = true;
+    r.world.all = {{"claude", "c", Status::Done, 1}};
+    CHECK(r.pressed("ai-attention") == Log{"forward claude", "forward terminal"});
+    r.world.all = {{"codex", "x", Status::Done, 1}};
+    r.world.links = false;
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/x", "forward codex", "forward terminal"});
+    r.world.all = {{"another", "x", Status::Done, 1}};
+    CHECK(r.pressed("ai-attention") == Log{"forward terminal"});
+}
+
+TEST(An_unsafe_session_id_never_reaches_a_link) {
+    Rig r;
+    for (const char *id : {"a&b", "a/../b", "a\"b", "a b", "a?prompt=x"}) {
+        r.world.all = {{"codex", id, Status::Attention, 1}};
+        CHECK(r.pressed("ai-attention") == Log{"forward codex"});
+        CHECK(r.turned("sessions", true) == Log{"forward codex"});
+    }
+}
+
+TEST(The_dial_steps_through_the_sessions) {
+    Rig r;
+    CHECK(r.turned("sessions", true).empty());
+    r.world.all = {{"codex", "b", Status::Attention, 9}, {"claude", "z", Status::Done, 8},
+                   {"codex", "a", Status::Done, 7}};
+    CHECK(r.turned("sessions", true) == Log{"forward claude"});
+    CHECK(r.turned("sessions", true) == Log{"link codex://threads/a"});
+    std::swap(r.world.all[0], r.world.all[2]);  // urgency changes nothing
+    CHECK(r.turned("sessions", true) == Log{"link codex://threads/b"});
+    CHECK(r.turned("sessions", true) == Log{"forward claude"});
+    CHECK(r.turned("sessions", false) == Log{"link codex://threads/b"});
+    CHECK(r.turned("sessions", false) == Log{"link codex://threads/a"});
+    // The one it is on ends: the next is still the next.
+    std::erase_if(r.world.all, [](const SessionInfo &s) { return s.session == "a"; });
+    CHECK(r.turned("sessions", true) == Log{"link codex://threads/b"});
+    r.world.all = {{"claude", "z", Status::Attention, 8}};
+    CHECK(r.turned("sessions", true) == Log{"link claude://code/needs-input"});
+
+    Rig back;
+    back.world.all = {{"codex", "a", Status::Done, 9}, {"codex", "b", Status::Done, 8}};
+    CHECK(back.turned("sessions", false) == Log{"link codex://threads/b"});
+}
+
+// Dictation.
+
+TEST(Dictation_holds_the_key_in_Claude_and_in_a_terminal) {
+    for (const auto &[app, keys] : {std::pair{App::Claude, "RightCtrl"}, std::pair{App::Terminal, "Space"}}) {
+        Rig r;
+        r.world.inFront = app;
+        r.press("ai-dictate");
+        CHECK(r.memory.dictating.active());
+        CHECK(r.world.take() == Log{std::string("down ") + keys});
+        r.tick(100);
+        CHECK(r.world.take().empty());
+        r.release("ai-dictate", 101);
+        CHECK(!r.memory.dictating.active());
+        CHECK(r.world.take() == Log{std::string("up ") + keys});
+        r.release("ai-dictate", 102);
+        CHECK(r.world.take().empty());
+    }
+}
+
+TEST(Dictation_taps_twice_in_Codex) {
+    Rig r;
+    r.world.inFront = App::Codex;
+    r.press("ai-dictate");
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+    r.release("ai-dictate", 3);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+    CHECK(!r.memory.dictating.active());
+}
+
+TEST(The_release_goes_the_way_the_press_went) {
+    Rig r;
+    r.world.inFront = App::Claude;
+    r.press("ai-dictate");
+    r.world.take();
+    r.world.inFront = App::Codex;
+    r.dictation.claude = "Space";  // changed meanwhile
+    r.release("ai-dictate", 1);
+    CHECK(r.world.take() == Log{"up RightCtrl"});
+
+    r.press("ai-dictate", 2);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+    r.world.inFront = App::Claude;
+    r.release("ai-dictate", 3);
+    CHECK(r.world.take().empty());  // the tap would land in another app
+    CHECK(!r.memory.dictating.active());
+}
+
+TEST(Dictation_goes_to_the_chosen_app_first) {
+    Rig r;
+    r.dictation.where = "claude";
+    r.press("ai-dictate", 10);
+    CHECK(r.world.take() == Log{"forward claude"});
+    CHECK(r.memory.dictating.active());
+    r.tick(11);
+    r.world.inFront = App::Terminal;  // not the one awaited
+    r.tick(11.5);
+    CHECK(r.world.take().empty());
+    r.world.inFront = App::Claude;
+    r.tick(12);
+    CHECK(r.world.take() == Log{"down RightCtrl"});
+    r.release("ai-dictate", 13);
+    CHECK(r.world.take() == Log{"up RightCtrl"});
+
+    r.world.inFront = App::None;
+    r.dictation.where = "codex";
+    r.press("ai-dictate", 20);
+    r.world.inFront = App::Codex;
+    r.tick(20.1);
+    CHECK(r.world.take() == Log{"forward codex", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
+}
+
+TEST(Dictation_does_not_begin_once_the_key_is_let_go) {
+    Rig r;
+    r.dictation.where = "claude";
+    r.press("ai-dictate", 10);
+    r.release("ai-dictate", 10.5);
+    r.world.take();
+    CHECK(!r.memory.dictating.active());
+    r.world.inFront = App::Claude;
+    r.tick(11);
+    CHECK(r.world.take().empty());
+}
+
+TEST(Dictation_waits_two_seconds_for_the_app) {
+    Rig r;
+    r.dictation.where = "claude";
+    r.press("ai-dictate", 10);
+    r.world.take();
+    r.world.inFront = App::Claude;
+    r.tick(12.1);
+    CHECK(r.world.take().empty());
+    CHECK(!r.memory.dictating.active());
+    r.release("ai-dictate", 13);
+    CHECK(r.world.take().empty());
+
+    r.world.inFront = App::None;
+    r.world.open.clear();
+    r.press("ai-dictate", 20);  // nothing to go to
+    CHECK(r.world.take() == Log{"forward claude"});
+    CHECK(!r.memory.dictating.active());
+}
+
+TEST(Dictation_goes_to_the_session_that_needs_the_user) {
+    Rig r;
+    r.world.all = {{"codex", "x", Status::Attention, 1}, {"claude", "c", Status::Running, 9}};
+    r.press("ai-dictate", 10);
+    r.world.inFront = App::Codex;
+    r.tick(10.1);
+    CHECK(r.world.take() == Log{"link codex://threads/x", "down Ctrl+Shift+D", "up Ctrl+Shift+D"});
+    r.release("ai-dictate", 11);
+    r.world.take();
+
+    // Its app is not there: the terminal it must be in is awaited instead.
+    r.world.inFront = App::None;
+    r.world.open = {App::Terminal};
+    r.world.all = {{"claude", "c", Status::Done, 9}};
+    r.press("ai-dictate", 20);
+    r.world.inFront = App::Terminal;
+    r.tick(20.1);
+    CHECK(r.world.take() == Log{"forward claude", "forward terminal", "down Space"});
+}
+
+TEST(Dictation_goes_to_the_app_used_last) {
+    Rig r;
+    r.dictation.where = "last";
+    r.world.all = {{"claude", "c", Status::Attention, 1}, {"codex", "x", Status::Running, 9}};
+    r.press("ai-dictate", 10);
+    CHECK(r.world.take() == Log{"forward codex"});
+    r.release("ai-dictate", 10.1);
+
+    // No session to tell by: the app dictated to before, or else whichever there is.
+    for (const char *where : {"last", "attention"}) {
+        Rig none;
+        none.dictation.where = where;
+        none.press("ai-dictate", 1);
+        CHECK(none.world.take() == Log{"forward claude"});
+        none.release("ai-dictate", 1.1);
+        none.world.open = {App::Codex};
+        none.press("ai-dictate", 2);
+        CHECK(none.world.take() == Log{"forward claude", "forward codex"});
+        none.release("ai-dictate", 2.1);
+        none.world.inFront = App::Codex;
+        none.press("ai-dictate", 3);
+        none.release("ai-dictate", 4);
+        none.world.take();
+        none.world.inFront = App::None;
+        none.press("ai-dictate", 5);
+        CHECK(none.world.take() == Log{"forward codex"});
+    }
+}
+
+TEST(Dictation_ends_by_itself_after_five_minutes) {
+    Rig r;
+    r.world.inFront = App::Claude;
+    r.press("ai-dictate", 10);
+    r.tick(309.9);
+    CHECK(r.world.take() == Log{"down RightCtrl"});
+    r.tick(310);
+    CHECK(r.world.take() == Log{"up RightCtrl"});
+    CHECK(!r.memory.dictating.active());
+    r.tick(311);
+    r.release("ai-dictate", 312);
+    CHECK(r.world.take().empty());
+
+    r.world.inFront = App::Codex;
+    r.press("ai-dictate", 400);
+    r.world.take();
+    r.tick(700);
+    CHECK(r.world.take() == tapped("Ctrl+Shift+D"));
+}
+
+TEST(A_second_press_lets_go_of_the_first) {
+    Rig r;
+    r.world.inFront = App::Claude;
+    r.press("ai-dictate", 1);
+    r.press("ai-dictate", 2);
+    CHECK(r.world.take() == Log{"down RightCtrl", "up RightCtrl", "down RightCtrl"});
+}
+
+TEST(Dictation_never_sends_Enter_or_a_shortcut_it_cannot_read) {
+    for (const char *bad : {"Enter", "Ctrl+Enter", "", "nonsense"}) {
+        for (const App app : {App::Claude, App::Codex, App::Terminal}) {
+            Rig r;
+            r.dictation.claude = r.dictation.codex = r.dictation.terminal = bad;
+            r.world.inFront = app;
+            r.press("ai-dictate", 1);
+            CHECK(!r.memory.dictating.active());
+            r.release("ai-dictate", 2);
+            CHECK(r.world.take().empty());
+        }
+    }
+}

@@ -1,0 +1,99 @@
+// What a key or the dial can do. Each kind of action has its own file, and all.cpp lists them. An action
+// reaches the PC only through World.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/chord.h"
+#include "core/config.h"
+#include "core/status.h"
+
+namespace tl {
+
+enum class App { None, Claude, Codex, Terminal };
+
+// All an action can reach. The one of the tests and of --simulate only records.
+struct World {
+    virtual ~World() = default;
+    virtual void down(const Chord &chord) = 0;
+    virtual void up(const Chord &chord) = 0;  // lets go in reverse order
+    virtual void wheel(int notches, bool ctrl) = 0;  // up, or away from the user, is positive
+    virtual App front() = 0;
+    virtual bool openLink(const std::string &uri) = 0;       // codex: and claude: links only
+    virtual bool openTarget(const std::string &target) = 0;  // the user's choice: a file, folder, app or web page
+    virtual bool bringForward(App app) = 0;                  // false if it has no window: it is not started
+    virtual bool startApp(App app) = 0;                      // Claude or Codex
+    virtual void lockPc() = 0;
+    virtual std::vector<SessionInfo> sessions() = 0;
+    virtual void togglePause() = 0;
+    virtual void clearFinished() = 0;
+};
+
+// Dictation from the press to the release. If no AI app is in front it goes to one and waits for it. The
+// one who runs it calls tick() often while it is active, after looking for the release.
+class Dictating {
+public:
+    void press(World &world, const Dictation &dictation, double now);
+    void release(World &world);
+    void tick(World &world, double now);  // begins when the app has come, and ends what has run too long
+    bool active() const { return stage_ != Stage::Idle; }
+
+private:
+    enum class Stage { Idle, Waiting, Talking };
+
+    void begin(World &world);
+    App go(World &world) const;
+
+    Stage stage_ = Stage::Idle;
+    App app_ = App::None;   // where it dictates, or the app it waits for
+    App last_ = App::None;  // the last app it dictated to
+    Dictation dictation_;   // as it was at the press
+    Chord chord_;           // what the press sent
+    double pressed_ = 0;
+};
+
+// What the actions remember from one call to the next. Whoever runs them keeps one.
+struct Memory {
+    Dictating dictating;
+    std::optional<std::pair<std::string, std::string>> session;  // tool and id of the one the dial opened last
+};
+
+enum class Kind { Key, Turn };
+enum class Detail { None, Shortcut, TwoShortcuts, Target, Dictation };  // what the user has to give
+
+struct Call {
+    World &world;
+    const Binding &binding;
+    const tl::Dictation &dictation;
+    bool right;  // the way the dial turned
+    double now;
+    Memory &memory;
+};
+
+struct Action {
+    std::string_view id;  // unique among those of its kind; kept in config.json
+    const wchar_t *name, *group;
+    Kind kind;
+    Detail detail = Detail::None;
+    std::optional<uint8_t> media[2] = {};  // the keypad's own media codes: press or turn left, and turn right
+    void (*press)(const Call &);           // for a turn, once for each notch
+    void (*release)(const Call &) = nullptr;  // nullptr if it has nothing to let go
+    const wchar_t *warning = L"";
+};
+
+std::span<const Action *const> allActions();  // in the order shown, those of a group together
+// The "own" action if there is none: the control keeps its own function.
+const Action &findAction(std::string_view id, Kind kind);
+bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _
+
+inline void tap(World &world, const Chord &chord) {
+    world.down(chord);
+    world.up(chord);
+}
+
+}  // namespace tl
