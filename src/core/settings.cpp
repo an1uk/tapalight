@@ -27,9 +27,22 @@ std::string name(const fs::path &file) { return utf8(file.native()); }
 
 std::string windowsError() { return "Windows error " + std::to_string(GetLastError()) + "."; }
 
+// The full path in the form Windows takes at any length, with or without its LongPathsEnabled setting.
+// Every file call here uses this form; messages keep the path as it was given.
+fs::path anyLength(const fs::path &file) {
+    if (file.native().starts_with(L"\\\\?\\")) return file;
+    const DWORD size = GetFullPathNameW(file.c_str(), 0, nullptr, nullptr);
+    std::wstring full(size, L'\0');
+    const DWORD length = size ? GetFullPathNameW(file.c_str(), size, full.data(), nullptr) : 0;
+    if (length == 0 || length >= size) throw SettingsError(name(file) + " is not a usable path.");
+    full.resize(length);
+    if (full.starts_with(L"\\\\.\\")) return full;  // a device
+    return full.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
 // False only when there is certainly no file there; a folder is not one. Throws if it cannot be told.
 bool present(const fs::path &file) {
-    const DWORD attributes = GetFileAttributesW(file.c_str());
+    const DWORD attributes = GetFileAttributesW(anyLength(file).c_str());
     if (attributes != INVALID_FILE_ATTRIBUTES) return !(attributes & FILE_ATTRIBUTE_DIRECTORY);
     const DWORD error = GetLastError();
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_INVALID_NAME ||
@@ -38,17 +51,69 @@ bool present(const fs::path &file) {
     throw SettingsError(name(file) + " could not be read: Windows error " + std::to_string(error) + ".");
 }
 
-// Where the settings really are: a symbolic link is followed, so that the link itself stays.
+// Where Windows ends up on opening a path, every link followed. Nothing if there is nothing there.
+std::optional<std::wstring> finalPath(const fs::path &file, const fs::path &path) {
+    const HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                      FILE_FLAG_BACKUP_SEMANTICS, nullptr);  // that flag lets a folder be opened
+    if (handle == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
+        unchanged(file, "it is a link that cannot be followed. " + windowsError());
+    }
+    std::wstring result(32768, L'\0');
+    const DWORD length = GetFinalPathNameByHandleW(handle, result.data(), static_cast<DWORD>(result.size()),
+                                                   FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    const std::string error = windowsError();
+    CloseHandle(handle);
+    if (length == 0 || length >= result.size()) unchanged(file, "where its link leads cannot be told. " + error);
+    result.resize(length);
+    return result;
+}
+
+bool isLink(const fs::path &file, const fs::path &path) {
+    std::error_code error;
+    const fs::file_status status = fs::symlink_status(path, error);
+    if (error && status.type() != fs::file_type::not_found) unchanged(file, "it cannot be examined.");
+    return fs::is_symlink(status);
+}
+
+// Where the settings really are: a symbolic link is followed, so that the link itself stays. Windows says
+// where it leads; only a link to a file that is not there yet is walked by hand.
 fs::path linkTarget(const fs::path &file) {
-    fs::path target = file;
+    fs::path target = anyLength(file);
     for (int hops = 0; hops < 63; ++hops) {
+        if (!isLink(file, target)) return target;
+        if (const auto there = finalPath(file, target)) return *there;
+
         std::error_code error;
-        if (!fs::is_symlink(fs::symlink_status(target, error))) return target;
         const fs::path next = fs::read_symlink(target, error);
         if (error || next.empty()) unchanged(file, "it is a link that cannot be followed.");
-        target = next.is_absolute() ? next : (target.parent_path() / next).lexically_normal();
+        if (next.is_absolute()) {
+            target = anyLength(next);
+            continue;
+        }
+        // A relative link starts from the folder that really holds it, which the path to it may not name.
+        const auto folder = finalPath(file, target.parent_path());
+        if (!folder) unchanged(file, "it is a link that cannot be followed.");
+        std::wstring plain = *folder;
+        if (plain.starts_with(L"\\\\?\\UNC\\")) plain.replace(0, 8, L"\\\\");
+        else if (plain.starts_with(L"\\\\?\\")) plain.erase(0, 4);
+        target = anyLength(fs::path(plain) / next);
     }
     unchanged(file, "it is a link that leads back to itself.");
+}
+
+// Makes a folder and any above it that are missing. The path is in the form of anyLength.
+bool makeFolders(const fs::path &folder) {
+    const auto made = [&] {
+        return CreateDirectoryW(folder.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
+    };
+    if (made()) return true;
+    if (GetLastError() != ERROR_PATH_NOT_FOUND) return false;
+    const size_t separator = folder.native().find_last_of(L'\\');
+    return separator != std::wstring::npos && separator > 0 && makeFolders(folder.native().substr(0, separator)) &&
+           made();
 }
 
 struct Document {
@@ -80,13 +145,13 @@ bool expectedShape(Json &root) {
     return true;
 }
 
-// Nothing if there is no such file.
-std::optional<Document> read(const fs::path &file) {
+// Nothing if there is no such file. `file` is what to open, `shown` what messages call it.
+std::optional<Document> read(const fs::path &file, const fs::path &shown) {
     std::optional<std::string> bytes;
     try {
         bytes = readFile(file);
-    } catch (const FileError &e) {
-        throw SettingsError(name(file) + " could not be read safely, so it was not changed: " + e.what());
+    } catch (const FileError &) {
+        throw SettingsError(name(shown) + " could not be read safely, so it was not changed: it cannot be opened.");
     }
     if (!bytes) return std::nullopt;
 
@@ -94,9 +159,9 @@ std::optional<Document> read(const fs::path &file) {
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
     auto root = parseJson(text);
     if (!root)
-        throw SettingsError(name(file) + " could not be read safely, so it was not changed: it is not strict JSON "
+        throw SettingsError(name(shown) + " could not be read safely, so it was not changed: it is not strict JSON "
                                          "in UTF-8.");
-    if (!expectedShape(*root)) throw SettingsError(name(file) + " is not laid out as expected, so it was not changed.");
+    if (!expectedShape(*root)) throw SettingsError(name(shown) + " is not laid out as expected, so it was not changed.");
     const bool windowsLines = text.find("\r\n") != std::string_view::npos;
     return Document{std::move(*bytes), std::move(*root), windowsLines};
 }
@@ -177,9 +242,9 @@ Json &ensure(Json &parent, std::string_view key, Json (*make)()) {
 bool mentionsUs(const fs::path &file) {
     std::optional<std::string> bytes;
     try {
-        bytes = readFile(file);
-    } catch (const FileError &e) {
-        throw SettingsError(name(file) + " could not be read: " + e.what());
+        bytes = readFile(anyLength(file));
+    } catch (const FileError &) {
+        throw SettingsError(name(file) + " could not be read: it cannot be opened.");
     }
     if (!bytes) return false;
     // In UTF-16 and UTF-32, told by their byte order marks, our ASCII name is spread out with zeros.
@@ -211,56 +276,65 @@ bool write(const fs::path &file, std::string_view contents, DWORD disposition) {
     return ok;
 }
 
-void backUp(const fs::path &file, const fs::path &target, std::string_view contents) {
+// Returns the backup's path.
+fs::path backUp(const fs::path &file, const fs::path &target, std::string_view contents) {
     const std::string stamp = backupStamp();
     for (int n = 0;; ++n) {
         fs::path backup = target;
         backup += L".tapalight-" + wide(stamp) + (n ? L"-" + std::to_wstring(n) : std::wstring()) + L".bak";
-        if (write(backup, contents, CREATE_NEW)) return;
+        if (write(backup, contents, CREATE_NEW)) return backup;
         if (GetLastError() != ERROR_FILE_EXISTS) unchanged(file, "a backup could not be written. " + windowsError());
     }
 }
 
-// Removes the temporary file unless it has taken the settings file's place.
-struct Temporary {
+// A file of ours that is removed unless it is wanted after all: the temporary file unless it has taken the
+// settings file's place, and the backup unless the settings file was replaced.
+struct Unwanted {
     fs::path path;
     bool made = false;
-    ~Temporary() {
+    ~Unwanted() {
         if (made) DeleteFileW(path.c_str());
     }
 };
 
 void replace(const fs::path &file, const std::function<bool(Json &)> &change) {
     const fs::path target = linkTarget(file);
-    std::optional<Document> before = read(target);
-    Json root = before ? before->root : object();
+    std::optional<Document> before = read(target, file);
+    Json root = before ? std::move(before->root) : object();
     if (!change(root)) return;
 
     const std::string_view newline = !before || before->windowsLines ? "\r\n" : "\n";
     const std::string after = writeJson(root, newline) + std::string(newline);
 
-    std::error_code error;
-    const fs::path folder = fs::absolute(target, error).parent_path();
-    if (!error) fs::create_directories(folder, error);
-    if (error) unchanged(file, "its folder could not be made.");
-    Temporary temporary{target};
+    if (!makeFolders(target.parent_path())) unchanged(file, "its folder could not be made. " + windowsError());
+    Unwanted temporary{target};
     temporary.path += L".tapalight.tmp";
     if (!write(temporary.path, after, CREATE_ALWAYS)) unchanged(file, windowsError());
     temporary.made = true;
 
+    const auto changed = [&] { return SettingsError(name(file) + " changed while being edited. Try again."); };
+    Unwanted backup{};
     DWORD flags = MOVEFILE_WRITE_THROUGH;
     if (before) {
-        if (readFile(target) != before->bytes) throw SettingsError(name(file) + " changed while being edited. Try again.");
-        backUp(file, target, before->bytes);
+        backup.path = backUp(file, target, before->bytes);
+        backup.made = true;
+        // Compared last of all, so that nothing saved while the backup was written is replaced.
+        std::optional<std::string> now;
+        try {
+            now = readFile(target);
+        } catch (const FileError &) {
+            unchanged(file, "it cannot be read again.");
+        }
+        if (now != before->bytes) throw changed();
         flags |= MOVEFILE_REPLACE_EXISTING;
     }
     // Without that flag, a file another program has made meanwhile is left as it is.
     if (!MoveFileExW(temporary.path.c_str(), target.c_str(), flags)) {
-        if (GetLastError() == ERROR_ALREADY_EXISTS)
-            throw SettingsError(name(file) + " changed while being edited. Try again.");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) throw changed();
         unchanged(file, windowsError());
     }
     temporary.made = false;
+    backup.made = false;
 }
 
 }  // namespace
@@ -325,7 +399,7 @@ void disconnectHooks(const fs::path &file) {
 std::pair<Link, std::string> linkState(const fs::path &file) {
     try {
         if (!present(file)) return {Link::NotConnected, {}};
-        auto document = read(file);
+        auto document = read(anyLength(file), file);
         return {document && removeOurs(document->root) ? Link::Connected : Link::NotConnected, {}};
     } catch (const SettingsError &e) {
         return {Link::Problem, e.what()};

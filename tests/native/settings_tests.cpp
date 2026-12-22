@@ -229,6 +229,100 @@ void golden(const std::wstring &folder, std::string_view command) {
 
 std::string fixedStamp() { return "20260102-030405006"; }
 
+// The form of a full path that Windows takes at any length, for the test's own file calls.
+fs::path anyLength(const fs::path &path) { return fs::path(L"\\\\?\\" + path.native()); }
+
+fs::path savedMeanwhile;  // the file another program saves while the backup is being written
+
+std::string stampAndSave() {
+    put(savedMeanwhile, "{\"someone\":\"else\"}");
+    return fixedStamp();
+}
+
+HANDLE lockedMeanwhile = INVALID_HANDLE_VALUE;  // another program opens the file exclusively
+
+std::string stampAndLock() {
+    lockedMeanwhile = CreateFileW(savedMeanwhile.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    return fixedStamp();
+}
+
+bool link(const fs::path &at, const wchar_t *target, DWORD flags = 0) {
+    if (CreateSymbolicLinkW(at.c_str(), target, flags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) return true;
+    std::printf("SKIP %s: Windows refused to create a symbolic link (error %lu)\n", tl::test::current,
+                GetLastError());
+    return false;
+}
+
+// home\.claude is a link to dot\deep\claude, where settings.json is a relative link to ..\shared: the
+// file is dot\deep\shared\settings.json, not the home\shared that the two paths read as text would give.
+void linkInsideALinkedFolder(bool targetExists) {
+    TempDir dir;
+    const fs::path deep = dir.path / L"dot" / L"deep", claude = deep / L"claude", shared = deep / L"shared",
+                   home = dir.path / L"home", real = shared / L"settings.json",
+                   file = home / L".claude" / L"settings.json";
+    fs::create_directories(claude);
+    fs::create_directories(shared);
+    fs::create_directories(home);
+    if (targetExists) put(real, kOwn);
+    if (!link(claude / L"settings.json", L"..\\shared\\settings.json")) return;
+    REQUIRE(link(home / L".claude", claude.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY));
+
+    connect(file, claudeTool());
+    CHECK(fs::exists(real) && connected(real));
+    CHECK(connected(file));
+    CHECK(!fs::exists(home / L"shared"));
+    CHECK((GetFileAttributesW((claude / L"settings.json").c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0);
+
+    disconnect(file);
+    CHECK(!connected(real));
+    if (targetExists) CHECK(same(kOwn, get(real)));
+    CHECK(!fs::exists(home / L"shared"));
+}
+
+// Connect, disconnect and the state of a settings file whose full path has this many characters.
+void worksAtPathLength(size_t length) {
+    TempDir dir;
+    const std::wstring_view last = L"\\settings.json";
+    std::wstring folder = dir.path.native();
+    while (folder.size() + last.size() < length) {
+        size_t part = std::min<size_t>(length - last.size() - folder.size() - 1, 100);
+        if (length - last.size() - folder.size() - 1 - part == 1) --part;  // room for another separator and name
+        folder += L"\\" + std::wstring(part, L'x');
+    }
+    const fs::path file = folder + std::wstring(last);
+    REQUIRE(file.native().size() == length);
+    for (size_t at_ = dir.path.native().size(); at_ != std::wstring::npos;) {
+        at_ = folder.find(L'\\', at_ + 1);
+        REQUIRE(CreateDirectoryW(anyLength(folder.substr(0, at_)).c_str(), nullptr) ||
+                GetLastError() == ERROR_ALREADY_EXISTS);
+    }
+    put(anyLength(file), kOwn);
+
+    CHECK(refusal([&] { connect(file, claudeTool()); }) == "");
+    CHECK(get(anyLength(file)).find("\\tapalight-hook.exe\"") != std::string::npos);
+    CHECK(connected(file));
+    CHECK(refusal([&] { disconnect(file); }) == "");
+    CHECK(same(kOwn, get(anyLength(file))));
+    CHECK(!connected(file));
+    CHECK(names(anyLength(folder)).size() == 3);  // the file and its two backups
+
+    // Messages name the path as it was given.
+    put(anyLength(file), "{ tapalight-hook");
+    const std::string message = refusal([&] { disconnect(file); });
+    CHECK(message.find(utf8(file.native())) != std::string::npos);
+    CHECK(message.find("\\\\?\\") == std::string::npos);
+    fs::remove_all(anyLength(dir.path));
+}
+
+// A new file in folders that are not there yet, past the limit.
+void makesFoldersAtAnyLength() {
+    TempDir dir;
+    const fs::path file = dir.path / std::wstring(120, L'a') / std::wstring(120, L'b') / L"settings.json";
+    CHECK(refusal([&] { connect(file, claudeTool()); }) == "");
+    CHECK(connected(file));
+    fs::remove_all(anyLength(dir.path));
+}
+
 // What 0.1.0 writes into a new file: every event in order, each with one group of our one hook.
 std::string wholeFile(std::initializer_list<std::string_view> events, const std::string &members) {
     std::string out = "{\r\n  \"hooks\": {";
@@ -400,6 +494,43 @@ TEST(A_linked_settings_file_is_edited_at_its_target) {
     CHECK(!connected(target));
 }
 
+TEST(a_link_inside_a_linked_folder_is_followed_as_Windows_follows_it) { linkInsideALinkedFolder(true); }
+TEST(a_dangling_link_inside_a_linked_folder_is_made_where_Windows_would_look) { linkInsideALinkedFolder(false); }
+
+TEST(a_settings_path_of_240_characters_works) { worksAtPathLength(240); }
+TEST(a_settings_path_of_300_characters_works) { worksAtPathLength(300); }
+TEST(missing_folders_past_the_path_limit_are_made) { makesFoldersAtAnyLength(); }
+
+TEST(a_change_saved_while_the_backup_is_written_is_kept) {
+    TempDir dir;
+    const fs::path file = dir.path / L"settings.json";
+    put(file, kOwn);
+    const auto clock = backupStamp;
+    savedMeanwhile = file;
+    backupStamp = stampAndSave;
+    const std::string message = refusal([&] { connect(file, claudeTool()); });
+    backupStamp = clock;
+    CHECK(message.find("changed while being edited") != std::string::npos);
+    CHECK(get(file) == "{\"someone\":\"else\"}");
+    CHECK(names(dir.path).size() == 1);  // neither a temporary file nor a backup is left
+}
+
+TEST(a_file_locked_while_the_backup_is_written_is_named_as_it_was_given) {
+    TempDir dir;
+    const fs::path file = dir.path / L"settings.json";
+    put(file, kOwn);
+    const auto clock = backupStamp;
+    savedMeanwhile = file;
+    backupStamp = stampAndLock;
+    const std::string message = refusal([&] { connect(file, claudeTool()); });
+    backupStamp = clock;
+    CloseHandle(lockedMeanwhile);
+    CHECK(message.find(utf8(file.native())) != std::string::npos);
+    CHECK(message.find("\\\\?\\") == std::string::npos);
+    CHECK(get(file) == kOwn);
+    CHECK(names(dir.path).size() == 1);
+}
+
 TEST(A_change_between_read_and_replace_aborts) {
     TempDir dir;
     const fs::path file = dir.path / L"settings.json";
@@ -563,7 +694,7 @@ TEST(a_locked_settings_file_is_reported_and_unchanged) {
 }
 
 // Held by a reader that lets others read but not replace: the change cannot be made.
-TEST(a_settings_file_that_cannot_be_replaced_leaves_no_temporary_file) {
+TEST(a_settings_file_that_cannot_be_replaced_leaves_nothing_behind) {
     TempDir dir;
     const fs::path file = dir.path / L"settings.json";
     put(file, kOwn);
@@ -572,7 +703,7 @@ TEST(a_settings_file_that_cannot_be_replaced_leaves_no_temporary_file) {
     CHECK_THROWS(connect(file, claudeTool()), SettingsError);
     CloseHandle(held);
     CHECK(get(file) == kOwn);
-    for (const auto &name : names(dir.path)) CHECK(!name.ends_with(L".tmp"));
+    CHECK(names(dir.path).size() == 1);  // neither a temporary file nor a backup
 }
 
 TEST(link_state_reports_a_problem_with_its_message) {
