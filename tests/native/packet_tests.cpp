@@ -194,3 +194,81 @@ TEST(packets_are_byte_for_byte_those_of_the_csharp) {
                  0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
                  0x02, 0x00, 0x64, 0x64, 0xFF, 0x80, 0x00, 0x00});
 }
+
+// What the left key of the owner's keypad holds: media key 14 on its first layer.
+Record leftKey() {
+    return {0x01, 0x00, 0x00, 0x00, 0xE2, 0x04, 0x6C, 0x07, 0x08, 0x07, 0x08, 0x07, 0x64, 0x00, 0x00, 0x00,
+            0x03, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00, 0x03};
+}
+
+TEST(the_key_packets_for_the_left_key_are_byte_for_byte_those_expected) {
+    const Record own = leftKey();
+    const int left = static_cast<int>(Control::Left);
+    CHECK(readKeyPacket(left) == Packet{0x21, 0x92, 0x35, 0x94, 0x04, 0x00, 0x10, 0x02});
+    CHECK(writeKeyPacket(left, neutral(left, own), own) ==
+          Packet{0x21, 0x92, 0x34, 0x1F, 0x3C, 0x00, 0x10, 0x02,                          // header
+                 0x01, 0x00, 0x00, 0x00, 0xE2, 0x04, 0x6C, 0x07,                          // the record
+                 0x08, 0x07, 0x08, 0x07, 0x64, 0x00, 0x00, 0x00,
+                 0x01, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x03});
+    CHECK(writeKeyPacket(left, own, own) ==
+          Packet{0x21, 0x92, 0x44, 0xAF, 0x3C, 0x00, 0x10, 0x02,
+                 0x01, 0x00, 0x00, 0x00, 0xE2, 0x04, 0x6C, 0x07,
+                 0x08, 0x07, 0x08, 0x07, 0x64, 0x00, 0x00, 0x00,
+                 0x03, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00, 0x03});
+}
+
+TEST(a_neutral_key_changes_the_mode_and_values_of_the_first_layer_only) {
+    Record own;
+    for (std::size_t i = 0; i < own.size(); i++) own[i] = static_cast<uint8_t>(0x80 + i);
+    for (int key = 0; key < kKeys; key++) {
+        const Record ours = neutral(key, own);
+        for (int i = 0; i < 56; i++) {
+            const int expected = i == 16 ? 1 : i == 21 ? 0x6E + key : i == 20 || i == 22 || i == 23 ? 0 : own[i];
+            CHECK(ours[i] == expected);
+        }
+        CHECK(neutral(key, ours) == ours);
+        CHECK(parseReply(writeKeyPacket(key, ours, own), 0x10, key).has_value());
+    }
+}
+
+TEST(a_key_can_only_be_given_its_own_neutral_key_or_its_original) {
+    const Record own = leftKey(), ours = neutral(2, own);
+    for (std::size_t i = 0; i < own.size(); i++) {  // the modifiers, the other layers and the header among them
+        for (int bit = 0; bit < 8; bit++) {
+            Record changed = ours, restored = own;
+            changed[i] ^= static_cast<uint8_t>(1 << bit);
+            restored[i] ^= static_cast<uint8_t>(1 << bit);
+            CHECK_THROWS(writeKeyPacket(2, changed, own), std::invalid_argument);
+            CHECK_THROWS(writeKeyPacket(2, restored, own), std::invalid_argument);
+        }
+    }
+    for (int key = 0; key < kKeys; key++)
+        if (key != 2) CHECK_THROWS(writeKeyPacket(key, ours, own), std::invalid_argument);
+    CHECK_THROWS(writeKeyPacket(2, Record{}, own), std::invalid_argument);
+}
+
+TEST(there_are_only_six_keys) {
+    const Record own = leftKey();
+    for (int key : {-1, kKeys}) {
+        CHECK_THROWS(readKeyPacket(key), std::invalid_argument);
+        CHECK_THROWS(writeKeyPacket(key, own, own), std::invalid_argument);
+        CHECK_THROWS(neutral(key, own), std::invalid_argument);
+    }
+}
+
+TEST(the_simulated_keys_behave_like_the_real_ones) {
+    SimulatedPort port;
+    const uint8_t media[kKeys] = {15, 12, 14, 8, 11, 10};
+    for (int key = 0; key < kKeys; key++) {
+        const Record r = port.readKey(key);
+        CHECK(r[16] == 3 && r[20] == media[key]);
+    }
+    const Record own = port.readKey(2);
+    CHECK(own == leftKey());
+    port.writeKey(2, neutral(2, own), own);
+    CHECK(port.readKey(2) == neutral(2, own));
+    CHECK_THROWS(port.writeKey(2, Record{}, own), std::invalid_argument);
+    CHECK(port.readKey(2) == neutral(2, own));
+    port.failOnce = true;
+    CHECK_THROWS(port.readKey(0), PortError);
+}

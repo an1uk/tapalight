@@ -1,6 +1,8 @@
 // A JSON reader and writer for editing other programs' settings files: what is read is written back
 // with the same values, in the same order. Input that cannot be kept that way is refused.
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,5 +30,13 @@ std::optional<Json> parseJson(std::string_view input, int maxDepth = 64);
 
 // Indented by two spaces, with no newline at the end.
 std::string writeJson(const Json &value, std::string_view newline);
+
+// For the program's own files, which hold bytes as strings of hex digits.
+Json jsonString(std::string text);
+Json jsonArray();
+bool isArray(const Json *value, size_t size);
+std::string toHex(const uint8_t *data, size_t size);
+// False unless the value is a string of exactly 2 * size hex digits.
+bool fromHex(const Json &value, uint8_t *data, size_t size);
 
 }  // namespace tl

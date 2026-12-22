@@ -30,6 +30,13 @@ struct Wrapper : LedPort {
         return pad->port.read(led);
     }
     void write(int led, const Record &record, const Record &original) override { pad->port.write(led, record, original); }
+    Record readKey(int key) override {
+        if (pad->gone) throw PortError("No FiiO KB1 found.");
+        return pad->port.readKey(key);
+    }
+    void writeKey(int key, const Record &record, const Record &original) override {
+        pad->port.writeKey(key, record, original);
+    }
 };
 
 // Port 0 takes any free port.

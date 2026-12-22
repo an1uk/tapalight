@@ -70,6 +70,10 @@ struct Pretend : LedPort {
     explicit Pretend(std::shared_ptr<SimulatedPort> k) : keypad(std::move(k)) {}
     Record read(int led) override { return keypad->read(led); }
     void write(int led, const Record &record, const Record &original) override { keypad->write(led, record, original); }
+    Record readKey(int key) override { return keypad->readKey(key); }
+    void writeKey(int key, const Record &record, const Record &original) override {
+        keypad->writeKey(key, record, original);
+    }
 };
 
 // With --simulate nothing made here looks for a device.

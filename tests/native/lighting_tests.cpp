@@ -52,6 +52,10 @@ struct FakePort : LedPort {
         writes.push_back(led);
         records.at(led) = wanted;
     }
+
+    // The lights have no business with the keys.
+    Record readKey(int) override { throw PortError("a key was read"); }
+    void writeKey(int, const Record &, const Record &) override { throw PortError("a key was written"); }
 };
 
 const Look kRunning = Looks{}.running, kAttention = Looks{}.attention, kDone = Looks{}.done, kFailed = Looks{}.failed;

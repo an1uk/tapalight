@@ -4,7 +4,6 @@
 #include <array>
 #include <filesystem>
 #include <optional>
-#include <stdexcept>
 #include <vector>
 
 #include "core/files.h"
@@ -19,11 +18,6 @@ struct Saved {
     std::array<std::vector<Record>, kLeds> written;  // everything written since the last restore
 };
 
-// A lighting file cannot be trusted. From LightingStore, what() is that file's path.
-struct Damaged : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
 // What looks.json is: it exists from the first paint on, so it also tells a fresh install from a lost state.
 enum class LooksFile { Missing, Good, Damaged };
 
@@ -31,7 +25,8 @@ class LightingStore {
 public:
     explicit LightingStore(std::filesystem::path folder);
 
-    // Nothing if there is no file. Takes over the file of 0.1.0, so may write. Throws Damaged or FileError.
+    // Nothing if there is no file. Takes over the file of 0.1.0, so may write. Throws FileError, or Damaged
+    // with the path of the damaged file as its what().
     std::optional<Saved> load();
     void save(const Saved &saved);
     // Every look ever written, the defaults included. A damaged file gives the defaults alone.

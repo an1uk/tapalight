@@ -67,4 +67,27 @@ void writeFile(const fs::path &file, const std::string &text) {
     }
 }
 
+// Copies a damaged file to a name not yet taken, so that replacing it loses nothing. The file itself
+// stays where it is until its replacement is complete.
+void keepCopy(const fs::path &file, const std::string &text) {
+    for (int n = 1; n <= 1000; n++) {
+        fs::path aside = file;
+        aside += L".damaged-" + std::to_wstring(n);
+        HANDLE handle = CreateFileW(aside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            if (GetLastError() != ERROR_FILE_EXISTS) break;
+            if (readFile(aside) == text) return;  // kept by an earlier try
+            continue;
+        }
+        DWORD written = 0;
+        bool ok = WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+                  written == text.size() && FlushFileBuffers(handle);
+        ok = CloseHandle(handle) && ok;
+        if (ok) return;
+        DeleteFileW(aside.c_str());
+        break;
+    }
+    cannot("set aside", file);
+}
+
 }  // namespace tl

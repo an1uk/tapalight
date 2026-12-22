@@ -23,6 +23,14 @@ struct Cable : LedPort {
         if (pulled) throw PortError("unplugged");
         keypad.write(led, record, original);
     }
+    Record readKey(int key) override {
+        if (pulled) throw PortError("unplugged");
+        return keypad.readKey(key);
+    }
+    void writeKey(int key, const Record &record, const Record &original) override {
+        if (pulled) throw PortError("unplugged");
+        keypad.writeKey(key, record, original);
+    }
 };
 
 struct Rig {

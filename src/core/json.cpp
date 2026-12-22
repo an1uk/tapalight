@@ -9,6 +9,8 @@ namespace tl {
 
 namespace {
 
+constexpr std::string_view kDigits = "0123456789ABCDEF";
+
 // Each reading function starts at the next unread byte and returns false on anything unexpected.
 // The input is known to be valid UTF-8, so bytes above 0x7F pass through strings unexamined.
 struct Parser {
@@ -243,6 +245,44 @@ std::string writeJson(const Json &value, std::string_view newline) {
     std::string out;
     write(out, value, newline, 0);
     return out;
+}
+
+Json jsonString(std::string text) {
+    Json value;
+    value.kind = Json::Kind::String;
+    value.text = std::move(text);
+    return value;
+}
+
+Json jsonArray() {
+    Json value;
+    value.kind = Json::Kind::Array;
+    return value;
+}
+
+std::string toHex(const uint8_t *data, size_t size) {
+    std::string out;
+    for (size_t i = 0; i < size; i++) {
+        out += kDigits[data[i] >> 4];
+        out += kDigits[data[i] & 15];
+    }
+    return out;
+}
+
+bool fromHex(const Json &value, uint8_t *data, size_t size) {
+    if (value.kind != Json::Kind::String || value.text.size() != 2 * size) return false;
+    for (size_t i = 0; i < value.text.size(); i++) {
+        char c = value.text[i];
+        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+        const size_t digit = kDigits.find(c);
+        if (digit == std::string_view::npos) return false;
+        data[i / 2] = static_cast<uint8_t>(data[i / 2] << 4 | digit);
+    }
+    return true;
+}
+
+bool isArray(const Json *value, size_t size) {
+    return value && value->kind == Json::Kind::Array && value->items.size() == size;
 }
 
 }  // namespace tl

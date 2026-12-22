@@ -7,7 +7,8 @@
 namespace tl {
 namespace {
 
-constexpr uint8_t kReportId = 0x21, kEcho = 0x92, kInfo = 0x00, kLight = 0x11;
+constexpr uint8_t kReportId = 0x21, kEcho = 0x92, kInfo = 0x00, kKey = 0x10, kLight = 0x11;
+constexpr uint8_t kKeyboard = 0x01, kF19 = 0x6E;  // a key layer's mode, and a USB key code
 
 unsigned word(const Packet &p, int at) { return p[at] | (p[at + 1] << 8); }
 
@@ -36,6 +37,11 @@ int checkLed(int led) {
     return led;
 }
 
+int checkKey(int key) {
+    if (key < 0 || key >= kKeys) throw std::invalid_argument("no key " + std::to_string(key));
+    return key;
+}
+
 bool writable(const Record &record, const Record &original) {
     if (record == original) return true;  // restoring, whatever mode the user's own lighting uses
     const uint8_t mode = record[0x10];
@@ -54,6 +60,23 @@ Packet readLedPacket(int led) { return build(kLight, checkLed(led), nullptr); }
 Packet writeLedPacket(int led, const Record &record, const Record &original) {
     if (!writable(record, original)) throw std::invalid_argument("refusing to write an unknown record");
     return build(kLight, checkLed(led), &record);
+}
+
+Packet readKeyPacket(int key) { return build(kKey, checkKey(key), nullptr); }
+
+Packet writeKeyPacket(int key, const Record &record, const Record &original) {
+    if (record != original && record != neutral(key, original))
+        throw std::invalid_argument("refusing to write an unknown record");
+    return build(kKey, checkKey(key), &record);
+}
+
+Record neutral(int key, const Record &original) {
+    Record record = original;
+    record[0x10] = kKeyboard;
+    record[0x14] = 0;  // no modifiers
+    record[0x15] = static_cast<uint8_t>(kF19 + checkKey(key));
+    record[0x16] = record[0x17] = 0;
+    return record;
 }
 
 std::optional<std::pair<int, std::vector<uint8_t>>> parseReply(const Packet &reply, uint8_t command, int index) {

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <string>
-#include <string_view>
 
 #include "core/json.h"
 #include "core/text.h"
@@ -15,33 +14,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const wchar_t *kState = L"lighting2.json", *kOldState = L"lighting.json", *kLooks = L"looks.json";
-constexpr std::string_view kDigits = "0123456789ABCDEF";
-
-std::string toHex(const uint8_t *data, size_t size) {
-    std::string out;
-    for (size_t i = 0; i < size; i++) {
-        out += kDigits[data[i] >> 4];
-        out += kDigits[data[i] & 15];
-    }
-    return out;
-}
-
-// False unless the value is a string of exactly 2 * size hex digits.
-bool fromHex(const Json &value, uint8_t *data, size_t size) {
-    if (value.kind != Json::Kind::String || value.text.size() != 2 * size) return false;
-    for (size_t i = 0; i < value.text.size(); i++) {
-        char c = value.text[i];
-        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
-        const size_t digit = kDigits.find(c);
-        if (digit == std::string_view::npos) return false;
-        data[i / 2] = static_cast<uint8_t>(data[i / 2] << 4 | digit);
-    }
-    return true;
-}
-
-bool isArray(const Json *value, size_t size) {
-    return value && value->kind == Json::Kind::Array && value->items.size() == size;
-}
 
 // The members both lighting files share. Nothing unless there are exactly four whole records.
 std::optional<Saved> parseState(Json &root) {
@@ -85,19 +57,6 @@ std::optional<Saved> parseOld(const std::string &text) {
     return saved;
 }
 
-Json jsonString(std::string text) {
-    Json value;
-    value.kind = Json::Kind::String;
-    value.text = std::move(text);
-    return value;
-}
-
-Json jsonArray() {
-    Json value;
-    value.kind = Json::Kind::Array;
-    return value;
-}
-
 std::vector<Look> defaultLooks() {
     const Looks looks;
     return {looks.running, looks.attention, looks.done, looks.failed};
@@ -118,29 +77,6 @@ std::optional<std::vector<Look>> parseLooks(const std::string &text) {
         add(looks, {b[0], b[1], b[2], b[3]});
     }
     return looks;
-}
-
-// Copies a damaged file to a name not yet taken, so that replacing it loses nothing. The file itself
-// stays where it is until its replacement is complete.
-void keepCopy(const fs::path &file, const std::string &text) {
-    for (int n = 1; n <= 1000; n++) {
-        fs::path aside = file;
-        aside += L".damaged-" + std::to_wstring(n);
-        HANDLE handle = CreateFileW(aside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) {
-            if (GetLastError() != ERROR_FILE_EXISTS) break;
-            if (readFile(aside) == text) return;  // kept by an earlier try
-            continue;
-        }
-        DWORD written = 0;
-        bool ok = WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-                  written == text.size() && FlushFileBuffers(handle);
-        ok = CloseHandle(handle) && ok;
-        if (ok) return;
-        DeleteFileW(aside.c_str());
-        break;
-    }
-    cannot("set aside", file);
 }
 
 // Best effort: what is left is noticed by requireOldFileGone().

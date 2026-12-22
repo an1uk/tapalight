@@ -85,19 +85,29 @@ public:
     }
 
     Record read(int led) override {
-        const auto data = request(readLedPacket(led));
-        Record record;
-        if (data.size() != record.size())
-            throw PortError("LED " + std::to_string(led) + " gave " + std::to_string(data.size()) + " bytes.");
-        std::copy(data.begin(), data.end(), record.begin());
-        return record;
+        return toRecord(request(readLedPacket(led)), "LED " + std::to_string(led));
     }
 
     void write(int led, const Record &record, const Record &original) override {
         request(writeLedPacket(led, record, original));
     }
 
+    Record readKey(int key) override {
+        return toRecord(request(readKeyPacket(key)), "Key " + std::to_string(key));
+    }
+
+    void writeKey(int key, const Record &record, const Record &original) override {
+        request(writeKeyPacket(key, record, original));
+    }
+
 private:
+    static Record toRecord(const std::vector<uint8_t> &data, const std::string &what) {
+        Record record;
+        if (data.size() != record.size()) throw PortError(what + " gave " + std::to_string(data.size()) + " bytes.");
+        std::copy(data.begin(), data.end(), record.begin());
+        return record;
+    }
+
     // Private, and only ever given what the packet builders of core/packets.h return.
     std::vector<uint8_t> request(const Packet &packet) {
         const uint8_t command = packet[6], index = packet[7];

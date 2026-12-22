@@ -1,5 +1,7 @@
-// Four LED records on a keypad. Writes are never saved, so replugging restores them.
+// The LED and key records on a keypad. Writes are never saved, so replugging restores them.
 #pragma once
+#include <algorithm>
+#include <iterator>
 #include <stdexcept>
 
 #include "core/packets.h"
@@ -20,6 +22,9 @@ struct LedPort {
     virtual Record read(int led) = 0;
     // original is the user's own record, which bounds what may be written.
     virtual void write(int led, const Record &record, const Record &original) = 0;
+    // The same for what a key or the dial sends.
+    virtual Record readKey(int key) = 0;
+    virtual void writeKey(int key, const Record &record, const Record &original) = 0;
 };
 
 // A keypad that exists only in memory, for tests and --simulate.
@@ -33,19 +38,45 @@ public:
         }
         return all;
     }();
+    // Records like those read from a KB1: media keys on the first layer.
+    std::array<Record, kKeys> keys = [] {
+        constexpr uint8_t kHeader[16] = {0x01, 0, 0, 0, 0xE2, 0x04, 0x6C, 0x07, 0x08, 0x07, 0x08, 0x07, 0x64};
+        constexpr uint8_t kMedia[kKeys] = {15, 12, 14, 8, 11, 10};
+        std::array<Record, kKeys> all{};
+        for (int i = 0; i < kKeys; i++) {
+            std::copy(std::begin(kHeader), std::end(kHeader), all[i].begin());
+            all[i][0x10] = all[i][0x18] = 0x03;
+            all[i][0x14] = kMedia[i];
+        }
+        return all;
+    }();
     bool failOnce = false;
 
     Record read(int led) override {
-        if (failOnce) {
-            failOnce = false;
-            throw PortError("stale handle");
-        }
+        failIfAsked();
         return records.at(led);
     }
 
     void write(int led, const Record &record, const Record &original) override {
         (void)writeLedPacket(led, record, original);  // same refusal as the real keypad
         records.at(led) = record;
+    }
+
+    Record readKey(int key) override {
+        failIfAsked();
+        return keys.at(key);
+    }
+
+    void writeKey(int key, const Record &record, const Record &original) override {
+        (void)writeKeyPacket(key, record, original);
+        keys.at(key) = record;
+    }
+
+private:
+    void failIfAsked() {
+        if (!failOnce) return;
+        failOnce = false;
+        throw PortError("stale handle");
     }
 };
 
