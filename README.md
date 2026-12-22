@@ -16,13 +16,15 @@ When several tasks run at once, the one that needs you wins.
 ## Status: early (0.1)
 
 - Works only with a FiiO KB1 on firmware `0903`. Other models and firmware are left untouched.
-- The rules and the keypad protocol were worked out with a prototype on one keypad. This app passes its
-  tests and reads that keypad correctly; it has **not yet driven the lights on real hardware**.
+- Confirmed on one real keypad: blue while Claude Code works and green when it finishes.
+- **Not yet seen working:** this app's pulsing amber on the hardware, anything from Codex inside Codex
+  itself, and restoring around sleep or shutdown.
 - Failed turns (red) and terminal (CLI) sessions have not been tried.
 
 ## Install
 
-There is no released installer yet: build `TapalightSetup.exe` as below. It is **not code-signed**, so Windows
+Download `TapalightSetup.exe` from
+[Releases](https://github.com/an1uk/tapalight/releases), or build it as below. It is **not code-signed**, so Windows
 SmartScreen will warn you: choose *More info*, then *Run anyway*. No administrator rights are needed.
 
 Right-click the Tapalight dot by the clock and choose **Connect Claude** or **Connect Codex**. Restart any
