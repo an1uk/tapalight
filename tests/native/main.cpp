@@ -26,8 +26,8 @@ int wmain(int argc, wchar_t **argv) {
         if (tl::test::failed) ++failures;
     }
     std::printf("%d tests run, %d failed\n", run, failures);
-    if (run == 0 && !filter.empty()) {
-        std::printf("No test name contains that.\n");
+    if (run == 0) {
+        std::printf(filter.empty() ? "No tests are registered.\n" : "No test name contains that.\n");
         return 1;
     }
     return failures ? 1 : 0;

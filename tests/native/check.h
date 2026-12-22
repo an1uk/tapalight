@@ -55,6 +55,8 @@ struct Stop {};
         try {                                                                                           \
             (void)(expr);                                                                               \
             tl::test::fail(__FILE__, __LINE__, #expr " did not throw " #Type);                          \
+        } catch (const tl::test::Stop &) {                                                              \
+            throw;  /* a REQUIRE inside expr failed: leave the test */                                  \
         } catch (const Type &) {                                                                        \
         } catch (...) {                                                                                 \
             tl::test::fail(__FILE__, __LINE__, #expr " threw something other than " #Type);             \
