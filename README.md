@@ -22,7 +22,7 @@ When several tasks run at once, the one that needs you wins.
 
 ## Install
 
-Download `TapalightSetup.exe` from Releases, or build it (below). It is **not code-signed**, so Windows
+There is no released installer yet: build `TapalightSetup.exe` as below. It is **not code-signed**, so Windows
 SmartScreen will warn you: choose *More info*, then *Run anyway*. No administrator rights are needed.
 
 Right-click the Tapalight dot by the clock and choose **Connect Claude** or **Connect Codex**. Restart any
