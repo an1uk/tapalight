@@ -130,6 +130,8 @@ begin
     DeleteFile(Data + '\config.damaged.json');
     { Half-written files, which nothing reads. }
     DelTree(Data + '\*.tmp', False, True, False);
+    { Only what a pretend keypad (--simulate) wrote. }
+    DelTree(Data + '\simulate', True, True, True);
     { If the keypad could not be restored, a later install needs these to put the lighting back. }
     if not KeepLighting then
     begin

@@ -13,8 +13,9 @@ struct FileError : std::runtime_error {
 };
 
 [[noreturn]] void cannot(const char *what, const std::filesystem::path &file);
-// Nothing if there is no such file. Throws FileError.
-std::optional<std::string> readFile(const std::filesystem::path &file);
+// Nothing if there is no such file. Throws FileError. With shareWrite others may write the file
+// meanwhile, and what is read may then be half of a change.
+std::optional<std::string> readFile(const std::filesystem::path &file, bool shareWrite = false);
 // Replaces the file as a whole, making its folder if need be, and returns only when the new contents
 // are on the disk. Throws FileError.
 void writeFile(const std::filesystem::path &file, const std::string &text);

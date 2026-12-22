@@ -33,8 +33,8 @@ public:
     void handle(const Event &e, double now);
     Status sessionStatus(std::string_view tool, std::string_view session, double now) const;
     Status display(double now) const;
-    // How long "done" or "failed" is shown before it counts as seen.
-    void setDoneTimeout(double seconds) { doneTimeout_ = seconds; }
+    // How long "done" or "failed" is shown before it counts as seen. One already seen stays seen.
+    void setDoneTimeout(double seconds, double now);
 
 private:
     struct Call {
@@ -54,6 +54,7 @@ private:
         std::vector<Call> calls;
         std::vector<Ask> pending;
         bool fork = false, proven = false;
+        bool expired = false;  // its "done" or "failed" counts as seen for good
 
         void set(Status next, double now);
     };
@@ -63,7 +64,7 @@ private:
     Status visible(const Session &s, double now) const;
 
     std::map<Key, Session> sessions_;
-    std::set<Key> forks_;  // remembered after SessionEnd
+    std::map<Key, double> forks_;  // remembered after SessionEnd; when each was last seen
     double doneTimeout_ = 120;
 };
 

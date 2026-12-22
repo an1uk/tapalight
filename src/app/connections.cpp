@@ -80,11 +80,37 @@ std::pair<Link, std::string> Connections::linkState(const Tool &tool) const {
     }
     std::pair<Link, std::string> answer{Link::NotConnected, {}};
     for (const fs::path &file : files(tool, stored)) {
-        auto state = tool.linkState(file);
+        auto state = lookAt(tool, file);
         if (state.first == Link::Connected) return state;
         if (state.first == Link::Problem && answer.first != Link::Problem) answer = std::move(state);
     }
     return answer;
+}
+
+std::pair<Link, std::string> Connections::lookAt(const Tool &tool, const fs::path &file) const {
+    // Taken before the read, so that a change made during it is seen the next time. A link has a size and
+    // time of its own, not those of the file it leads to, so it is always read.
+    WIN32_FILE_ATTRIBUTE_DATA now;
+    const bool stamped = GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &now) &&
+                         !(now.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+    const auto joined = [](DWORD high, DWORD low) { return static_cast<std::uint64_t>(high) << 32 | low; };
+    Seen seen{};
+    if (stamped) {
+        seen.size = joined(now.nFileSizeHigh, now.nFileSizeLow);
+        seen.written = joined(now.ftLastWriteTime.dwHighDateTime, now.ftLastWriteTime.dwLowDateTime);
+        const auto before = seen_.find(file);
+        if (before != seen_.end() && before->second.size == seen.size && before->second.written == seen.written)
+            return {before->second.link, {}};
+    }
+    auto state = tool.linkState(file);
+    // A problem is not kept: it may pass with the file unchanged, as when another program had it open.
+    if (stamped && state.first != Link::Problem) {
+        seen.link = state.first;
+        seen_[file] = seen;
+    } else {
+        seen_.erase(file);
+    }
+    return state;
 }
 
 void Connections::connect(const Tool &tool) {
@@ -94,6 +120,7 @@ void Connections::connect(const Tool &tool) {
         // Read first: a list that cannot be read must not be replaced by one that has lost entries.
         auto stored = load();
         const fs::path file = settingsFile(tool, env_, home_);
+        seen_.clear();
         tool.connect(file, tool, hookExe_);
         stored[std::string(tool.storageKey)] = utf8(file.native());
         Json root;
@@ -107,15 +134,29 @@ void Connections::connect(const Tool &tool) {
 
 void Connections::disconnect(const Tool &tool) {
     std::map<std::string, std::string> stored;
+    std::string failures;
+    const auto failed = [&](const char *why) {
+        if (!failures.empty()) failures += "\r\n";
+        failures += why;
+    };
     std::optional<std::string> unread;
     try {
         stored = load();
     } catch (const FileError &e) {
         unread = e.what();
     }
-    for (const fs::path &file : files(tool, stored)) tool.disconnect(file);
+    seen_.clear();
+    // Every file, so that one that cannot be edited leaves no hooks in the others.
+    for (const fs::path &file : files(tool, stored)) {
+        try {
+            tool.disconnect(file);
+        } catch (const SettingsError &e) {
+            failed(e.what());
+        }
+    }
     // A settings file remembered in the list may still hold the hooks.
-    if (unread) throw SettingsError(*unread);
+    if (unread) failed(unread->c_str());
+    if (!failures.empty()) throw SettingsError(failures);
 }
 
 bool Connections::startsWithWindows() const {

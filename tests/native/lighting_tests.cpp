@@ -652,3 +652,36 @@ TEST(a_first_paint_that_cannot_be_saved_writes_nothing_and_can_be_tried_again) {
     lights.apply(port, std::nullopt);
     CHECK(port.records == own);
 }
+
+TEST(a_recheck_with_nothing_new_does_not_rewrite_the_lighting_file) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    KeypadLights lights(store);
+    FakePort port;
+    const auto own = port.records;
+    lights.apply(port, kRunning);
+    SetFileAttributesW((dir.path / L"lighting2.json").c_str(), FILE_ATTRIBUTE_READONLY);  // saving would throw
+    port.writes.clear();
+    lights.apply(port, kRunning);
+    CHECK(port.writes.empty());
+    port.records[1] = own[1];  // replugged: what goes back on is on disk already
+    lights.apply(port, kRunning);
+    CHECK(port.writes == std::vector<int>{1});
+    SetFileAttributesW((dir.path / L"lighting2.json").c_str(), FILE_ATTRIBUTE_NORMAL);
+}
+
+TEST(a_new_record_is_on_disk_before_it_is_written_over_a_painted_state) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    KeypadLights lights(store);
+    FakePort port;
+    lights.apply(port, kRunning);
+    port.writes.clear();
+    port.beforeWrite = [&](int led, const Record &wanted) {
+        const auto saved = LightingStore(dir.path).load();
+        REQUIRE(saved.has_value());
+        CHECK(std::find(saved->written[led].begin(), saved->written[led].end(), wanted) != saved->written[led].end());
+    };
+    lights.apply(port, kCustom);
+    CHECK(port.writes.size() == 4);
+}

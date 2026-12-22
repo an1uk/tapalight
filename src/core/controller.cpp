@@ -46,7 +46,7 @@ void Controller::quietUntil(double until) {
 void Controller::tick(double now) {
     if (suspended_ || now < quietUntil_) return;
     const Status real = board_.display(now);
-    if (preview_ && (now >= previewUntil_ || real == Status::Attention)) {
+    if (preview_ && (now >= previewUntil_ || (!paused_ && real == Status::Attention))) {
         preview_.reset();
         repaint_ = true;
     }
@@ -57,7 +57,10 @@ void Controller::tick(double now) {
         if (now - checked_ < kRecheck) return;
         checked_ = now;  // painted() reads files and may stay true, so it too is asked only this often
         try {
-            if (wanted == Status::Idle && !lights_.painted()) return;
+            if (wanted == Status::Idle && !lights_.painted()) {
+                problem_.reset();  // there is nothing left to do, so nothing left to say
+                return;
+            }
         } catch (const std::exception &e) {
             problem_ = e.what();
             return;

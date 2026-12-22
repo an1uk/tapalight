@@ -235,3 +235,38 @@ TEST(engine_restores_ahead_of_the_work_already_waiting) {
     CHECK(e->stop());
     CHECK(pad->port.records == own);
 }
+
+TEST(engine_drops_events_once_a_thousand_are_waiting) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    int port = 0;
+    closesocket(boundSocket(port));
+    auto e = engine(pad, dir.path, port);
+    int from = 0;
+    const SOCKET s = boundSocket(from);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(static_cast<u_short>(port));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int sent = 0;
+    const auto send = [&](const char *app, const char *name) {
+        const std::string message = std::string("{\"app\":\"") + app + "\",\"hook_event_name\":\"" + name +
+                                    "\",\"session_id\":\"s\"}";
+        sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr *>(&to), sizeof to);
+        if (++sent % 20 == 0) Sleep(2);  // or the socket itself loses them
+    };
+    pad->slow = 400;  // the engine thread is busy for about five seconds
+    e->preview(Status::Running);
+    Sleep(100);
+    for (int i = 0; i < 1500; i++) send("claude", "SessionEnd");
+    send("codex", "UserPromptSubmit");  // finds the queue full
+    Sleep(200);
+    closesocket(s);
+    pad->slow = 0;
+    e->sleep();  // never dropped, and ahead of the events
+    CHECK(pad->port.records == own);
+    CHECK(e->stop());  // which works through what is waiting
+    CHECK(e->snapshot().secondsSinceHeard.count("claude") == 1);
+    CHECK(e->snapshot().secondsSinceHeard.count("codex") == 0);
+}

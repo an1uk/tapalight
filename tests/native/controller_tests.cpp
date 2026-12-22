@@ -283,3 +283,33 @@ TEST(a_connection_that_fails_with_any_exception_is_a_problem) {
     c.tick(1);
     CHECK(c.problem().has_value());
 }
+
+TEST(a_damage_message_that_was_followed_goes_away_at_idle) {
+    Rig r;
+    for (Record &record : r.keypad.records) record = paint(record, kRunning);
+    put(r.dir.path / L"lighting2.json", "x");
+    r.c.tick(1);
+    r.event("UserPromptSubmit", 2);
+    r.c.tick(2);
+    r.event("Interrupt", 3);
+    r.c.tick(3);
+    REQUIRE(r.c.problem().has_value());
+    fs::remove(r.dir.path / L"lighting2.json");
+    fs::remove(r.dir.path / L"looks.json");
+    r.c.tick(3 + Controller::kRecheck);
+    CHECK(!r.c.problem());
+}
+
+TEST(needs_you_does_not_cancel_a_preview_while_paused) {
+    Rig r;
+    r.c.setPaused(true);
+    r.event("UserPromptSubmit", 1);
+    r.event("PermissionRequest", 1);
+    r.c.tick(1);
+    CHECK(r.ownLighting());
+    r.c.preview(Status::Done, 2);
+    r.c.tick(2);
+    CHECK(r.showing(kDone));
+    r.c.tick(2 + Controller::kPreview);
+    CHECK(r.ownLighting());
+}

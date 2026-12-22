@@ -1,5 +1,6 @@
 // Connecting the hooks, remembering which files were edited, and starting with Windows.
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -33,11 +34,18 @@ private:
     // connections.json: the settings file each tool was last connected in. Throws FileError.
     std::map<std::string, std::string> load() const;
     std::vector<std::filesystem::path> files(const Tool &tool, const std::map<std::string, std::string> &stored) const;
+    // tool.linkState(file), but the file is opened again only if its size or modified time has changed.
+    std::pair<Link, std::string> lookAt(const Tool &tool, const std::filesystem::path &file) const;
 
     std::filesystem::path data_;
     bool autostart_;
     Env env_;
     std::filesystem::path home_, hookExe_;
+    struct Seen {
+        std::uint64_t size, written;
+        Link link;
+    };
+    mutable std::map<std::filesystem::path, Seen> seen_;
 };
 
 }  // namespace tl

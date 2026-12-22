@@ -24,7 +24,7 @@ public:
     void setLooks(const Looks &looks);
     void setPaused(bool paused) { paused_ = paused; }
     // Shows that status's look from the next tick, for kPreview seconds, paused or not. Ignored while
-    // suspended or quiet, and cancelled by a real "needs you".
+    // suspended or quiet, and, unless paused, cancelled by a real "needs you".
     void preview(Status status, double now);
     // Between these nothing is painted by tick(). restore() still works: call it to restore first.
     void suspend();

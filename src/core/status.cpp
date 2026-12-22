@@ -11,6 +11,14 @@ namespace {
 constexpr double StaleTimeout = 1800;      // a running turn with no open call and no events
 constexpr double ForkHide = 15;            // helper forks are gone within seconds
 constexpr double WaitTimeout = 8 * 3600;   // waiting for you, or in a long command, is normally silent
+constexpr size_t MostKept = 500;           // sessions, and forks: far beyond real use, so a flood cannot grow them
+
+// Makes room for one more by dropping the one seen longest ago.
+template <class Map, class Seen> void makeRoom(Map &map, Seen seen) {
+    if (map.size() < MostKept) return;
+    map.erase(std::min_element(map.begin(), map.end(),
+                               [&](const auto &a, const auto &b) { return seen(a.second) < seen(b.second); }));
+}
 
 }  // namespace
 
@@ -47,6 +55,7 @@ void StatusBoard::Session::set(Status next, double now) {
     if (next != state) {
         state = next;
         since = now;
+        expired = false;
     }
     if (next != Status::Attention) pending.clear();
 }
@@ -66,18 +75,23 @@ void StatusBoard::handle(const Event &e, double now) {
         return;
     }
     if (found == sessions_.end()) {
+        makeRoom(sessions_, [](const Session &s) { return s.seen; });
         found = sessions_.try_emplace(key).first;
         found->second.since = now;
         found->second.fork = forks_.contains(key);
     }
     Session &s = found->second;
     s.seen = now;
+    if (s.fork) {
+        if (const auto fork = forks_.find(key); fork != forks_.end()) fork->second = now;
+    }
 
     const auto &turn = e.turn;
     if (e.name == "SessionStart") {
         if (e.source != "compact") s.started = now;
         if (e.provisionalHelper) {
-            forks_.insert(key);
+            if (!forks_.contains(key)) makeRoom(forks_, [](double seen) { return seen; });
+            forks_[key] = now;
             s.fork = true;
         }
         return;
@@ -169,8 +183,15 @@ void StatusBoard::end(Session &s, const Event &e, double now) {
     s.set(e.name == "Stop" ? Status::Done : e.name == "StopFailure" ? Status::Failed : Status::Idle, now);
 }
 
+void StatusBoard::setDoneTimeout(double seconds, double now) {
+    for (auto &[key, s] : sessions_)
+        if ((s.state == Status::Done || s.state == Status::Failed) && now - s.since > doneTimeout_) s.expired = true;
+    doneTimeout_ = seconds;
+}
+
 Status StatusBoard::visible(const Session &s, double now) const {
-    if ((s.state == Status::Done || s.state == Status::Failed) && now - s.since > doneTimeout_) return Status::Idle;
+    if ((s.state == Status::Done || s.state == Status::Failed) && (s.expired || now - s.since > doneTimeout_))
+        return Status::Idle;
     if (s.state == Status::Running || s.state == Status::Attention) {
         const double limit = s.state == Status::Attention || !s.calls.empty() ? WaitTimeout : StaleTimeout;
         if (now - s.seen > limit) return Status::Idle;

@@ -297,6 +297,7 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
     Saved state = painted ? *saved : Saved{true, current, {}};
 
     std::array<std::optional<Record>, kLeds> wanted;
+    bool added = false;  // a record that the file does not hold yet
     for (int led = 0; led < kLeds; led++) {
         const Record &original = state.originals[led];
         auto &written = state.written[led];
@@ -308,7 +309,10 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
         const Record next = look ? paint(original, *look) : original;
         if (next == current[led]) continue;
         wanted[led] = next;
-        if (look && !recorded(next)) written.push_back(next);
+        if (look && !recorded(next)) {
+            written.push_back(next);
+            added = true;
+        }
     }
 
     if (look) {  // all of this is on disk before the first write
@@ -318,7 +322,8 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
         const bool first = store_.looksFile() == LooksFile::Missing;
         store_.remember(looks);
         try {
-            store_.save(state);
+            // The file holds a painted state already unless this changes it: do not rewrite it at every recheck.
+            if (!painted || added) store_.save(state);
         } catch (const FileError &) {
             // Nothing has been written, so a looks.json made just now must not suggest a lost state.
             if (first) DeleteFileW(store_.looksPath().c_str());

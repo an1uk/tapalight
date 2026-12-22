@@ -129,6 +129,7 @@ user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
 user32.GetDlgItem.restype = wintypes.HWND
+WM_QUERYENDSESSION, WM_POWERBROADCAST, SUSPEND, RESUME = 0x11, 0x218, 0x4, 0x12
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
@@ -255,6 +256,30 @@ def window_tests(app, started):
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the window")
 
 
+def power_tests(app, started):
+    """Sleep, wake and sign-out, as Windows would say them, to the test copy's own hidden window only."""
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: windows(process.pid, "Tapalight.Events")), "a copy for sleep and sign-out runs")
+    events = windows(process.pid, "Tapalight.Events")[0]
+    time.sleep(0.5)
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted before sleep")
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)  # returns once the app has handled it
+    check(app.painted() is False, "suspend restores the lighting before it returns")
+    app.send("PermissionRequest", tool_name="Bash")
+    time.sleep(1.5)
+    check(app.painted() is False, "and nothing is painted while asleep")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: app.painted() is True), "resume paints again")
+    user32.SendMessageW(events, WM_QUERYENDSESSION, 0, 0)
+    check(app.painted() is False, "sign-out restores the lighting before it returns")
+    app.send("UserPromptSubmit")
+    time.sleep(1.5)
+    check(app.painted() is False, "and stays quiet afterwards")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for sleep and sign-out")
+
+
 def main(exe):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
@@ -262,9 +287,11 @@ def main(exe):
         app = App(exe, root)
         started = []
         os.mkdir(os.path.join(root, "window"))
+        os.mkdir(os.path.join(root, "power"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
+            power_tests(App(exe, os.path.join(root, "power")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

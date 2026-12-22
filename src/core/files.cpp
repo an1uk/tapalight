@@ -13,9 +13,9 @@ namespace fs = std::filesystem;
 }
 
 // Nothing if there is no such file.
-std::optional<std::string> readFile(const fs::path &file) {
-    HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+std::optional<std::string> readFile(const fs::path &file, bool shareWrite) {
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_DELETE | (shareWrite ? FILE_SHARE_WRITE : 0);
+    HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;

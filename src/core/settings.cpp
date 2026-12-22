@@ -156,10 +156,10 @@ bool expectedShape(Json &root) {
 }
 
 // Nothing if there is no such file. `file` is what to open, `shown` what messages call it.
-std::optional<Document> read(const fs::path &file, const fs::path &shown) {
+std::optional<Document> read(const fs::path &file, const fs::path &shown, bool shareWrite = false) {
     std::optional<std::string> bytes;
     try {
-        bytes = readFile(file);
+        bytes = readFile(file, shareWrite);
     } catch (const FileError &) {
         throw SettingsError(name(shown) + " could not be read safely, so it was not changed: it cannot be opened.");
     }
@@ -410,7 +410,8 @@ void disconnectHooks(const fs::path &file) {
 std::pair<Link, std::string> linkState(const fs::path &file) {
     try {
         if (!present(file)) return {Link::NotConnected, {}};
-        auto document = read(anyLength(file), file);
+        // Only looking: the tool that owns the file must still be able to save it.
+        auto document = read(anyLength(file), file, true);
         return {document && removeOurs(document->root) ? Link::Connected : Link::NotConnected, {}};
     } catch (const SettingsError &e) {
         return {Link::Problem, e.what()};

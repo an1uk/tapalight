@@ -159,7 +159,7 @@ TEST(Done_times_out_so_it_cannot_hide_running) {
 
 TEST(done_timeout_is_adjustable) {
     Board b;
-    b.m.setDoneTimeout(600);
+    b.m.setDoneTimeout(600, b.t);
     b.Feed({Prompt(), E("Stop")});
     CHECK(b.m.display(b.t + 599) == Status::Done);
     CHECK(b.m.display(b.t + 601) == Status::Idle);
@@ -297,4 +297,51 @@ TEST(Replay_of_real_events) {
         if (e->tool == "codex" && e->session != "a0a28e1b") CHECK(own == Status::Idle);
     }
     CHECK(asked == 6);
+}
+
+TEST(a_status_that_has_cleared_stays_cleared_when_the_timeout_is_raised) {
+    for (const char *end : {"Stop", "StopFailure"}) {
+        Board b;
+        b.Feed({Prompt(), E(end)});
+        CHECK(b.m.display(b.t + 121) == Status::Idle);
+        b.m.setDoneTimeout(600, b.t + 121);
+        CHECK(b.m.display(b.t + 122) == Status::Idle);
+        // The next turn is shown for the new time.
+        b.t += 130;
+        b.Feed({Prompt("t2"), E(end, {.turn = "t2"})});
+        CHECK(b.m.display(b.t + 599) != Status::Idle);
+    }
+}
+
+TEST(only_the_500_most_recently_seen_sessions_are_kept) {
+    StatusBoard m;
+    double t = 0;
+    const auto prompt = [&](const std::string &session) { m.handle(Prompt("t1", session.c_str()), ++t); };
+    for (int i = 0; i < 500; i++) prompt("s" + std::to_string(i));
+    prompt("s0");  // seen again
+    prompt("new");
+    CHECK(m.sessionStatus("claude", "s0", t) == Status::Running);
+    CHECK(m.sessionStatus("claude", "s1", t) == Status::Idle);
+    CHECK(m.sessionStatus("claude", "s2", t) == Status::Running);
+    CHECK(m.sessionStatus("claude", "new", t) == Status::Running);
+}
+
+TEST(only_the_500_most_recently_seen_forks_are_remembered) {
+    StatusBoard m;
+    double t = 0;
+    const auto send = [&](const char *name, const std::string &session) {
+        Event e = E(name, {.app = "codex", .session = session.c_str()});
+        e.provisionalHelper = e.name == "SessionStart";
+        m.handle(e, ++t);
+    };
+    const auto fork = [&](const std::string &session) {
+        send("SessionStart", session);
+        t += 2;
+        send("SessionEnd", session);
+    };
+    for (int i = 0; i < 501; i++) fork("f" + std::to_string(i));
+    send("UserPromptSubmit", "f1");  // still remembered, so still hidden
+    CHECK(m.sessionStatus("codex", "f1", t) == Status::Idle);
+    send("UserPromptSubmit", "f0");  // forgotten
+    CHECK(m.sessionStatus("codex", "f0", t) == Status::Running);
 }

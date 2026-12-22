@@ -19,6 +19,7 @@ namespace {
 
 constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 60;
 constexpr auto kAnswer = std::chrono::seconds(8);
+constexpr size_t kMostWaiting = 1000;  // events beyond this are a flood, and are dropped
 
 // Monotonic: changing the clock must not freeze rechecks or timeouts.
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
@@ -60,7 +61,7 @@ struct Engine::State {
 
     void apply(const Config &config) {
         controller.setLooks(config.looks);
-        board.setDoneTimeout(config.clearMinutes * 60.0);
+        board.setDoneTimeout(config.clearMinutes * 60.0, seconds());
     }
 
     // Urgent work goes ahead of what is already waiting, and keeps its own order.
@@ -72,6 +73,16 @@ struct Engine::State {
         }
         wake.notify_one();
         return true;
+    }
+
+    // As post(), for what the datagrams say: a flood of them must not grow without end or hold up the lights.
+    void postEvent(std::function<void()> action) {
+        {
+            const std::lock_guard lock(mutex);
+            if (stopping || work.size() >= kMostWaiting) return;
+            work.push_back(std::move(action));
+        }
+        wake.notify_one();
     }
 
     void step() {
@@ -154,7 +165,7 @@ struct Engine::State {
             try {
                 auto event = readEvent(std::string_view(buffer.data(), static_cast<size_t>(length)));
                 if (!event) continue;
-                post([this, event = std::move(*event)] {
+                postEvent([this, event = std::move(*event)] {
                     const double now = seconds();
                     board.handle(event, now);
                     if (!findTool(event.tool)) return;

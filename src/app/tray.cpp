@@ -14,6 +14,7 @@ namespace {
 
 constexpr UINT kId = 1;
 constexpr ULONGLONG kLinksClosed = 30000;
+constexpr int kDotSize = 32;  // the shell scales it down, so it stays sharp when the display scale changes
 enum Command { kPause = 1, kSettings, kQuit };
 constexpr COLORREF kGray = RGB(128, 128, 128), kSilver = RGB(192, 192, 192);
 
@@ -69,7 +70,7 @@ Tray::Tray(HINSTANCE instance, HWND owner, Engine &engine, Connections &connecti
       quit_(std::move(quit)) {
     model_.readLinks();
     colour_ = kSilver;
-    icon_ = dot(colour_, GetSystemMetrics(SM_CXSMICON));
+    icon_ = dot(colour_, kDotSize);
     tip_ = tray_tooltip_text(Status::Idle, false, model_.problem({}));
     balloon_ = !std::ranges::any_of(model_.links, [](const auto &l) { return l.first == Link::Connected; });
     add();
@@ -121,7 +122,7 @@ void Tray::refresh() {
     if (colour != colour_) {
         colour_ = colour;
         const HICON old = icon_;
-        icon_ = dot(colour, GetSystemMetrics(SM_CXSMICON));
+        icon_ = dot(colour, kDotSize);
         modify();
         if (old) DestroyIcon(old);
     } else {
