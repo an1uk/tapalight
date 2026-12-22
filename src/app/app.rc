@@ -1,0 +1,2 @@
+// The program's resources: for now only its manifest (1 is the program's own, 24 the type RT_MANIFEST).
+1 24 "app.manifest"

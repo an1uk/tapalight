@@ -1,5 +1,5 @@
 # Builds dist\TapalightSetup.exe. Needs the .NET 10 SDK, g++ (LLVM-MinGW) and Inno Setup 6.
-# -TestsOnly builds the native tests and hook into build\ and runs the tests; it needs g++ only.
+# -TestsOnly builds the native tests, hook and app into build\ and runs the tests; it needs LLVM-MinGW only.
 param([switch]$TestsOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -21,9 +21,17 @@ if ($TestsOnly) {
     $sources = @('tests\native', 'src\core', 'src\tools' | Where-Object { Test-Path $_ } |
         ForEach-Object { Get-ChildItem $_ -Filter *.cpp } | ForEach-Object { Resolve-Path $_.FullName -Relative })
     New-Item -ItemType Directory -Force build | Out-Null
-    Invoke-Checked { g++ @flags @sources -o build\tests.exe -lws2_32 }
+    # The tests take the app's parts that reach no device: hid_port.cpp is deliberately not among them.
+    $sources += 'src\app\engine.cpp', 'src\app\control.cpp', 'src\app\connections.cpp'
+    Invoke-Checked { g++ @flags @sources -o build\tests.exe -lws2_32 -ladvapi32 -lshell32 -lole32 -luuid }
     Invoke-Checked { g++ @flags -mwindows src\hook\hook.cpp -o build\tapalight-hook.exe -lws2_32 }
     Assert-GuiProgram build\tapalight-hook.exe
+    # The app, which tests\e2e.py runs.
+    Invoke-Checked { windres --include-dir src\app src\app\app.rc -O coff -o build\app.res.o }
+    $appSources = @('src\app', 'src\core', 'src\tools' | ForEach-Object { Get-ChildItem $_ -Filter *.cpp } |
+        ForEach-Object { Resolve-Path $_.FullName -Relative })
+    Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe -lws2_32 -lhid -lsetupapi -ladvapi32 -lshell32 -lole32 -luuid }
+    Assert-GuiProgram build\Tapalight.exe
     Invoke-Checked { & build\tests.exe }
     return
 }

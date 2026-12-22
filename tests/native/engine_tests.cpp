@@ -1,0 +1,220 @@
+// The engine with a keypad that exists only in memory, and a data folder of each test's own.
+#include <winsock2.h>
+#include <windows.h>
+
+#include <atomic>
+#include <functional>
+#include <string>
+
+#include "app/engine.h"
+#include "check.h"
+#include "temp.h"
+
+using namespace tl;
+
+namespace {
+
+// Shared with the engine thread: read the records only after a call that waits for it.
+struct Pad {
+    SimulatedPort port;
+    std::atomic<bool> gone = false;
+    std::atomic<int> checks = 0;
+};
+
+struct Wrapper : LedPort {
+    std::shared_ptr<Pad> pad;
+    explicit Wrapper(std::shared_ptr<Pad> p) : pad(std::move(p)) {}
+    Record read(int led) override {
+        if (pad->gone) throw PortError("No FiiO KB1 found.");
+        return pad->port.read(led);
+    }
+    void write(int led, const Record &record, const Record &original) override { pad->port.write(led, record, original); }
+};
+
+// Port 0 takes any free port.
+std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &data, int port = 0) {
+    auto made = std::make_unique<Engine>(
+        port, data, [pad] { return std::make_unique<Wrapper>(pad); },
+        [pad] {
+            ++pad->checks;
+            return Keypad::Connected;
+        },
+        [] {});
+    made->start();
+    return made;
+}
+
+bool within(double seconds, const std::function<bool()> &holds) {
+    for (const ULONGLONG end = GetTickCount64() + static_cast<ULONGLONG>(seconds * 1000); GetTickCount64() < end;) {
+        if (holds()) return true;
+        Sleep(10);
+    }
+    return holds();
+}
+
+bool shown(Engine &e, Status status) {
+    return within(2, [&] { return e.snapshot().shown == status; });
+}
+
+// A UDP socket bound to a free loopback port, which it reports.
+SOCKET boundSocket(int &port) {
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    const SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(bind(s, reinterpret_cast<sockaddr *>(&at), sizeof at) == 0);
+    int size = sizeof at;
+    getsockname(s, reinterpret_cast<sockaddr *>(&at), &size);
+    port = ntohs(at.sin_port);
+    return s;
+}
+
+}  // namespace
+
+TEST(engine_stop_restores_the_users_lighting) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    auto e = engine(pad, dir.path);
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    CHECK(e->stop());
+    CHECK(pad->port.records == own);
+    CHECK(get(dir.path / L"lighting2.json").find("\"Painted\": false") != std::string::npos);
+    CHECK(e->stop());  // asking again gives the same answer
+}
+
+TEST(engine_preview_ends_on_time) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    Sleep(300);  // part-way through one of the engine's waits
+    const ULONGLONG from = GetTickCount64();
+    e->preview(Status::Done);
+    REQUIRE(shown(*e, Status::Done));
+    REQUIRE(within(5, [&] { return e->snapshot().shown == Status::Idle; }));
+    const ULONGLONG took = GetTickCount64() - from;
+    CHECK(took >= 2900 && took < 3400);
+}
+
+TEST(engine_sleep_restores_and_paints_nothing_until_wake) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    auto e = engine(pad, dir.path);
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    e->sleep();
+    CHECK(pad->port.records == own);
+    CHECK(e->snapshot().shown == Status::Idle);
+    e->preview(Status::Done);
+    Sleep(200);
+    CHECK(e->snapshot().shown == Status::Idle);
+    e->wake();
+    e->preview(Status::Done);
+    CHECK(shown(*e, Status::Done));
+}
+
+TEST(engine_ending_session_restores_and_stays_quiet) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    auto e = engine(pad, dir.path);
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    e->endingSession();
+    CHECK(pad->port.records == own);
+    e->preview(Status::Done);
+    Sleep(200);
+    CHECK(e->snapshot().shown == Status::Idle);
+}
+
+TEST(engine_paints_the_configured_colour) {
+    TempDir dir;
+    put(dir.path / L"config.json", "{\"Looks\":{\"Running\":{\"Colour\":\"FF0000\"}}}");
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.records;
+    auto e = engine(pad, dir.path);
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    e->setPaused(false);
+    e->sleep();
+    e->wake();
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    Config changed;
+    changed.looks.running = {0, 1, 2, 3};
+    e->setConfig(changed);
+    CHECK(within(2, [&] { return get(dir.path / L"looks.json").find("00010203") != std::string::npos; }));
+    CHECK(get(dir.path / L"looks.json").find("00FF0000") != std::string::npos);
+    CHECK(e->stop());
+    CHECK(pad->port.records == own);
+}
+
+TEST(engine_asks_about_the_keypad_only_while_the_window_is_open) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    Sleep(200);
+    CHECK(pad->checks == 0);
+    CHECK(!e->snapshot().keypad);
+    e->setWindowOpen(true);
+    CHECK(within(2, [&] { return e->snapshot().keypad == Keypad::Connected; }));
+    CHECK(within(5, [&] { return pad->checks >= 2; }));
+    e->setWindowOpen(false);
+    CHECK(within(2, [&] { return !e->snapshot().keypad; }));
+}
+
+TEST(engine_reports_a_config_file_it_could_not_read) {
+    TempDir dir;
+    put(dir.path / L"config.json", "{}");
+    HANDLE held = CreateFileW((dir.path / L"config.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    CloseHandle(held);
+    CHECK(within(3, [&] { return e->snapshot().problem.value_or("").find("config.json") != std::string::npos; }));
+}
+
+TEST(engine_stop_does_not_wait_for_a_keypad_that_is_gone) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    auto e = engine(pad, dir.path);
+    e->preview(Status::Running);
+    REQUIRE(shown(*e, Status::Running));
+    pad->gone = true;
+    e->sleep();
+    CHECK(e->snapshot().restoreOwed);
+    CHECK(e->snapshot().problem == "No FiiO KB1 found.");
+    const ULONGLONG from = GetTickCount64();
+    CHECK(!e->stop());
+    CHECK(GetTickCount64() - from < 2000);
+}
+
+TEST(engine_hears_datagrams_and_forgets_a_tool) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    int port = 0;
+    const SOCKET holder = boundSocket(port);
+    CHECK_THROWS(engine(pad, dir.path, port), PortTaken);
+    closesocket(holder);
+
+    auto e = engine(pad, dir.path, port);
+    int from = 0;
+    const SOCKET s = boundSocket(from);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(static_cast<u_short>(port));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const std::string message = "{\"app\":\"claude\",\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"s\"}";
+    sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr *>(&to), sizeof to);
+    closesocket(s);
+    REQUIRE(shown(*e, Status::Running));
+    CHECK(e->snapshot().secondsSinceHeard.count("claude") == 1);
+    CHECK(e->snapshot().secondsSinceHeard.count("codex") == 0);
+    e->forget("claude");
+    CHECK(shown(*e, Status::Idle));
+    CHECK(e->snapshot().secondsSinceHeard.empty());
+}

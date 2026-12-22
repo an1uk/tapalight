@@ -1,0 +1,309 @@
+#include "app/engine.h"
+
+#include <winsock2.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <future>
+#include <mutex>
+#include <vector>
+
+#include "tools/tool.h"
+
+namespace tl {
+namespace {
+
+constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 60;
+constexpr auto kAnswer = std::chrono::seconds(8);
+
+// Monotonic: changing the clock must not freeze rechecks or timeouts.
+double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
+
+}  // namespace
+
+struct Engine::State {
+    // The engine thread's alone, once it runs.
+    StatusBoard board;
+    LightingStore store;
+    KeypadLights lights;
+    Controller controller;
+    std::function<Keypad()> check;
+    std::function<void()> changed;
+    std::optional<Keypad> keypad;
+    std::optional<std::string> configProblem, owedProblem;
+    double previewEnd = 0, quietUntil = 0, nextCheck = 0, owedChecked = 0;
+    bool asleep = false, windowOpen = false, owed = false;
+
+    // Shared, under the mutex.
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<std::function<void()>> work;
+    bool stopping = false;
+    Snapshot published;
+    std::map<std::string, double> heard;
+
+    SOCKET socket = INVALID_SOCKET;
+
+    State(const std::filesystem::path &data, Connect connect)
+        : store(data), lights(store), controller(board, lights, std::move(connect)) {}
+
+    ~State() { closeSocket(); }
+
+    void closeSocket() {
+        if (socket != INVALID_SOCKET) closesocket(socket);
+        socket = INVALID_SOCKET;
+    }
+
+    void apply(const Config &config) {
+        controller.setLooks(config.looks);
+        board.setDoneTimeout(config.clearMinutes * 60.0);
+    }
+
+    bool post(std::function<void()> action) {
+        {
+            const std::lock_guard lock(mutex);
+            if (stopping) return false;
+            work.push_back(std::move(action));
+        }
+        wake.notify_one();
+        return true;
+    }
+
+    void step() {
+        const double now = seconds();
+        controller.tick(now);
+        if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
+            nextCheck = now + kKeypadCheck;
+            keypad = check();
+        }
+    }
+
+    void publish() {
+        const std::optional<std::string> problem = controller.problem();
+        const double now = seconds();
+        // painted() reads files and may write them, so it is asked when the problem changes and then rarely.
+        if (!problem) {
+            owed = false;
+            owedProblem.reset();
+        } else if (problem != owedProblem || now - owedChecked >= kOwedCheck) {
+            owed = lights.painted();
+            owedProblem = problem;
+            owedChecked = now;
+        }
+        const std::lock_guard lock(mutex);
+        published.shown = controller.shown();
+        published.paused = controller.paused();
+        published.restoreOwed = owed;
+        published.problem = problem ? problem : configProblem;
+        published.keypad = keypad;
+    }
+
+    // The app must stay up, or a status colour is left on the keypad.
+    void iterate(const std::function<void()> &action) {
+        try {
+            if (action) action();
+            step();
+            publish();
+        } catch (const std::exception &e) {
+            const std::lock_guard lock(mutex);
+            published.problem = e.what();
+        }
+        if (changed) changed();
+    }
+
+    void run() {
+        for (;;) {
+            std::function<void()> action;
+            {
+                std::unique_lock lock(mutex);
+                double wait = kEverySecond;  // and sooner, to end a preview on time
+                const double left = previewEnd - seconds();
+                if (left > -0.05) wait = std::clamp(left + 0.02, 0.02, kEverySecond);
+                wake.wait_for(lock, std::chrono::duration<double>(wait), [&] { return stopping || !work.empty(); });
+                if (!work.empty()) {
+                    action = std::move(work.front());
+                    work.pop_front();
+                } else if (stopping) {
+                    return;
+                }
+            }
+            iterate(action);
+        }
+    }
+
+    void listen(SOCKET from) {
+        std::vector<char> buffer(65536);
+        for (;;) {
+            const int length = recv(from, buffer.data(), static_cast<int>(buffer.size()), 0);
+            if (length == SOCKET_ERROR) {
+                const int error = WSAGetLastError();
+                {
+                    const std::lock_guard lock(mutex);
+                    if (stopping) return;
+                }
+                if (error != WSAEMSGSIZE) Sleep(100);  // an oversized datagram is simply dropped
+                continue;
+            }
+            try {
+                auto event = readEvent(std::string_view(buffer.data(), static_cast<size_t>(length)));
+                if (!event) continue;
+                post([this, event = std::move(*event)] {
+                    const double now = seconds();
+                    board.handle(event, now);
+                    if (!findTool(event.tool)) return;
+                    const std::lock_guard lock(mutex);
+                    heard[event.tool] = now;
+                });
+            } catch (const std::exception &) {
+                // out of memory for one message: drop it
+            }
+        }
+    }
+};
+
+Engine::Engine(int port, std::filesystem::path data, Connect connect, std::function<Keypad()> check,
+               std::function<void()> changed)
+    : state_(std::make_shared<State>(data, std::move(connect))) {
+    state_->check = std::move(check);
+    state_->changed = std::move(changed);
+
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) throw PortTaken("Windows networking is not available.");
+    state_->socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    at.sin_port = htons(static_cast<u_short>(port));
+    if (state_->socket == INVALID_SOCKET || port < 0 || port > 65535 ||
+        bind(state_->socket, reinterpret_cast<sockaddr *>(&at), sizeof at) != 0)
+        throw PortTaken("Tapalight cannot listen on port " + std::to_string(port) +
+                        "; another program or Windows user has it.");
+
+    // Before the first tick or restore: a damaged lighting file is judged against these looks.
+    std::string problem;
+    state_->apply(loadConfig(data, &problem));
+    if (!problem.empty()) state_->configProblem = problem;
+}
+
+Engine::~Engine() {
+    if (thread_.joinable()) stop();
+}
+
+void Engine::start() {
+    thread_ = std::thread([state = state_] { state->run(); });
+    listener_ = std::thread([state = state_, from = state_->socket] { state->listen(from); });
+}
+
+void Engine::setPaused(bool paused) {
+    state_->post([state = state_.get(), paused] { state->controller.setPaused(paused); });
+}
+
+void Engine::forget(std::string tool) {
+    state_->post([state = state_.get(), tool = std::move(tool)] {
+        state->board.forget(tool);
+        const std::lock_guard lock(state->mutex);
+        state->heard.erase(tool);
+    });
+}
+
+void Engine::setConfig(const Config &config) {
+    state_->post([state = state_.get(), config] { state->apply(config); });
+}
+
+void Engine::preview(Status status) {
+    state_->post([state = state_.get(), status] {
+        const double now = seconds();
+        state->controller.preview(status, now);
+        state->previewEnd = now + Controller::kPreview;
+    });
+}
+
+void Engine::setWindowOpen(bool open) {
+    state_->post([state = state_.get(), open] {
+        state->windowOpen = open;
+        state->nextCheck = 0;
+        if (!open) state->keypad.reset();
+    });
+}
+
+Snapshot Engine::snapshot() {
+    const double now = seconds();
+    const std::lock_guard lock(state_->mutex);
+    Snapshot snapshot = state_->published;
+    for (const auto &[tool, at] : state_->heard) snapshot.secondsSinceHeard[tool] = std::max(0.0, now - at);
+    return snapshot;
+}
+
+namespace {
+
+// Runs the action on the engine thread and waits, for a limited time, until it and its snapshot are done.
+template <class State>
+bool call(const std::shared_ptr<State> &state, std::function<void()> action) {
+    auto done = std::make_shared<std::promise<void>>();
+    auto finished = done->get_future();
+    if (!state->post([raw = state.get(), action = std::move(action), done] {
+            action();
+            raw->publish();
+            done->set_value();
+        }))
+        return false;
+    return finished.wait_for(kAnswer) == std::future_status::ready;
+}
+
+}  // namespace
+
+void Engine::sleep() {
+    if (!thread_.joinable()) return;
+    call(state_, [state = state_.get()] {
+        state->asleep = true;
+        state->controller.suspend();  // which does not restore by itself
+        state->controller.restore();
+    });
+}
+
+void Engine::wake() {
+    state_->post([state = state_.get()] {
+        state->asleep = false;
+        state->controller.resume();
+    });
+}
+
+void Engine::endingSession() {
+    if (!thread_.joinable()) return;
+    call(state_, [state = state_.get()] {
+        state->quietUntil = seconds() + kQuiet;
+        state->controller.quietUntil(state->quietUntil);
+        state->controller.restore();
+    });
+}
+
+bool Engine::stop() {
+    if (restored_) return *restored_;
+    if (!thread_.joinable()) return false;
+    auto restored = std::make_shared<std::atomic<bool>>(false);
+    const bool answered = call(state_, [state = state_.get(), restored] {
+        *restored = state->controller.restore();
+        state->asleep = true;
+        state->controller.suspend();
+    });
+    {
+        const std::lock_guard lock(state_->mutex);
+        state_->stopping = true;
+    }
+    state_->wake.notify_one();
+    state_->closeSocket();  // ends the listener's wait
+    listener_.join();
+    // A thread stuck in the keypad's driver is left behind; it holds the state it needs.
+    if (answered)
+        thread_.join();
+    else
+        thread_.detach();
+    restored_ = answered && *restored;
+    return *restored_;
+}
+
+}  // namespace tl

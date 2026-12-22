@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "core/config.h"
+#include "core/files.h"
 #include "temp.h"
 
 using namespace tl;
@@ -85,6 +86,44 @@ TEST(damaged_file_is_kept_aside) {
 
 TEST(a_byte_order_mark_from_an_editor_is_not_damage) {
     CHECK(load("\xEF\xBB\xBF{\"ClearMinutes\":9}").clearMinutes == 9);
+}
+
+TEST(an_unread_config_file_is_reported_and_never_overwritten) {
+    TempDir dir;
+    put(dir.path / L"config.json", "{\"ClearMinutes\":9}");
+    HANDLE held = CreateFileW((dir.path / L"config.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    std::string problem;
+    loadConfig(dir.path, &problem);
+    CloseHandle(held);
+    CHECK(problem.find("config.json") != std::string::npos);
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+    CHECK(get(dir.path / L"config.json") == "{\"ClearMinutes\":9}");
+    // Reading it later does not lift the refusal: the defaults may still be in use.
+    loadConfig(dir.path);
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+}
+
+TEST(a_damaged_config_file_that_cannot_be_set_aside_is_reported_and_kept) {
+    TempDir dir;
+    fs::create_directories(dir.path / L"config.damaged.json" / L"in the way");
+    put(dir.path / L"config.json", "not json");
+    std::string problem;
+    CHECK(same(loadConfig(dir.path, &problem), Config{}));
+    CHECK(!problem.empty());
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+    CHECK(get(dir.path / L"config.json") == "not json");
+}
+
+TEST(a_readable_or_set_aside_config_file_reports_nothing) {
+    for (const char *text : {"{}", "not json"}) {
+        TempDir dir;
+        put(dir.path / L"config.json", text);
+        std::string problem;
+        loadConfig(dir.path, &problem);
+        CHECK(problem.empty());
+        saveConfig(dir.path, Config{});
+    }
 }
 
 TEST(a_config_file_that_cannot_be_read_is_left_alone) {

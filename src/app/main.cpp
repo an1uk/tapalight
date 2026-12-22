@@ -1,0 +1,242 @@
+// Tapalight. Options: --quit and --disconnect-all (used by the installer), --probe (read-only keypad
+// check), and for testing --simulate (no keypad) and --port N. TAPALIGHT_DATA moves the data folder and
+// makes this a test copy, with its own instance and pipe names, that never changes what Windows starts.
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "app/connections.h"
+#include "app/control.h"
+#include "app/engine.h"
+#include "core/files.h"
+#include "core/text.h"
+
+using namespace tl;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int kDefaultPort = 47652;
+constexpr UINT kStop = WM_APP, kExit = WM_APP + 1;
+
+struct Options {
+    std::vector<std::wstring> arguments;
+    bool simulate = false, testData = false;
+    int port = kDefaultPort;
+    fs::path data;
+
+    bool has(const wchar_t *name) const { return std::ranges::find(arguments, name) != arguments.end(); }
+};
+
+Options readOptions() {
+    Options options;
+    int count = 0;
+    if (wchar_t **arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        options.arguments.assign(arguments + std::min(count, 1), arguments + count);
+        LocalFree(arguments);
+    }
+    options.simulate = options.has(L"--simulate");
+    const auto at = std::ranges::find(options.arguments, L"--port");
+    if (at != options.arguments.end() && at + 1 != options.arguments.end()) {
+        wchar_t *end = nullptr;
+        const long port = std::wcstol((at + 1)->c_str(), &end, 10);
+        if (end != (at + 1)->c_str() && !*end) options.port = static_cast<int>(port);
+    }
+    if (const auto folder = environment(L"TAPALIGHT_DATA")) {
+        options.testData = true;
+        options.data = *folder;
+    } else {
+        PWSTR local = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
+            options.data = fs::path(local) / L"Tapalight";
+        CoTaskMemFree(local);
+        // A pretend keypad must never touch the record of what is on the real one.
+        if (options.simulate) options.data /= L"simulate";
+    }
+    return options;
+}
+
+// The pretend keypad keeps its records from one connection to the next.
+struct Pretend : LedPort {
+    std::shared_ptr<SimulatedPort> keypad;
+    explicit Pretend(std::shared_ptr<SimulatedPort> k) : keypad(std::move(k)) {}
+    Record read(int led) override { return keypad->read(led); }
+    void write(int led, const Record &record, const Record &original) override { keypad->write(led, record, original); }
+};
+
+// With --simulate nothing made here looks for a device.
+Connect connector(const Options &options) {
+    if (!options.simulate) return openKeypad;
+    return [keypad = std::make_shared<SimulatedPort>()] { return std::make_unique<Pretend>(keypad); };
+}
+
+std::function<Keypad()> checker(const Options &options) {
+    if (!options.simulate) return checkKeypad;
+    return [] { return Keypad::Connected; };
+}
+
+std::wstring suffixOf(const Options &options) {
+    return instanceSuffix(options.testData ? options.data : fs::path());
+}
+
+// 0 once nothing is running and the lighting is the user's own; 2 if it could not be restored.
+int quit(const Options &options) {
+    if (const auto answer = sendControl(pipeName(suffixOf(options)), "quit")) {
+        const size_t space = answer->find(' ');
+        if (space != std::string::npos) {
+            const DWORD id = std::strtoul(answer->c_str() + space + 1, nullptr, 10);
+            if (const HANDLE process = id ? OpenProcess(SYNCHRONIZE, FALSE, id) : nullptr) {
+                WaitForSingleObject(process, 10000);
+                CloseHandle(process);
+            }
+        }
+        return answer->substr(0, space) == "restored" ? 0 : 2;
+    }
+    StatusBoard board;
+    LightingStore store(options.data);
+    KeypadLights lights(store);
+    Controller controller(board, lights, connector(options));
+    controller.setLooks(loadConfig(options.data).looks);
+    return controller.restore() ? 0 : 2;
+}
+
+void writeLines(const fs::path &file, const std::vector<std::string> &lines) {
+    std::string text;
+    for (const std::string &line : lines) text += line + "\r\n";
+    writeFile(file, text);
+}
+
+// Read-only hardware check: writes what it found to probe.txt. Sends no lighting writes.
+int probe(const Options &options) {
+    std::vector<std::string> lines;
+    bool ok = false;
+    try {
+        const auto port = connector(options)();
+        for (int led = 0; led < kLeds; led++) {
+            std::string line = "LED " + std::to_string(led) + ": ";
+            for (const uint8_t byte : port->read(led)) {
+                char hex[3];
+                std::snprintf(hex, sizeof hex, "%02X", byte);
+                line += hex;
+            }
+            lines.push_back(line);
+        }
+        ok = true;
+    } catch (const std::exception &e) {
+        lines.push_back(e.what());
+    }
+    writeLines(options.data / L"probe.txt", lines);
+    return ok ? 0 : 1;
+}
+
+// 1 if a settings file could not be changed; the reason is left in last-error.txt.
+int disconnectAll(const Options &options) {
+    Connections connections(options.data);
+    std::vector<std::string> errors;
+    for (const Tool *tool : allTools()) {
+        try {
+            connections.disconnect(*tool);
+        } catch (const std::exception &e) {
+            errors.push_back(e.what());
+        }
+    }
+    if (errors.empty()) return 0;
+    writeLines(options.data / L"last-error.txt", errors);
+    return 1;
+}
+
+// A top-level window that is never shown: only such a window hears of sleep, sign-out and shutdown.
+LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto *engine = reinterpret_cast<Engine *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (engine) {
+        switch (message) {
+            case WM_POWERBROADCAST:
+                if (wParam == PBT_APMSUSPEND)
+                    engine->sleep();
+                else if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)
+                    engine->wake();
+                return TRUE;
+            case WM_QUERYENDSESSION:
+                engine->endingSession();
+                return TRUE;
+            case WM_ENDSESSION:
+                if (wParam) engine->endingSession();
+                return 0;
+            case kStop:
+                return engine->stop() ? 1 : 0;
+        }
+    }
+    if (message == kExit) {
+        DestroyWindow(window);
+        return 0;
+    }
+    if (message == WM_DESTROY) PostQuitMessage(0);
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+int run(const Options &options, HINSTANCE instance) {
+    const HANDLE single = CreateMutexW(nullptr, TRUE, mutexName(suffixOf(options)).c_str());
+    if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+
+    std::unique_ptr<Engine> engine;
+    try {
+        engine = std::make_unique<Engine>(options.port, options.data, connector(options), checker(options),
+                                          std::function<void()>());
+    } catch (const PortTaken &e) {
+        MessageBoxW(nullptr, wide(e.what()).c_str(), L"Tapalight", MB_OK);
+        return 1;
+    }
+
+    WNDCLASSW kind{};
+    kind.lpfnWndProc = events;
+    kind.hInstance = instance;
+    kind.lpszClassName = L"Tapalight.Events";
+    RegisterClassW(&kind);
+    const HWND window = CreateWindowExW(0, kind.lpszClassName, L"Tapalight", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
+                                        nullptr, instance, nullptr);
+    if (!window) return 1;
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(engine.get()));
+    engine->start();
+
+    serveControl(
+        pipeName(suffixOf(options)),
+        [window](const std::string &command) -> std::string {
+            if (command != "quit") return "unknown";
+            DWORD_PTR restored = 0;
+            if (!SendMessageTimeoutW(window, kStop, 0, 0, SMTO_NORMAL, 10000, &restored)) restored = 0;
+            return (restored ? "restored " : "failed ") + std::to_string(GetCurrentProcessId());
+        },
+        // Only now that the asker has its answer may the process end.
+        [window](const std::string &command) {
+            if (command == "quit") PostMessageW(window, kExit, 0, 0);
+        });
+
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+    engine->stop();
+    return 0;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    try {
+        const Options options = readOptions();
+        if (options.data.empty()) return 1;
+        if (options.has(L"--probe")) return probe(options);
+        if (options.has(L"--quit")) return quit(options);
+        if (options.has(L"--disconnect-all")) return disconnectAll(options);
+        return run(options, instance);
+    } catch (const std::exception &) {
+        return 1;  // no console to tell, and no dialog that would hold up the installer
+    }
+}

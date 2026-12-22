@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 
 #include "core/files.h"
 #include "core/json.h"
+#include "core/text.h"
 
 namespace tl {
 namespace {
@@ -51,16 +54,32 @@ Json ofKind(Json::Kind kind) {
     return value;
 }
 
+// Folders whose config.json was never read and is still in place: saving there would destroy it.
+std::mutex unreadMutex;
+std::set<std::wstring> unreadFolders;
+
+void keepUnread(const std::filesystem::path &folder, std::string *problem) {
+    {
+        const std::lock_guard lock(unreadMutex);
+        unreadFolders.insert(folder.native());
+    }
+    if (problem)
+        *problem = utf8((folder / kConfig).native()) +
+                   " could not be read, so the default lights are used. Changes made now are not kept; "
+                   "restart Tapalight to try again.";
+}
+
 }  // namespace
 
-Config loadConfig(const std::filesystem::path &folder) {
+Config loadConfig(const std::filesystem::path &folder, std::string *problem) {
     Config config;
     const auto file = folder / kConfig;
     std::optional<std::string> text;
     try {
         text = readFile(file);
     } catch (const FileError &) {
-        return config;  // it may well be sound, so it is left where it is
+        keepUnread(folder, problem);  // it may well be sound, so it is left where it is
+        return config;
     }
     if (!text) return config;
 
@@ -69,7 +88,8 @@ Config loadConfig(const std::filesystem::path &folder) {
     auto root = parseJson(json);
     if (!root || root->kind != Json::Kind::Object) {
         // If it cannot be moved it stays, and the defaults are used all the same.
-        MoveFileExW(file.c_str(), (folder / kAside).c_str(), MOVEFILE_REPLACE_EXISTING);
+        if (!MoveFileExW(file.c_str(), (folder / kAside).c_str(), MOVEFILE_REPLACE_EXISTING))
+            keepUnread(folder, problem);
         return config;
     }
     if (const Json *minutes = root->find("ClearMinutes")) readMinutes(*minutes, config.clearMinutes);
@@ -80,6 +100,10 @@ Config loadConfig(const std::filesystem::path &folder) {
 }
 
 void saveConfig(const std::filesystem::path &folder, const Config &config) {
+    {
+        const std::lock_guard lock(unreadMutex);
+        if (unreadFolders.contains(folder.native())) cannot("replace the unread", folder / kConfig);
+    }
     Json looks = ofKind(Json::Kind::Object);
     for (const auto &[name, member] : kLooks) {
         const Look &look = config.looks.*member;

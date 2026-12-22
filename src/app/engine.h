@@ -1,0 +1,64 @@
+// One thread owns the status board, the controller and the keypad; everything else posts work to it.
+// A second thread only reads datagrams and posts what they say.
+#pragma once
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include "app/hid_port.h"
+#include "core/config.h"
+#include "core/controller.h"
+
+namespace tl {
+
+// The UDP port could not be had.
+struct PortTaken : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Snapshot {
+    Status shown = Status::Idle;
+    bool paused = false;
+    bool restoreOwed = false;  // a status colour may be on the keypad and could not be removed
+    std::optional<std::string> problem;
+    std::optional<Keypad> keypad;  // only while the window is open
+    std::map<std::string, double> secondsSinceHeard;  // by tool id
+};
+
+class Engine {
+public:
+    // Listens on 127.0.0.1:port and reads config.json from the data folder. Throws PortTaken.
+    // changed() is called on the engine thread after anything that may have changed the snapshot; it must
+    // not wait for the thread that owns this object.
+    Engine(int port, std::filesystem::path data, Connect connect, std::function<Keypad()> check,
+           std::function<void()> changed);
+    ~Engine();
+
+    void start();
+    void setPaused(bool paused);
+    void forget(std::string tool);
+    // Before sleep: restores, and paints nothing until wake(). Returns when restored, or after 8 s.
+    void sleep();
+    void wake();
+    // Sign-out or shutdown may still be cancelled, so quiet only for a while. Waits as sleep() does.
+    void endingSession();
+    // Restores and stops. False if a status colour may still be showing. Waits as sleep() does.
+    bool stop();
+    void setConfig(const Config &config);
+    void preview(Status status);
+    void setWindowOpen(bool open);
+    Snapshot snapshot();
+
+private:
+    struct State;
+    std::shared_ptr<State> state_;  // the threads hold it too, so one that is stuck can be left behind
+    std::thread thread_, listener_;
+    std::optional<bool> restored_;  // set by stop()
+};
+
+}  // namespace tl
