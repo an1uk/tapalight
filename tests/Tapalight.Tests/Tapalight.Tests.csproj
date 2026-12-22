@@ -13,6 +13,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Tapalight.Core\Tapalight.Core.csproj" />
+    <ProjectReference Include="..\..\src\Tapalight.Hook\Tapalight.Hook.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
   </ItemGroup>
   <ItemGroup>
     <None Include="events.jsonl" CopyToOutputDirectory="PreserveNewest" />
