@@ -188,7 +188,8 @@ Engine::Engine(int port, std::filesystem::path data, Connect connect, std::funct
 
     // Before the first tick or restore: a damaged lighting file is judged against these looks.
     std::string problem;
-    state_->apply(loadConfig(data, &problem));
+    config_ = loadConfig(data, &problem);
+    state_->apply(config_);
     if (!problem.empty()) state_->configProblem = problem;
 }
 

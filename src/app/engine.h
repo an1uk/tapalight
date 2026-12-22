@@ -40,6 +40,8 @@ public:
     ~Engine();
 
     void start();
+    // As read from config.json when this was made.
+    const Config &loadedConfig() const { return config_; }
     void setPaused(bool paused);
     void forget(std::string tool);
     // Before sleep: restores, and paints nothing until wake(). Returns when restored, or after 8 s.
@@ -56,6 +58,7 @@ public:
 
 private:
     struct State;
+    Config config_;
     std::shared_ptr<State> state_;  // the threads hold it too, so one that is stuck can be left behind
     std::thread thread_, listener_;
     std::optional<bool> restored_;  // set by stop()

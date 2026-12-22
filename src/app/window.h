@@ -1,0 +1,75 @@
+// The settings window, and the model it shares with the tray. Used by the window thread alone.
+#pragma once
+#include <windows.h>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/connections.h"
+#include "app/engine.h"
+
+namespace tl {
+
+// What is shown beside the engine's snapshot: the configuration, each tool's connection and what the
+// last thing the user did could not do.
+class Model {
+public:
+    Model(Engine &engine, Connections &connections, std::filesystem::path data);
+
+    Engine &engine;
+    Connections &connections;
+    Config config;
+    std::vector<std::pair<Link, std::string>> links;  // in the order of allTools()
+    std::string actionProblem;
+
+    // Reads the settings files again unless that was done less than age milliseconds ago.
+    void readLinks(ULONGLONG age = 0);
+    // What the window and the tooltip report: what was just tried, else the engine's, else a tool's.
+    std::optional<std::string> problem(const Snapshot &snapshot) const;
+    // Applies config and stores it. A failure becomes actionProblem.
+    void configChanged();
+    // Runs an action; what it throws becomes actionProblem. True if it threw nothing.
+    bool attempt(const std::function<void()> &action);
+
+private:
+    std::filesystem::path data_;
+    std::optional<ULONGLONG> linksRead_;
+};
+
+class SettingsWindow {
+public:
+    // changed() is called after the user has done something the tray may need to show.
+    SettingsWindow(HINSTANCE instance, Model &model, std::function<void()> changed);
+
+    // Makes the window, or brings the one there is to the front.
+    void open();
+    void close();
+    HWND handle() const { return dialog_; }
+    void refresh(const Snapshot &snapshot);
+
+private:
+    static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
+    INT_PTR message(UINT message, WPARAM wParam, LPARAM lParam);
+    void build();
+    void addToolRows();
+    void fill();
+    void command(int id, int code);
+    void toggle(size_t tool);
+    void chooseColour(size_t look);
+    void drawColour(const DRAWITEMSTRUCT &item);
+    void setText(int id, const std::wstring &text);
+    void changedByUser();
+
+    HINSTANCE instance_;
+    Model &model_;
+    std::function<void()> changed_;
+    HWND dialog_ = nullptr;
+    HICON icons_[2] = {};
+    bool filling_ = false;
+    COLORREF custom_[16] = {};
+};
+
+}  // namespace tl

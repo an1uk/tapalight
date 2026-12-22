@@ -1,2 +1,37 @@
-// The program's resources: for now only its manifest (1 is the program's own, 24 the type RT_MANIFEST).
+// The program's resources: its icon, its manifest (1 is the program's own, 24 the type RT_MANIFEST) and
+// the settings window. The window's rows for the AI tools are added when it opens, one for each tool.
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "tapalight.ico"
 1 24 "app.manifest"
+
+#define LOOK_ROW(n, y, name, colourName) \
+    LTEXT name, IDC_NAME + n, 11, y + 3, 52, 9 \
+    CONTROL colourName, IDC_COLOUR + n, "Button", BS_OWNERDRAW | WS_TABSTOP, 65, y, 30, 14 \
+    AUTOCHECKBOX "pulse", IDC_PULSE + n, 107, y + 2, 36, 10 \
+    PUSHBUTTON "Try", IDC_TRY + n, 153, y, 40, 14
+
+IDD_SETTINGS DIALOGEX 0, 0, 260, 195
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Tapalight"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_KEYPAD, 7, 7, 160, 9, SS_NOPREFIX
+    RTEXT "", IDC_STATUS, 170, 7, 83, 9, SS_NOPREFIX
+    LTEXT "AI tools", IDC_TOOLS, 7, 22, 100, 9
+
+    LTEXT "Lights", IDC_LIGHTS, 7, 36, 100, 9
+    LOOK_ROW(0, 47, "Working", "Working colour")
+    LOOK_ROW(1, 64, "Needs you", "Needs you colour")
+    LOOK_ROW(2, 81, "Finished", "Finished colour")
+    LOOK_ROW(3, 98, "Failed", "Failed colour")
+    LTEXT "Clear ""Finished"" after", IDC_CLEARLABEL, 11, 118, 76, 9
+    EDITTEXT IDC_MINUTES, 89, 116, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "minutes", IDC_MINUTESLABEL, 113, 118, 36, 9
+    PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 115, 54, 14
+    // Wraps inside a long path too, as an edit control would.
+    CONTROL "", IDC_PROBLEM, "Static", SS_LEFT | SS_NOPREFIX | SS_EDITCONTROL, 7, 134, 246, 36
+    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 177, 110, 10
+    PUSHBUTTON "Close", IDCANCEL, 199, 175, 54, 14
+END

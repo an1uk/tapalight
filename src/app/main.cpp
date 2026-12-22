@@ -6,6 +6,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "app/connections.h"
 #include "app/control.h"
 #include "app/engine.h"
+#include "app/tray.h"
 #include "core/files.h"
 #include "core/text.h"
 
@@ -173,10 +175,23 @@ int disconnectAll(const Options &options) {
     return 1;
 }
 
+struct Host {
+    Engine *engine;
+    Tray *tray;
+};
+
+// The engine reports changes before there is a window to tell, and faster than one need be told.
+struct Told {
+    std::atomic<HWND> window = nullptr;
+    std::atomic<bool> pending = false;
+};
+
 // A top-level window that is never shown: only such a window hears of sleep, sign-out and shutdown.
 LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
-    auto *engine = reinterpret_cast<Engine *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (engine) {
+    auto *host = reinterpret_cast<Host *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (host) {
+        if (host->tray->message(message, wParam, lParam)) return 0;
+        Engine *engine = host->engine;
         switch (message) {
             case WM_POWERBROADCAST:
                 if (wParam == PBT_APMSUSPEND)
@@ -191,6 +206,7 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
                 if (wParam) engine->endingSession();
                 return 0;
             case kStop:
+                host->tray->close();
                 return engine->stop() ? 1 : 0;
         }
     }
@@ -208,10 +224,13 @@ int run(const Options &options, HINSTANCE instance) {
     const DWORD error = GetLastError();  // before anything else can change it
     if (!single || error == ERROR_ALREADY_EXISTS) return 0;
 
+    const auto told = std::make_shared<Told>();  // the engine thread may outlive this function
     std::unique_ptr<Engine> engine;
     try {
-        engine = std::make_unique<Engine>(options.port, options.data, connector(options), checker(options),
-                                          std::function<void()>());
+        engine = std::make_unique<Engine>(options.port, options.data, connector(options), checker(options), [told] {
+            const HWND to = told->window;
+            if (to && !told->pending.exchange(true) && !PostMessageW(to, Tray::kChanged, 0, 0)) told->pending = false;
+        });
     } catch (const PortTaken &e) {
         MessageBoxW(nullptr, wide(e.what()).c_str(), L"Tapalight", MB_OK);
         return 1;
@@ -225,7 +244,12 @@ int run(const Options &options, HINSTANCE instance) {
     const HWND window = CreateWindowExW(0, kind.lpszClassName, L"Tapalight", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
                                         nullptr, instance, nullptr);
     if (!window) return 1;
-    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(engine.get()));
+    // A test copy, or one with a pretend keypad, never changes what Windows starts.
+    Connections connections(options.data, !options.testData && !options.simulate);
+    Tray tray(instance, window, *engine, connections, options.data, [window] { PostMessageW(window, kExit, 0, 0); });
+    Host host{engine.get(), &tray};
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));
+    told->window = window;
     engine->start();
 
     serveControl(
@@ -243,10 +267,15 @@ int run(const Options &options, HINSTANCE instance) {
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        // Cleared before the message is handled, so that a change made meanwhile is told again.
+        if (message.message == Tray::kChanged) told->pending = false;
+        if (const HWND dialog = tray.dialog(); dialog && IsDialogMessageW(dialog, &message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
+    told->window = nullptr;
     SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+    tray.close();
     engine->stop();
     return 0;
 }
