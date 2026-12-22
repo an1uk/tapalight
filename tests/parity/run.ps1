@@ -1,5 +1,7 @@
 # Runs the same generated inputs through 0.1.0's C# (tag v0.1.0) and the native code, and compares:
 # powershell -File tests\parity\run.ps1 [-Keep]
+# The C# left the tree after commit 13e4d07, the last with both side by side. It is taken here from tag
+# v0.1.0, so this still runs where that tag exists; it is not part of the build.
 # Needs the .NET 10 SDK, g++, git and Python. Everything happens in a new temporary folder; no keypad,
 # port, registry value or real settings folder is reached. Nothing is downloaded.
 param([switch]$Keep)

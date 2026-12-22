@@ -1,5 +1,5 @@
 ; Per-user installer: no administrator rights.
-#define Version "0.1.0"
+#define Version "0.2.0"
 
 [Setup]
 AppId={{7C1B7C2E-6C55-4E0B-9E43-2B7C9B1A5D41}
@@ -20,6 +20,21 @@ UninstallDisplayIcon={app}\Tapalight.exe
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+
+; What 0.1.0, which was built on .NET, left in the install folder and nothing here overwrites.
+[InstallDelete]
+#define Removed
+#sub DeleteRemoved
+  #define Entry Trim(FileRead(Removed))
+  #if Entry != ""
+Type: filesandordirs; Name: "{app}\{#Entry}"
+  #endif
+#endsub
+#for {Removed = FileOpen(AddBackslash(SourcePath) + "removed-in-0.2.txt"); Removed && !FileEof(Removed); ""} DeleteRemoved
+#if !Removed
+  #error removed-in-0.2.txt could not be read
+#endif
+#expr FileClose(Removed)
 
 [Files]
 Source: "..\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
@@ -83,8 +98,18 @@ begin
     DeleteFile(Data + '\connections.json');
     DeleteFile(Data + '\last-error.txt');
     DeleteFile(Data + '\probe.txt');
+    DeleteFile(Data + '\config.json');
+    DeleteFile(Data + '\config.damaged.json');
+    { Half-written files, which nothing reads. }
+    DelTree(Data + '\*.tmp', False, True, False);
+    { If the keypad could not be restored, a later install needs these to put the lighting back. }
     if not KeepLighting then
+    begin
       DeleteFile(Data + '\lighting.json');
+      DeleteFile(Data + '\lighting2.json');
+      DeleteFile(Data + '\looks.json');
+      DelTree(Data + '\looks.json.damaged-*', False, True, False);
+    end;
     RemoveDir(Data);
   end;
 end;
