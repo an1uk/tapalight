@@ -63,8 +63,8 @@ private:
     enum class Stage { Idle, Waiting, Talking };
     // The tap that ends dictation in an app that could not get it yet.
     struct Stop {
-        const Tool *tool;
-        unsigned process;  // the one it is for
+        std::wstring program;  // the one it is for, as a tool may have several
+        unsigned process;      // and that run of it
         Chord chord;
         std::optional<double> by;  // after which it is given up; counted from the first look
     };
@@ -85,7 +85,7 @@ private:
     double pressed_ = 0, repeated_ = 0;
     std::optional<double> waiting_;  // since when it has looked for the app
     std::optional<Chord> up_;        // a key that may still be down in Windows
-    std::vector<Stop> stops_;        // one at most for each app
+    std::vector<Stop> stops_;        // one at most for each program
 };
 
 // What the actions remember from one call to the next. Whoever runs them keeps one.

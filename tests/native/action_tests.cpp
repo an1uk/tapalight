@@ -795,6 +795,42 @@ TEST(A_stop_is_kept_while_another_program_of_the_tool_in_front_is_there) {
     CHECK(!r.memory.dictating.owes());
 }
 
+TEST(A_stop_is_for_the_program_that_got_the_first_tap) {
+    const AiApp app{.name = L"App", .programs = kOwnAndShared, .dictation = "F9", .listening = Listening::Tapped};
+    const Tool tool = toolWith(kFirst, &app);
+    const OtherTools with({&tool});
+    const Place shared{"first", L"shared.exe"}, own{"first", L"own.exe"};
+    Rig r;
+    r.world.inFront = shared;
+    r.press("ai-dictate", 1);
+    CHECK(r.world.take() == tapped("F9"));
+    r.world.inFront = own;
+    r.world.process = 2;
+    r.release("ai-dictate", 2);
+    CHECK(r.world.take().empty());
+    CHECK(r.memory.dictating.owes());
+    r.world.inFront = shared;
+    r.world.process = 1;
+    r.tick(3);
+    CHECK(r.world.take() == tapped("F9"));
+    CHECK(!r.memory.dictating.owes());
+}
+
+TEST(A_shortcut_goes_only_to_a_program_that_listens) {
+    const AiApp one{.name = L"One", .programs = kOwnAndShared}, two{.name = L"Two", .programs = kShared, .dictation = "F9"};
+    const Tool first = toolWith(kFirst, &one), second = toolWith(kSecond, &two);
+    const OtherTools with({&first, &second});
+    Rig r;
+    r.world.open = {"second"};
+    r.dictation.where = "second";
+    r.world.inFront = Place{"first", L"own.exe"};
+    r.press("ai-dictate", 1);
+    CHECK(r.world.take() == Log{"forward second"});
+    r.world.inFront = Place{"first", L"shared.exe"};
+    r.tick(1.1);
+    CHECK(r.world.take() == Log{"down F9"});
+}
+
 TEST(Two_apps_still_listening_are_each_told_to_stop) {
     const AiApp one{.name = L"One", .programs = kShared, .dictation = "F8", .listening = Listening::Tapped};
     const AiApp two{.name = L"Two", .programs = kOwn, .dictation = "F9", .listening = Listening::Tapped};

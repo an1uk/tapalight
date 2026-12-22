@@ -71,7 +71,11 @@ const Tool *toolInTerminal(World &world) {
 // The tool whose shortcut dictates there, or nullptr.
 const Tool *listener(World &world, const Front &place) {
     if (place.terminal) return toolInTerminal(world);
-    return place.tool ? dictationOwner(*place.tool) : nullptr;
+    // Its tool may have another program too, which is in front now and where nothing listens.
+    const bool listens = place.program.empty() || std::ranges::any_of(allTools(), [&](const Tool *tool) {
+        return ownDictation(*tool, false) && runsAs(*tool, place.program);
+    });
+    return place.tool && listens ? dictationOwner(*place.tool) : nullptr;
 }
 
 void attention(const Call &call) {
@@ -167,7 +171,7 @@ void Dictating::release(World &world) {
         if (!tapped_) {
             if (!world.up(chord_)) up_ = chord_;
         } else {
-            stops_.push_back({place_.tool, process_, chord_, std::nullopt});
+            stops_.push_back({place_.program, process_, chord_, std::nullopt});
             stopTapped(world);
         }
     }
@@ -175,7 +179,7 @@ void Dictating::release(World &world) {
 }
 
 std::vector<Dictating::Stop>::iterator Dictating::stopFor(const Front &front) {
-    return std::ranges::find_if(stops_, [&](const Stop &stop) { return isAt(front, {stop.tool}); });
+    return std::ranges::find_if(stops_, [&](const Stop &stop) { return stop.program == front.program; });
 }
 
 // Sends the tap that is owed, if it will be heard as what it is. The same tap starts an app that is not listening.
