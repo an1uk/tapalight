@@ -115,7 +115,7 @@ internal sealed partial class TrayApp : ApplicationContext
         else if (e.Mode == PowerModes.Resume) _engine.Wake();
     }
 
-    private void OnSessionEnding(object sender, SessionEndingEventArgs e) => _engine.Sleep();
+    private void OnSessionEnding(object sender, SessionEndingEventArgs e) => _engine.EndingSession();
 
     /// <summary>For the installer, from the control pipe.</summary>
     public string QuitFromOutside()

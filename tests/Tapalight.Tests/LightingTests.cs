@@ -189,6 +189,27 @@ public sealed class LightingTests : IDisposable
     }
 
     [Fact]
+    public void A_locked_file_counts_as_painted_instead_of_throwing()
+    {
+        var lights = new KeypadLights(Store);
+        lights.Apply(new FakePort(), Status.Running);
+        using var held = new FileStream(Path.Combine(_dir, "lighting.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.True(lights.Painted);
+        Assert.Throws<IOException>(() => lights.Apply(new FakePort(), Status.Idle));
+    }
+
+    [Fact]
+    public void The_damaged_file_message_names_the_file()
+    {
+        var path = Path.Combine(_dir, "lighting.json");
+        File.WriteAllText(path, "{broken");
+        var port = new FakePort();
+        port.Records[0] = Looks.Paint(port.Records[0], Status.Attention);
+        var error = Assert.Throws<InvalidOperationException>(() => new KeypadLights(Store).Apply(port, Status.Running));
+        Assert.Contains(path, error.Message);
+    }
+
+    [Fact]
     public void Corrupt_file_with_ordinary_lighting_is_replaced()
     {
         File.WriteAllText(Path.Combine(_dir, "lighting.json"), "{broken");

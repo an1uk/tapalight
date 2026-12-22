@@ -14,6 +14,7 @@ internal sealed class Engine : IDisposable
     private readonly UdpClient _udp;
     private readonly Thread _thread;
     private bool _asleep;
+    private double _quietUntil;
 
     /// <summary>Raised on the engine thread after anything that may have changed the status.</summary>
     public event Action<Status, bool, string?>? Changed;
@@ -27,7 +28,8 @@ internal sealed class Engine : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = "engine" };
     }
 
-    private static double Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+    // Monotonic: changing the clock must not freeze rechecks or timeouts.
+    private static double Now => Environment.TickCount64 / 1000.0;
 
     public void Start()
     {
@@ -41,6 +43,9 @@ internal sealed class Engine : IDisposable
     /// <summary>Before sleep: restore, and paint nothing until <see cref="Wake"/>.</summary>
     public void Sleep() => Call(() => { _asleep = true; _controller.Restore(); });
     public void Wake() => Post(() => _asleep = false);
+
+    /// <summary>Sign-out or shutdown may still be cancelled, so stay quiet only for a while.</summary>
+    public void EndingSession() => Call(() => { _quietUntil = Now + 60; _controller.Restore(); });
 
     /// <summary>Restore the user's lighting and stop. False if a colour may still be showing.</summary>
     public bool Stop()
@@ -69,10 +74,18 @@ internal sealed class Engine : IDisposable
     {
         while (!_work.IsCompleted)
         {
-            if (_work.TryTake(out var action, 1000)) action();
-            if (_asleep || _work.IsCompleted) continue;
-            _controller.Tick(Now);
-            Changed?.Invoke(_controller.Shown, _controller.Paused, _controller.Problem);
+            string? fault = null;
+            try
+            {
+                if (_work.TryTake(out var action, 1000)) action();
+                if (_asleep || Now < _quietUntil || _work.IsCompleted) continue;
+                _controller.Tick(Now);
+            }
+            catch (Exception e) // the app must stay up, or a status colour is left on the keypad
+            {
+                fault = e.Message;
+            }
+            Changed?.Invoke(_controller.Shown, _controller.Paused, fault ?? _controller.Problem);
         }
     }
 

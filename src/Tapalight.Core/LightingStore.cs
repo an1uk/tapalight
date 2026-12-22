@@ -7,6 +7,8 @@ public sealed record SavedLighting(bool Painted, byte[][] Records);
 
 public sealed class LightingStore(string path)
 {
+    public string Location => path;
+
     private sealed record File_(bool Painted, string[] Records);
 
     /// <summary>Null if there is no file. Throws InvalidDataException if it cannot be trusted.</summary>

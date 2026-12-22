@@ -41,7 +41,12 @@ public sealed class KeypadLights(LightingStore store)
 {
     public bool Painted
     {
-        get { try { return store.Load()?.Painted == true; } catch (InvalidDataException) { return true; } }
+        get
+        {
+            // If the file cannot be read just now, assume a restore is still owed.
+            try { return store.Load()?.Painted == true; }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return true; }
+        }
     }
 
     public void Apply(ILedPort port, Status status)
@@ -52,7 +57,7 @@ public sealed class KeypadLights(LightingStore store)
         catch (InvalidDataException)
         {
             if (current.Any(Looks.LooksPainted))
-                throw new InvalidOperationException("Your saved lighting is damaged. Unplug the keypad and plug it in again.");
+                throw new InvalidOperationException($"Your saved lighting is damaged. Delete {store.Location}, then unplug the keypad and plug it in again.");
             saved = null;
         }
 

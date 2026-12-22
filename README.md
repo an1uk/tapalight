@@ -42,7 +42,8 @@ open Claude sessions. In Codex, review and trust the new hooks when asked.
 
 - Amber stays on until an approved command finishes; neither app reports the approval itself.
 - In Codex, a declined approval and a question asked in plain text both look like "Finished".
-- The hooks add a few milliseconds to each tool call.
+- The hook program takes about 12 ms. Claude runs it directly. Codex starts it through a shell, which can
+  add noticeably more to each tool call; this has not been measured in Codex itself.
 
 ## Build
 

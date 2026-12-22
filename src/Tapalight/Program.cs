@@ -21,6 +21,9 @@ internal static class Program
         var data = Environment.GetEnvironmentVariable("TAPALIGHT_DATA") is { Length: > 0 } folder
             ? folder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tapalight");
+        // A pretend keypad must never touch the record of what is on the real one.
+        if (simulate && Environment.GetEnvironmentVariable("TAPALIGHT_DATA") is not { Length: > 0 })
+            data = Path.Combine(data, "simulate");
 
         var simulated = new SimulatedPort();
         Func<ILedPort> connect = simulate ? () => simulated : HidPort.Open;

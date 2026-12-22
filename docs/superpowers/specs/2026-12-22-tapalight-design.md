@@ -52,7 +52,8 @@ Logging prompts, commands, paths or replies. Losing a user's other hooks or sett
   thread. Disconnecting an app also forgets its sessions.
 - **Hooks:** Claude in `settings.json` under `CLAUDE_CONFIG_DIR` or `%USERPROFILE%\.claude` (exec form:
   `command` + `args`); Codex in `hooks.json` under `CODEX_HOME` or `%USERPROFILE%\.codex`
-  (`command` and `commandWindows` alike; the path is quoted only if it needs it). The hook is told `claude`
+  (`command` and `commandWindows` alike; a path that needs quoting goes through `cmd /d /c`,
+  because PowerShell rejects a quoted path followed by an argument). The hook is told `claude`
   or `codex` as its argument; every entry has `"timeout": 5`. The edited path is stored and used to
   disconnect.
 - **Editing settings safely:** our entries are those whose executable file name is exactly

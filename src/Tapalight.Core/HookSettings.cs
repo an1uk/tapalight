@@ -54,7 +54,17 @@ public static class HookSettings
 
     public static void Disconnect(string file)
     {
-        if (File.Exists(file)) Edit(file, Remove);
+        // A file that never mentions our program holds nothing to remove, however it is laid out.
+        if (File.Exists(file) && Mentions(file)) Edit(file, Remove);
+    }
+
+    private static bool Mentions(string file)
+    {
+        try { return File.ReadAllText(file).Contains("tapalight-hook", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new SettingsException($"{file} could not be read: {e.Message}", e);
+        }
     }
 
     public static bool IsConnected(string file)
@@ -75,15 +85,29 @@ public static class HookSettings
     {
         if (app == AiApp.Claude)
             return new() { ["type"] = "command", ["command"] = exe, ["args"] = new JsonArray((JsonNode)"claude"), ["timeout"] = 5 };
-        // Quote only when needed: Codex runs the line through the shell.
-        var path = Regex.IsMatch(exe, @"^[A-Za-z0-9_\-.:\\/~]+$") ? exe : $"\"{exe}\"";
-        return new() { ["type"] = "command", ["command"] = path + " codex", ["commandWindows"] = path + " codex", ["timeout"] = 5 };
+        var line = CodexLine(exe);
+        return new() { ["type"] = "command", ["command"] = line, ["commandWindows"] = line, ["timeout"] = 5 };
     }
+
+    /// <summary>
+    /// Codex runs this through a shell, which may be PowerShell or the Command Prompt. A quoted path
+    /// followed by an argument is a syntax error in PowerShell, so a path that needs quotes goes through cmd.
+    /// </summary>
+    private static string CodexLine(string exe)
+    {
+        if (Regex.IsMatch(exe, @"^[\p{L}\p{M}\p{N}_\-.:\\/~]+$")) return exe + " codex";
+        if (exe.IndexOfAny("&<>()@^|%!$`\"".ToCharArray()) >= 0)
+            throw new SettingsException($"Codex cannot safely run a program from {exe}: the folder name has a character a shell would misread.");
+        return $"{ViaCmd}\"{exe}\" codex";
+    }
+
+    private const string ViaCmd = "cmd /d /c ";
 
     private static bool IsOurs(JsonNode? hook)
     {
         if (hook is not JsonObject o || o["command"] is not JsonValue v || !v.TryGetValue(out string? command)) return false;
         command = command.Trim();
+        if (command.StartsWith(ViaCmd, StringComparison.Ordinal)) command = command[ViaCmd.Length..];
         if (command.StartsWith('"'))
         {
             var end = command.IndexOf('"', 1);
@@ -158,7 +182,7 @@ public static class HookSettings
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
                 NewLine = text.Contains("\r\n") || !exists ? "\r\n" : "\n",
             };
-            var after = new UTF8Encoding(false).GetBytes(root.ToJsonString(options) + options.NewLine);
+            var after = new UTF8Encoding(false).GetBytes(Readable(root.ToJsonString(options)) + options.NewLine);
 
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target))!);
             var temp = target + ".tapalight.tmp";
@@ -179,6 +203,11 @@ public static class HookSettings
             throw new SettingsException($"Could not change {file}: {e.Message}", e);
         }
     }
+
+    /// <summary>The serializer escapes emoji and the like even in relaxed mode; put the characters back.</summary>
+    private static string Readable(string json) => Regex.Replace(json,
+        @"(?<!\\)((?:\\\\)*)\\u(D[89AB][0-9A-F]{2})\\u(D[C-F][0-9A-F]{2})",
+        m => m.Groups[1].Value + (char)Convert.ToInt32(m.Groups[2].Value, 16) + (char)Convert.ToInt32(m.Groups[3].Value, 16));
 
     private static void Backup(string target, byte[] content)
     {

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Tapalight.Core;
@@ -46,13 +49,62 @@ public sealed class HookSettingsTests : IDisposable
         Assert.Equal("claude", (string?)hook["args"]![0]);
     }
 
-    [Fact]
-    public void Codex_path_with_spaces_is_quoted_and_still_recognised()
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("José")]
+    [InlineData("John Smith")]
+    [InlineData("O'Brien")]
+    [InlineData("Mary O'Neil")]
+    public void The_codex_command_runs_under_both_shells_and_is_recognised(string folder)
     {
-        HookSettings.Connect(FilePath, AiApp.Codex, @"C:\Users\A B\tapalight-hook.exe");
-        Assert.Equal("\"C:\\Users\\A B\\tapalight-hook.exe\" codex", (string?)Read()["hooks"]!["Stop"]![0]!["hooks"]![0]!["command"]);
+        var dir = Directory.CreateDirectory(Path.Combine(_dir, folder)).FullName;
+        var exe = Path.Combine(dir, "tapalight-hook.exe");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "tapalight-hook.exe"), exe);
+        HookSettings.Connect(FilePath, AiApp.Codex, exe);
+        var line = (string)Read()["hooks"]!["Stop"]![0]!["hooks"]![0]!["commandWindows"]!;
+
+        foreach (var (shell, arguments) in new[]
+        {
+            ("cmd.exe", $"/c \"{line}\""),
+            ("powershell.exe", "-NoProfile -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(line + "; exit $LASTEXITCODE"))),
+        })
+        {
+            using var socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var start = new ProcessStartInfo(shell, arguments) { RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false };
+            start.Environment["TAPALIGHT_PORT"] = ((IPEndPoint)socket.Client.LocalEndPoint!).Port.ToString();
+            using var process = Process.Start(start)!;
+            process.StandardInput.Write("{\"hook_event_name\":\"Stop\",\"session_id\":\"s\"}");
+            process.StandardInput.Close();
+            Assert.True(process.WaitForExit(60000));
+            Assert.True(socket.Client.Poll(3_000_000, SelectMode.SelectRead), $"{shell} did not run: {line}");
+        }
+
         HookSettings.Disconnect(FilePath);
         Assert.False(HookSettings.IsConnected(FilePath));
+    }
+
+    [Fact]
+    public void A_codex_path_no_shell_can_be_trusted_with_is_refused() =>
+        Assert.Throws<SettingsException>(() => HookSettings.Connect(FilePath, AiApp.Codex, @"C:\A & B\tapalight-hook.exe"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{ // nothing of ours\n}")]
+    public void Disconnect_ignores_a_file_that_cannot_hold_our_hooks(string text)
+    {
+        File.WriteAllText(FilePath, text);
+        HookSettings.Disconnect(FilePath);
+        Assert.Equal(text, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void Emoji_stay_as_written()
+    {
+        File.WriteAllText(FilePath, "{\"note\":\"go 🚀\",\"literal\":\"\\\\uD83D\\\\uDE80\"}");
+        HookSettings.Connect(FilePath, AiApp.Claude, Exe);
+        var text = File.ReadAllText(FilePath);
+        Assert.Contains("go 🚀", text);
+        Assert.Contains("\\\\uD83D\\\\uDE80", text);
     }
 
     [Fact]
@@ -83,12 +135,12 @@ public sealed class HookSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{ // mine\n}")]
-    [InlineData("{\"a\":1,\"a\":2}")]
-    [InlineData("{\"hooks\":[]}")]
-    [InlineData("{\"hooks\":{\"Stop\":{}}}")]
-    [InlineData("[1]")]
-    [InlineData("{broken")]
+    [InlineData("{ // tapalight-hook\n}")]
+    [InlineData("{\"a\":\"tapalight-hook\",\"a\":2}")]
+    [InlineData("{\"x\":\"tapalight-hook\",\"hooks\":[]}")]
+    [InlineData("{\"x\":\"tapalight-hook\",\"hooks\":{\"Stop\":{}}}")]
+    [InlineData("[\"tapalight-hook\"]")]
+    [InlineData("{broken tapalight-hook")]
     public void Anything_unexpected_is_refused_and_left_alone(string text)
     {
         File.WriteAllText(FilePath, text);

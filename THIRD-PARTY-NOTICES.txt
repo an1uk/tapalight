@@ -1,7 +1,6 @@
-Tapalight's installer includes the following, each under its own licence:
+Tapalight's installer includes the following. Their full licence texts are installed in the
+"licenses" folder next to Tapalight.
 
-- .NET runtime and Windows Forms, (c) .NET Foundation and contributors, MIT:
-  https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
-- tapalight-hook.exe is statically linked with the LLVM-MinGW runtime libraries
-  (libc++, compiler-rt: Apache 2.0 with LLVM exceptions, https://llvm.org/LICENSE.txt;
-  mingw-w64 runtime: https://sourceforge.net/p/mingw-w64/mingw-w64/ci/master/tree/COPYING.MinGW-w64-runtime/).
+- .NET runtime and Windows Forms, (c) .NET Foundation and contributors (MIT).
+- tapalight-hook.exe is statically linked with LLVM's libc++ and compiler-rt (Apache 2.0 with LLVM
+  exceptions) and the mingw-w64 runtime (see COPYING.MinGW-w64-runtime.txt).
