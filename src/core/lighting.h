@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "core/files.h"
 #include "core/looks.h"
 #include "core/port.h"
 
@@ -20,10 +21,6 @@ struct Saved {
 
 // A lighting file cannot be trusted. From LightingStore, what() is that file's path.
 struct Damaged : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-// A file could not be read or written just now.
-struct FileError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 

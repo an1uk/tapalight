@@ -1,0 +1,22 @@
+// Whole small files of the data folder, read and replaced safely.
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+namespace tl {
+
+// A file could not be read or written just now.
+struct FileError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+[[noreturn]] void cannot(const char *what, const std::filesystem::path &file);
+// Nothing if there is no such file. Throws FileError.
+std::optional<std::string> readFile(const std::filesystem::path &file);
+// Replaces the file as a whole, making its folder if need be, and returns only when the new contents
+// are on the disk. Throws FileError.
+void writeFile(const std::filesystem::path &file, const std::string &text);
+
+}  // namespace tl
