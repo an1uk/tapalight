@@ -20,6 +20,7 @@ UninstallDisplayIcon={app}\Tapalight.exe
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+MinVersion=10.0.17763
 
 ; What 0.1.0, which was built on .NET, left in the install folder and nothing here overwrites.
 [InstallDelete]
@@ -59,15 +60,34 @@ begin
     Result := -1;
 end;
 
-{ An upgrade first asks the running app to restore the keypad and exit. }
+{ Whether an app, 0.1.0 or later, still holds its mutex after being given a moment to end. }
+function StillRunning: Boolean;
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  while CheckForMutexes('Local\Tapalight') and (Tries < 50) do
+  begin
+    Sleep(200);
+    Tries := Tries + 1;
+  end;
+  Result := CheckForMutexes('Local\Tapalight');
+end;
+
+{ An upgrade first asks the running app to restore the keypad and exit. Its files must not be touched
+  while it runs; the exit code cannot say that, as 2 also means "quit, but could not restore". }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if FileExists(ExpandConstant('{app}\Tapalight.exe')) then
+  begin
     RunApp('--quit');
+    if StillRunning then
+      Result := 'Tapalight is still running. Quit it from its tray icon, then run setup again.';
+  end;
 end;
 
-{ Before any file is removed: take our hooks out, then restore the keypad. }
+{ Before any file is removed: have the app restore the keypad and exit, then take our hooks out. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data, Reason: String;
@@ -77,6 +97,15 @@ begin
   Data := ExpandConstant('{localappdata}\Tapalight');
   if CurUninstallStep = usUninstall then
   begin
+    { First, while nothing has been changed yet. Suppressed message boxes answer Cancel. }
+    repeat
+      KeepLighting := RunApp('--quit') <> 0;
+      if not StillRunning then
+        Break;
+      if SuppressibleMsgBox('Tapalight is still running. Quit it from its tray icon, then press Retry.',
+        mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+        Abort;
+    until False;
     while RunApp('--disconnect-all') <> 0 do
     begin
       Reason := 'A settings file could not be changed.';
@@ -90,7 +119,6 @@ begin
       if Choice = IDIGNORE then
         Break;
     end;
-    KeepLighting := RunApp('--quit') <> 0;
   end;
   if CurUninstallStep = usPostUninstall then
   begin

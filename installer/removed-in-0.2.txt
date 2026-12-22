@@ -1,5 +1,6 @@
 Accessibility.dll
 Microsoft.CSharp.dll
+Microsoft.DiaSymReader.Native.amd64.dll
 Microsoft.VisualBasic.Core.dll
 Microsoft.VisualBasic.Forms.dll
 Microsoft.VisualBasic.dll
