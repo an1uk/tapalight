@@ -35,7 +35,7 @@ if (-not $iscc) { throw 'Inno Setup 6 was not found.' }
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 Invoke-Checked { dotnet test tests\Tapalight.Tests -c Release --nologo }
 Invoke-Checked { dotnet publish src\Tapalight -c Release -r win-x64 --self-contained -o dist\app --nologo }
-Invoke-Checked { g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror src\hook\hook.cpp -o dist\app\tapalight-hook.exe -lws2_32 }
+Invoke-Checked { g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror -Isrc src\hook\hook.cpp -o dist\app\tapalight-hook.exe -lws2_32 }
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt dist\app
 
 # The full licence texts of what the installer redistributes, taken from the tools that supplied it.

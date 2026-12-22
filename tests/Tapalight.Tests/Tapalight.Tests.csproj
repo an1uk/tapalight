@@ -18,7 +18,10 @@
     <None Include="events.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The hook program is C++; build it next to the tests so they can run it. Needs g++ (LLVM-MinGW) on PATH. -->
-  <Target Name="BuildHook" AfterTargets="Build" Inputs="..\..\src\hook\hook.cpp" Outputs="$(OutDir)tapalight-hook.exe">
-    <Exec Command="g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror ..\..\src\hook\hook.cpp -o &quot;$(OutDir)tapalight-hook.exe&quot; -lws2_32" />
+  <ItemGroup>
+    <HookSource Include="..\..\src\hook\*;..\..\src\tools\hook_tool.h;..\..\src\tools\list.h;..\..\src\tools\claude_code.h;..\..\src\tools\codex.h" />
+  </ItemGroup>
+  <Target Name="BuildHook" AfterTargets="Build" Inputs="@(HookSource)" Outputs="$(OutDir)tapalight-hook.exe">
+    <Exec Command="g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror -I ..\..\src ..\..\src\hook\hook.cpp -o &quot;$(OutDir)tapalight-hook.exe&quot; -lws2_32" />
   </Target>
 </Project>
