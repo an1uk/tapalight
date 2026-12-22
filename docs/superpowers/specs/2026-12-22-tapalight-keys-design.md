@@ -42,21 +42,23 @@ Mode 1 is a keyboard key: value 0 holds the modifiers and value 1 the USB key co
 read from the owner's keypad agree with it.
 
 ## Approaches
-1. **Temporary assignment (chosen).** While Tapalight runs, a control that has an action sends a key nothing
-   else uses (F13 to F18). Tapalight takes that key and does the action. Nothing is saved, so quitting or
+1. **Temporary assignment (chosen by the owner, as it needs no setting up).** While Tapalight runs, a
+   control that has an action sends a key nothing else uses (F13 to F18). Tapalight takes that key and does the action. Nothing is saved, so quitting or
    replugging brings the user's own assignment back.
-2. The user assigns F13 to F18 once in FiiO's configurator. This is the fallback if approach 1 fails its
-   hardware test. The keys then do nothing while Tapalight is closed.
+2. **The user assigns F13 to F18 once in the SayoDevice configurator (the owner's fallback).** The keys then do
+   nothing while Tapalight is closed. Both work with the same program: a control that already sends its own
+   neutral key is used as it is, and nothing is written to it.
 3. Leave the keys alone and intercept the media keys they send. Rejected: Windows does not reliably say which
    keyboard a blocked key came from, so other keyboards' media keys would change too.
 
 ## Hardware test that decides between 1 and 2
-Done with the owner watching, on the left key only, before anything here is built on it:
-- an unsaved write takes effect and reads back;
-- press and release arrive separately, so that hold-to-talk works;
-- a replug brings the user's own assignment back.
+On the left key only. The owner asked for building to go ahead on assumptions while they were away, and to
+check later:
+- an unsaved write takes effect and reads back (**seen on 2026-12-22**: accepted and read back);
+- press and release arrive separately, so that hold-to-talk works (assumed);
+- a replug brings the user's own assignment back (assumed; quitting writes it back in any case).
 
-If the second fails, dictation becomes press to start, press to stop.
+If the second is wrong, dictation becomes press to start, press to stop.
 
 ## Actions
 
@@ -64,7 +66,7 @@ If the second fails, dictation becomes press to start, press to stop.
 |---|---|---|
 | Left key | Go to the AI session that needs you | any key action |
 | Middle key | Dictate (hold to talk) | any key action |
-| Right key | Stop (sends Esc) | any key action |
+| Right key | Stop (sends Esc, only while an AI app or a terminal is in front **(call)**) | any key action |
 | Dial press | Mute | any key action |
 | Dial left, right | Volume down, up | scroll, zoom, switch tabs, undo/redo, previous/next track, step through AI sessions, two shortcuts of the user's own |
 
@@ -88,7 +90,7 @@ Hold, speak, let go. The text is left in the message box for the user to read an
 | In front | What is sent |
 |---|---|
 | Claude desktop | Right Ctrl held for as long as the key is. "Dictate anywhere" must be on in Claude's settings. |
-| Codex app | Ctrl+Shift+D on press, and again on release. |
+| Codex app (its program is `ChatGPT.exe`) | Ctrl+Shift+D on press, and again on release. |
 | A terminal running Claude Code | The dictation key, Space by default, held. `/voice` must be on. |
 | Anything else | Tapalight first goes to the AI app the user chose: the one that needs them, the last used, Claude or Codex. |
 
@@ -110,11 +112,13 @@ Same rules as for the lights:
   control's own key out of F13 to F18. Save still has no builder.
 - The user's own records are on disk, flushed, before the first write. Every write is read back.
 - A record that is neither the user's own nor ours was set by someone else and is never overwritten.
-- A control found holding our key at the start, with no record of the original, is not written; the window says
-  to replug.
+- A control found holding its neutral key with no record of an original counts as assigned by the user, and is
+  left as it is. If a record was lost instead, a replug brings the original back.
 - Restored on quit, sign-out, sleep and when an action is removed; applied again on wake and after a replug.
-- F13 to F18 are taken from every keyboard while in use, because Windows cannot tell them apart. The window
-  says so.
+- The keys are taken with `RegisterHotKey`, never with a keyboard hook, so Tapalight sees no other typing. They
+  are taken from every keyboard while in use, and the window says so.
+- FiiO's or SayoDevice's configurator could save the temporary keys for good if used while Tapalight runs. The
+  window says to quit Tapalight first.
 - Pausing the lights does not pause the keys **(call)**.
 
 ## Settings page
