@@ -3,6 +3,7 @@
 
 #include "app/labels.h"
 #include "check.h"
+#include "other_tools.h"
 
 using namespace tl;
 
@@ -157,4 +158,24 @@ TEST(menu_text_does_not_split_a_pair) {
             if (cut[i] >= 0xDC00 && cut[i] <= 0xDFFF) CHECK(i > 0 && cut[i - 1] >= 0xD800 && cut[i - 1] <= 0xDBFF);
         }
     }
+}
+
+TEST(listed_order_is_connected_first_then_by_name) {
+    using Order = std::vector<size_t>;
+    CHECK(listed_order({}).empty());
+    CHECK(listed_order({{false, L"pear"}, {true, L"Zebra"}, {false, L"Apple"}, {true, L"ant"}}) == Order{3, 1, 2, 0});
+    CHECK(listed_order({{false, L"Same"}, {false, L"same"}, {false, L"Same"}}) == Order{0, 1, 2});
+}
+
+TEST(app_name_tells_two_tools_with_one_app_apart) {
+    const HookTool hooks[] = {{"one", {}, {}}, {"two", {}, {}}, {"three", {}, {}}, {"bare", {}, {}}};
+    const AiApp shared{.name = L"Studio", .programs = {}}, alone{.name = L"Alone", .programs = {}};
+    Tool one = toolWith(hooks[0], &shared), two = toolWith(hooks[1], &shared);
+    const Tool three = toolWith(hooks[2], &alone), bare = toolWith(hooks[3]);
+    one.name = L"One";
+    two.name = L"Two";
+    const OtherTools all({&one, &two, &three, &bare});
+    CHECK(app_name(one) == L"Studio (One)");
+    CHECK(app_name(two) == L"Studio (Two)");
+    CHECK(app_name(three) == L"Alone");
 }

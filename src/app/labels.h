@@ -16,6 +16,8 @@ namespace tl {
 // A problem string (UTF-8) as Windows shows it. Never throws for what the string holds.
 std::wstring shown_text(std::string_view text);
 std::wstring status_text(Status status, bool paused);
+// The order to list things in that have these names: those that are connected first, then by name.
+std::vector<size_t> listed_order(const std::vector<std::pair<bool, std::wstring>> &connectedAndName);
 std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard);
 // Nothing for keypad means it has not been asked yet.
 std::wstring keypad_line_text(std::optional<Keypad> keypad, bool restoreOwed);
@@ -28,6 +30,8 @@ std::wstring window_problem_text(const std::string &action, const std::vector<st
 // A problem as one line of a menu: shortened in the middle, and with no & taken for a mnemonic.
 std::wstring menu_text(std::string_view problem);
 
+// A tool's app as it is listed, with the tool's own name after it if another tool has an app of that name.
+std::wstring app_name(const Tool &tool);
 // An action as it is listed: its group first, as a drop-down list has no headings.
 std::wstring action_text(const Action &action);
 // Which control was pressed, 0 to 5 in the keypad's own order.

@@ -1,4 +1,5 @@
 """The real app with a pretend keypad, driven through the real hook: python -I tests/e2e.py build/Tapalight.exe
+Beside it must be Tapalight-many.exe, the same with 20 tools (tests/many_tools.cpp).
 
 Safe beside an installed, running Tapalight. Every start of the program goes through App.command(), which
 refuses to run it without --simulate and temporary folders, and nothing that reaches the control pipe is
@@ -76,15 +77,16 @@ class App:
         self.exe = os.path.abspath(exe)
         self.hook = os.path.join(os.path.dirname(self.exe), "tapalight-hook.exe")
         self.root = os.path.realpath(root)
-        self.data, self.claude, self.codex = (os.path.join(self.root, n) for n in ("data", "claude", "codex"))
-        os.mkdir(self.claude)
-        os.mkdir(self.codex)
+        self.data, self.claude, self.codex, self.many = (
+            os.path.join(self.root, n) for n in ("data", "claude", "codex", "many"))
+        for folder in (self.claude, self.codex, self.many):
+            os.mkdir(folder)
         self.env = dict(os.environ, TAPALIGHT_DATA=self.data, CLAUDE_CONFIG_DIR=self.claude,
-                        CODEX_HOME=self.codex, TAPALIGHT_PORT=str(PORT))
+                        CODEX_HOME=self.codex, TAPALIGHT_MANY=self.many, TAPALIGHT_PORT=str(PORT))
 
     def command(self, *options):
         temporary = os.path.realpath(tempfile.gettempdir()) + os.sep
-        for name in ("TAPALIGHT_DATA", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        for name in ("TAPALIGHT_DATA", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "TAPALIGHT_MANY"):
             if not os.path.realpath(self.env.get(name) or ".").startswith(temporary):
                 fail("refusing to start the app: %s is not a temporary folder" % name)
         if self.env.get("TAPALIGHT_PORT") != str(PORT) or PORT == 47652:
@@ -165,10 +167,15 @@ STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUT
 STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
     110, 111, 165, 170, 175, 176, 178, 179
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
+TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
+FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
+WM_VSCROLL, WM_MOUSEWHEEL, WM_NEXTDLGCTL, SB_TOP, SB_BOTTOM = 0x115, 0x20A, 0x28, 6, 7
+VK_TAB, VK_RETURN, VK_PRIOR, VK_NEXT, VK_END, VK_HOME, VK_UP, VK_DOWN = 0x09, 0x0D, 0x21, 0x22, 0x23, 0x24, 0x26, 0x28
 WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
 TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
 CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = \
     0x146, 0x147, 0x14E, 0x14F, 0x158, 1
+CB_GETLBTEXT = 0x148
 
 
 def windows(pid, name):
@@ -185,6 +192,24 @@ def windows(pid, name):
 
     user32.EnumWindows(each, 0)
     return found
+
+
+class GuiThreadInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
+                ("focus", wintypes.HWND), ("capture", wintypes.HWND), ("menu", wintypes.HWND),
+                ("moving", wintypes.HWND), ("caret", wintypes.HWND), ("place", wintypes.RECT)]
+
+
+def rect(window):
+    r = wintypes.RECT()
+    user32.GetWindowRect(wintypes.HWND(window), ctypes.byref(r))
+    return r
+
+
+def text_of(window):
+    buffer = ctypes.create_unicode_buffer(8192)
+    user32.SendMessageW(window, WM_GETTEXT, 8192, ctypes.addressof(buffer))
+    return buffer.value
 
 
 class Window:
@@ -210,12 +235,37 @@ class Window:
         check(within(5, lambda: not self.dialogs()[0]), "the settings window closes")
 
     def item(self, ident):
-        return user32.GetDlgItem(self.dialog, ident)
+        """A control of the window, or of the list of tools in it."""
+        return user32.GetDlgItem(self.dialog, ident) or user32.GetDlgItem(self.list(), ident)
+
+    def list(self):
+        return user32.GetDlgItem(self.dialog, TOOL_LIST)
+
+    def tools(self):
+        """The names of the tools and their first ids, from the top row down."""
+        rows = [(rect(self.item(ident)).top, text_of(self.item(ident)), ident)
+                for ident in range(FIRST_TOOL, 300, TOOL_SPAN) if self.item(ident)]
+        return [(name, ident) for _, name, ident in sorted(rows)]
+
+    def seen(self, ident):
+        """Whether all of that control in the list is within what the list shows."""
+        control, whole = rect(self.item(ident)), rect(self.list())
+        return whole.top <= control.top and control.bottom <= whole.bottom
+
+    def focus(self):
+        """The id of the control with the focus."""
+        info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+        user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
+        return user32.GetDlgCtrlID(wintypes.HWND(info.focus))
+
+    def key(self, key):
+        """Says to the control with the focus that a key was pressed."""
+        info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+        user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
+        user32.PostMessageW(info.focus, WM_KEYDOWN, key, 1)
 
     def text(self, ident):
-        buffer = ctypes.create_unicode_buffer(8192)
-        user32.SendMessageW(self.item(ident), WM_GETTEXT, 8192, ctypes.addressof(buffer))
-        return buffer.value
+        return text_of(self.item(ident))
 
     def type(self, ident, text):
         buffer = ctypes.create_unicode_buffer(text)
@@ -223,6 +273,53 @@ class Window:
 
     def click(self, ident):
         user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+    def ask(self, what):
+        """The dialog that is up now."""
+        check(within(5, lambda: self.dialogs()[1]), what)
+        time.sleep(0.2)
+        return Dialog(self, self.dialogs()[1][0])
+
+
+class Dialog:
+    """A dialog or message box in front of the window."""
+    def __init__(self, window, handle):
+        self.window, self.handle = window, handle
+
+    def item(self, ident):
+        return user32.GetDlgItem(self.handle, ident)
+
+    def text(self, ident):
+        return text_of(self.item(ident))
+
+    def put(self, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(self.item(ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def push(self, ident):
+        user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+    def choices(self, ident):
+        """What a drop-down list offers."""
+        texts = []
+        for index in range(user32.SendMessageW(self.item(ident), CB_GETCOUNT, 0, 0)):
+            buffer = ctypes.create_unicode_buffer(256)
+            user32.SendMessageW(self.item(ident), CB_GETLBTEXT, index, ctypes.addressof(buffer))
+            texts.append(buffer.value)
+        return texts
+
+    def choose(self, ident, name):
+        user32.SendMessageW(self.item(ident), CB_SETCURSEL, self.choices(ident).index(name), 0)
+        user32.SendMessageW(self.handle, WM_COMMAND, CBN_SELCHANGE << 16 | ident, self.item(ident))
+
+    def shows(self, ident):
+        return bool(user32.IsWindowVisible(self.item(ident)))
+
+    def close(self):
+        user32.PostMessageW(self.handle, WM_CLOSE, 0, 0)
+
+    def gone(self):
+        return within(5, lambda: not self.window.dialogs()[1])
 
 
 def config_of(app):
@@ -718,17 +815,39 @@ def page_tests(app, started):
 
     window.click(KEY_MORE + 1)
     dialog = details("the details of dictation open")
-    check([read(dialog, SHORTCUT + i) for i in range(3)] == ["RightCtrl", "Ctrl+Shift+D", "Space"],
-          "with the three shortcuts")
-    put(dialog, SHORTCUT + 1, "Enter")
-    push(dialog, IDOK)
+    asked = Dialog(window, dialog)
+    check(asked.choices(TOOL_CHOICE) == ["Claude Code", "Codex"] and asked.text(TOOL_CHOICE) == "Claude Code"
+          and [asked.text(SHORTCUT + i) for i in range(2)] == ["RightCtrl", "Space"],
+          "with the tools there are, and the shortcuts of the first: in its app and in a terminal")
+    check("Dictate anywhere" in asked.text(DICTATION_NOTE) and "/voice" in asked.text(DICTATION_NOTE),
+          "and what to turn on in it")
+    asked.choose(TOOL_CHOICE, "Codex")
+    check(asked.text(SHORTCUT) == "Ctrl+Shift+D" and not asked.shows(SHORTCUT + 1)
+          and "Dictate anywhere" not in asked.text(DICTATION_NOTE),
+          "another tool shows its own, without the box it lacks")
+    asked.put(SHORTCUT, "Enter")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    asked.put(SHORTCUT + 1, "F9")
+    asked.push(IDOK)
     time.sleep(0.3)
-    check(window.dialogs()[1] and "Enter" in read(dialog, DETAIL_PROBLEM), "dictation refuses Enter")
-    put(dialog, SHORTCUT + 1, "Ctrl+Shift+M")
-    user32.SendMessageW(user32.GetDlgItem(dialog, WHERE), CB_SETCURSEL, 2, 0)
-    push(dialog, IDOK)
-    changed = {"Apps": {"codex": "Ctrl+Shift+M"}, "Terminals": {}, "Where": "claude"}
-    check(gone() and within(5, lambda: chosen("Dictation") == changed), "and stores what was changed")
+    check(window.dialogs()[1] and "Enter" in asked.text(DETAIL_PROBLEM), "dictation refuses Enter")
+    check(asked.text(TOOL_CHOICE) == "Codex" and asked.text(SHORTCUT) == "Enter", "and shows whose shortcut that is")
+    asked.push(IDCANCEL)
+    check(gone() and "F9" not in json.dumps(config_of(app)), "cancelling drops what was typed for every tool")
+
+    window.click(KEY_MORE + 1)
+    asked = window.ask("they open again")
+    check([asked.text(SHORTCUT + i) for i in range(2)] == ["RightCtrl", "Space"], "as they were")
+    asked.put(SHORTCUT + 1, "F9")
+    asked.choose(TOOL_CHOICE, "Codex")
+    asked.put(SHORTCUT, "Ctrl+Shift+M")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    check(asked.text(SHORTCUT + 1) == "F9", "what was typed for a tool is still there after looking at another")
+    check(asked.choices(WHERE)[2:] == ["Go to Claude", "Go to Codex"], "either app can be gone to")
+    asked.choose(WHERE, "Go to Claude")
+    asked.push(IDOK)
+    changed = {"Apps": {"codex": "Ctrl+Shift+M"}, "Terminals": {"claude": "F9"}, "Where": "claude"}
+    check(gone() and within(5, lambda: chosen("Dictation") == changed), "OK stores what was changed for both")
 
     window.click(SUGGESTED)
     check(within(5, lambda: chosen("Left")["Action"] == "ai-attention") and chosen("Dictation") == changed,
@@ -751,7 +870,197 @@ def page_tests(app, started):
     check(chosen("Left")["Action"] == "own", "and nothing was chosen")
 
 
+def list_tests(app, started):
+    """The list of tools as it is with the two there are, and the About box."""
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the tools are listed by name")
+    check(all(window.seen(ident + BUTTON) for _, ident in window.tools()) and not scrolls(window),
+          "all of the list is seen, with no scroll bar")
+    check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
+    window.click(CODEX_BUTTON)
+    window.ask("connecting shows its note").close()
+    check(within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and the button now disconnects")
+    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
+    window.close()
+    window.open()
+    check([name for name, _ in window.tools()] == ["Codex", "Claude Code"], "a connected tool is first the next time")
+    with open(os.path.join(app.codex, "hooks.json"), encoding="utf-8") as f:
+        check("tapalight-hook" in f.read(), "it is the right one that was connected")
+    window.click(CODEX_BUTTON)
+    check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "and it can be disconnected")
+
+    about_tests(app, window)
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+    check(user32.IsWindowVisible(window.item(ABOUT)) and not user32.IsWindowVisible(window.list()),
+          "About is on both pages, the list on one")
+    window.click(ABOUT)
+    window.ask("a box that is left open")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+
+
+def about_tests(app, window):
+    before = len(app.done())
+    window.click(ABOUT)
+    about = window.ask("About opens")
+    version = file_version(app.exe)
+    check(version and about.text(ABOUT_NAME) == "Tapalight " + version,
+          "with the version of the program's file: %s" % version)
+    links = ((SOURCE_LINK, "https://github.com/an1uk/tapalight"), (SUPPORT_LINK, "https://ko-fi.com/an1uk"))
+    for ident, address in links:
+        user32.SendMessageW(about.handle, WM_NEXTDLGCTL, about.item(ident), 1)
+        window.key(VK_RETURN)
+        check(within(3, lambda: app.done()[before:] == ["open " + address]), "Enter on a link opens " + address)
+        before += 1
+    check(window.dialogs()[1] == [about.handle], "and leaves the box open")
+    user32.SendMessageW(about.handle, WM_NEXTDLGCTL, about.item(SOURCE_LINK), 1)
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == SUPPORT_LINK), "Tab goes from one link to the other")
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == IDCANCEL), "and on to Close")
+    window.key(VK_RETURN)
+    check(about.gone(), "which closes it")
+
+
+def file_version(path):
+    """The product version in a program's own properties."""
+    version = ctypes.WinDLL("version")
+    size = version.GetFileVersionInfoSizeW(path, None)
+    data, value, length = ctypes.create_string_buffer(size or 1), ctypes.c_wchar_p(), wintypes.UINT()
+    if not size or not version.GetFileVersionInfoW(path, 0, size, data) or not version.VerQueryValueW(
+            data, "\\StringFileInfo\\080904B0\\ProductVersion", ctypes.byref(value), ctypes.byref(length)):
+        return None
+    return value.value
+
+
+def scrolls(window):
+    return bool(user32.GetWindowLongW(wintypes.HWND(window.list()), -16) & 0x00200000)  # WS_VSCROLL
+
+
+def many_tests(app, started):
+    """The window and its dialogs with 20 tools."""
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    names = [name for name, _ in window.tools()]
+    check(len(names) == 20 and names == sorted(names, key=str.lower), "20 tools are listed by name")
+    whole, height = rect(window.dialog), rect(window.list()).bottom - rect(window.list()).top
+    row = rect(window.item(window.tools()[1][1])).top - rect(window.item(window.tools()[0][1])).top
+    check(scrolls(window) and 0 < height <= 5 * row * 26 / 17 + 1,
+          "the list has a scroll bar and is 5 rows high at most")
+    scale = user32.GetDpiForWindow(wintypes.HWND(window.dialog)) / 96
+    check(whole.bottom - whole.top <= 1080 * min(scale, 1), "the window fits a screen 1080 pixels high (at %d %%: %d)"
+          % (scale * 100, whole.bottom - whole.top))
+
+    # By keyboard: each button in turn, seen when it has the focus, and out at the end.
+    order = [ident + BUTTON for _, ident in window.tools()]
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[0]), 1)
+    for key, idents in ((VK_TAB, order), (VK_UP, order[::-1]), (VK_DOWN, order)):
+        for ident in idents:
+            if not within(3, lambda: window.focus() == ident and window.seen(ident)):
+                fail("key %d did not bring the focus to %s, seen" % (key, window.text(ident - BUTTON)))
+            if ident != idents[-1]:
+                window.key(key)
+    check(True, "Tab and the arrow keys reach every row, which is then seen")
+    for key, ident, what in ((VK_HOME, order[0], "Home"), (VK_NEXT, order[4], "Page Down"), (VK_END, order[-1], "End"),
+                             (VK_PRIOR, order[-5], "Page Up"), (VK_END, order[-1], "End again")):
+        window.key(key)
+        check(within(3, lambda: window.focus() == ident and window.seen(ident)), what + " goes where it says")
+    window.key(VK_TAB)
+    check(within(3, lambda: 130 <= window.focus() < 160), "and Tab leaves the list at its end")
+
+    first, last = order[0], order[-1]
+    user32.SendMessageW(window.list(), WM_VSCROLL, SB_TOP, 0)
+    check(window.seen(first) and not window.seen(last), "the scroll bar goes to the top")
+    for _ in range(40):
+        user32.SendMessageW(window.item(last), WM_MOUSEWHEEL, ctypes.c_size_t(-120 << 16).value, 0)
+    check(window.seen(last) and not window.seen(first), "and the wheel to the end")
+
+    # The last one, while scrolled.
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(last), 1)
+    place = rect(window.item(last)).top
+    window.key(VK_RETURN)
+    window.ask("Enter on the last of 20 connects it").close()
+    check(within(5, lambda: window.text(last) == "Disconnect" and not window.dialogs()[1]), "and says so")
+    check(within(3, lambda: window.focus() == last), "the focus stays")
+    check(rect(window.item(last)).top == place and [n for n, _ in window.tools()] == names,
+          "and so do its place and the order")
+    check(sorted(os.listdir(app.many)) == ["rowan.json"], "only its own settings were touched")
+    window.click(first)
+    window.ask("the first can be connected too").close()
+    check(within(5, lambda: window.text(first) == "Disconnect"), "though it is out of sight")
+    window.close()
+    window.open()
+    check([name for name, _ in window.tools()][:3] == ["Aspen", "Rowan", "Birch CLI"],
+          "both come first the next time, then the others by name")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(last), 1)
+    window.key(VK_RETURN)
+    check(within(5, lambda: window.text(last) == "Connect") and not window.dialogs()[1], "it can be disconnected")
+    about_tests(app, window)
+
+    with open(os.path.join(app.many, "quince.json"), "w", encoding="utf-8") as f:
+        f.write("not json tapalight-hook")
+    check(within(8, lambda: "Quince: " in window.text(PROBLEM)), "a problem of one of many is listed by its name")
+    many_dialog_tests(app, window)
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy with 20 tools")
+
+
+def many_dialog_tests(app, window):
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+
+    def pick(row, name):
+        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
+
+    dogwood = "Dogwood Assistant for Very Large Projects"
+    pick(0, "AI: Open an AI app")
+    asked = window.ask("which AI app to open is asked")
+    check(asked.choices(TOOL_CHOICE) == ["Aspen", "Claude", "Codex", dogwood, "Elder", "Ivy", "Kauri", "Larch", "Rowan",
+                                         "Studio (Gorse for Studio)", "Studio (Hazel for Studio)"],
+          "of the tools that have one, those that share one told apart")
+    asked.choose(TOOL_CHOICE, "Studio (Hazel for Studio)")
+    asked.push(IDOK)
+    check(asked.gone() and within(5, lambda: config_of(app).get("Keys")), "it can be chosen")
+    check(config_of(app)["Keys"]["Left"] == {"Action": "ai-open", "Value": "hazel", "Value2": ""}, "and is stored")
+    pick(2, "AI: New AI session")
+    asked = window.ask("which tool is to have a new session is asked")
+    check("Elder" not in asked.choices(TOOL_CHOICE) and "Kauri" not in asked.choices(TOOL_CHOICE)
+          and "Ivy" in asked.choices(TOOL_CHOICE), "of those that have a link for it")
+    asked.push(IDCANCEL)
+    check(asked.gone(), "it can be cancelled")
+
+    pick(1, "AI: Dictate (hold to talk)")
+    asked = window.ask("dictation asks for its shortcuts")
+    check(asked.choices(TOOL_CHOICE) == ["Aspen", "Cedar Code", "Claude Code", "Codex", dogwood, "Gorse for Studio",
+                                         "Hazel for Studio", "Kauri", "Nutmeg", "Rowan"],
+          "of the tools that can listen")
+    asked.choose(TOOL_CHOICE, "Cedar Code")
+    check(asked.text(SHORTCUT) == "Ctrl+Space" and not asked.shows(SHORTCUT + 1),
+          "one with a terminal only has one box")
+    asked.put(SHORTCUT, "F9")
+    asked.choose(TOOL_CHOICE, "Rowan")
+    check([asked.text(SHORTCUT + i) for i in range(2)] == ["F7", "Ctrl+R"] and asked.shows(SHORTCUT + 1)
+          and not asked.text(DICTATION_NOTE), "one with both has two, and no notes if it has none")
+    asked.put(SHORTCUT, "F10")
+    check("Go to Cedar Code" not in asked.choices(WHERE) and "Go to Rowan" in asked.choices(WHERE),
+          "only an app can be gone to")
+    asked.choose(WHERE, "Go to Rowan")
+    asked.push(IDOK)
+    check(asked.gone() and within(5, lambda: config_of(app)["Keys"]["Dictation"] ==
+                                  {"Apps": {"rowan": "F10"}, "Terminals": {"cedar": "F9"}, "Where": "rowan"}),
+          "OK stores what was changed for each")
+
+
 def main(exe):
+    many = os.path.join(os.path.dirname(os.path.abspath(exe)), "Tapalight-many.exe")
+    if not os.path.exists(many):
+        fail("there is no %s: build.ps1 makes it" % many)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
     with tempfile.TemporaryDirectory(prefix="tapalight-e2e-") as root:
@@ -764,6 +1073,8 @@ def main(exe):
         os.mkdir(os.path.join(root, "dictation"))
         os.mkdir(os.path.join(root, "upgrade"))
         os.mkdir(os.path.join(root, "upgrade3"))
+        os.mkdir(os.path.join(root, "list"))
+        os.mkdir(os.path.join(root, "twenty"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
@@ -773,6 +1084,8 @@ def main(exe):
             upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
             upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
             page_tests(App(exe, os.path.join(root, "page")), started)
+            list_tests(App(exe, os.path.join(root, "list")), started)
+            many_tests(App(many, os.path.join(root, "twenty")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

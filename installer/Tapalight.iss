@@ -1,5 +1,7 @@
-; Per-user installer: no administrator rights.
-#define Version "0.3.0"
+; Per-user installer: no administrator rights. build.ps1 gives it the version.
+#ifndef Version
+  #error Run build.ps1, which passes /DVersion
+#endif
 
 [Setup]
 AppId={{7C1B7C2E-6C55-4E0B-9E43-2B7C9B1A5D41}

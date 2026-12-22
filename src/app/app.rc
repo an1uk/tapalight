@@ -1,12 +1,38 @@
 // The program's resources: its icon, its manifest (1 is the program's own, 24 the type RT_MANIFEST) and
-// the settings window with its dialogs. The window's rows for the AI tools are added when it opens, one for
-// each tool.
+// the settings window with its dialogs. The rows in its list of AI tools are added when it opens, one for each
+// tool.
 #include <windows.h>
 #include <commctrl.h>
 #include "resource.h"
+#include "version.h"
 
 IDI_APP ICON "tapalight.ico"
 1 24 "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION TL_MAJOR, TL_MINOR, TL_PATCH, 0
+PRODUCTVERSION TL_MAJOR, TL_MINOR, TL_PATCH, 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080904B0"
+        BEGIN
+            VALUE "CompanyName", "an1uk"
+            VALUE "FileDescription", "Tapalight"
+            VALUE "FileVersion", TL_VERSION
+            VALUE "LegalCopyright", "MIT licence"
+            VALUE "OriginalFilename", "Tapalight.exe"
+            VALUE "ProductName", "Tapalight"
+            VALUE "ProductVersion", TL_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0809, 1200
+    END
+END
 
 #define LOOK_ROW(n, y, name, colourName) \
     LTEXT name, IDC_NAME + n, 11, y + 3, 52, 9 \
@@ -23,14 +49,11 @@ IDI_APP ICON "tapalight.ico"
 
 #define DETAILS_STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 #define SHORTCUT_ROW(n, y, name) \
-    LTEXT name, -1, 7, y + 2, 66, 9 \
-    EDITTEXT IDC_SHORTCUT + n, 75, y, 158, 13, ES_AUTOHSCROLL
-#define DICTATION_ROW(n, y) \
-    LTEXT "", IDC_SHORTCUTNAME + n, 7, y + 2, 66, 9, SS_NOPREFIX | SS_ENDELLIPSIS \
+    LTEXT name, IDC_SHORTCUTNAME + n, 7, y + 2, 66, 9 \
     EDITTEXT IDC_SHORTCUT + n, 75, y, 158, 13, ES_AUTOHSCROLL
 #define PRESS_IT "Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead."
 
-IDD_SETTINGS DIALOGEX 0, 0, 260, 209
+IDD_SETTINGS DIALOGEX 0, 0, 260, 249
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Tapalight"
 FONT 9, "Segoe UI"
@@ -54,19 +77,23 @@ BEGIN
 
     LTEXT "AI tools", IDC_TOOLS, 7, 36, 100, 9
 
-    LTEXT "Lights", IDC_LIGHTS, 7, 50, 100, 9
-    LOOK_ROW(0, 61, "Working", "Working colour")
-    LOOK_ROW(1, 78, "Needs you", "Needs you colour")
-    LOOK_ROW(2, 95, "Finished", "Finished colour")
-    LOOK_ROW(3, 112, "Failed", "Failed colour")
-    LTEXT "Clear ""Finished"" after", IDC_CLEARLABEL, 11, 132, 76, 9
-    EDITTEXT IDC_MINUTES, 89, 130, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT "minutes", IDC_MINUTESLABEL, 113, 132, 36, 9
-    PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 129, 54, 14
+    // As high as three lines of rows; the window gives it the height it needs, and moves what is under it.
+    CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 47, 246, 43, WS_EX_CONTROLPARENT
+
+    LTEXT "Lights", IDC_LIGHTS, 7, 94, 100, 9
+    LOOK_ROW(0, 105, "Working", "Working colour")
+    LOOK_ROW(1, 122, "Needs you", "Needs you colour")
+    LOOK_ROW(2, 139, "Finished", "Finished colour")
+    LOOK_ROW(3, 156, "Failed", "Failed colour")
+    LTEXT "Clear ""Finished"" after", IDC_CLEARLABEL, 11, 175, 76, 9
+    EDITTEXT IDC_MINUTES, 89, 173, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "minutes", IDC_MINUTESLABEL, 113, 175, 36, 9
+    PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 173, 54, 14
     // Everything that is wrong, scrollable; hidden while nothing is.
-    EDITTEXT IDC_PROBLEM, 7, 148, 246, 36, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
-    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 191, 110, 10
-    PUSHBUTTON "Close", IDCANCEL, 199, 189, 54, 14
+    EDITTEXT IDC_PROBLEM, 7, 191, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
+    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 231, 110, 10
+    PUSHBUTTON "About", IDC_ABOUT, 141, 229, 54, 14
+    PUSHBUTTON "Close", IDCANCEL, 199, 229, 54, 14
 END
 
 IDD_SHORTCUT DIALOGEX 10, 30, 240, 112
@@ -117,20 +144,35 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 183, 31, 50, 14
 END
 
-IDD_DICTATION DIALOGEX 10, 30, 240, 200
+// Its rows are named, and one not needed is hidden, for the tool chosen in it.
+IDD_DICTATION DIALOGEX 10, 30, 240, 194
 STYLE DETAILS_STYLE
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "The dictation shortcut of each app. Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead.", -1, 7, 7, 226, 27
-    // Named, and those not needed hidden, when it opens.
-    DICTATION_ROW(0, 38)
-    DICTATION_ROW(1, 55)
-    DICTATION_ROW(2, 72)
-    AUTOCHECKBOX "Type the names instead", IDC_TYPE, 75, 89, 120, 10
-    LTEXT "With none of them in front", -1, 7, 105, 100, 9
-    COMBOBOX IDC_WHERE, 109, 103, 124, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "", IDC_DICTATIONNOTE, 7, 121, 226, 27, SS_NOPREFIX
-    LTEXT "", IDC_DETAILPROBLEM, 7, 152, 226, 18, SS_NOPREFIX
-    DEFPUSHBUTTON "OK", IDOK, 129, 179, 50, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 183, 179, 50, 14
+    LTEXT "AI tool", -1, 7, 9, 66, 9
+    COMBOBOX IDC_TOOLCHOICE, 75, 7, 158, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT PRESS_IT, -1, 7, 27, 226, 18
+    AUTOCHECKBOX "Type the names instead", IDC_TYPE, 75, 49, 120, 10
+    SHORTCUT_ROW(0, 63, "")
+    SHORTCUT_ROW(1, 80, "")
+    LTEXT "", IDC_DICTATIONNOTE, 7, 98, 226, 27, SS_NOPREFIX
+    LTEXT "With no AI app in front", -1, 7, 131, 84, 9
+    COMBOBOX IDC_WHERE, 93, 129, 140, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_DETAILPROBLEM, 7, 148, 226, 18, SS_NOPREFIX
+    DEFPUSHBUTTON "OK", IDOK, 129, 173, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 183, 173, 50, 14
+END
+
+IDD_ABOUT DIALOGEX 10, 30, 240, 96
+STYLE DETAILS_STYLE
+CAPTION "About Tapalight"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", IDC_ABOUTICON, "Static", SS_ICON | SS_CENTERIMAGE, 7, 7, 24, 20
+    LTEXT "", IDC_ABOUTNAME, 39, 7, 194, 9
+    LTEXT "Shows on a FiiO KB1 when your AI coding tools need you.", -1, 39, 19, 194, 9
+    LTEXT "MIT licence", -1, 39, 31, 194, 9
+    CONTROL "<a>Source code on GitHub</a>", IDC_SOURCE, "SysLink", WS_TABSTOP, 39, 46, 194, 9
+    CONTROL "<a>Support Tapalight on Ko-fi</a>", IDC_SUPPORT, "SysLink", WS_TABSTOP, 39, 58, 194, 9
+    DEFPUSHBUTTON "Close", IDCANCEL, 183, 75, 50, 14
 END

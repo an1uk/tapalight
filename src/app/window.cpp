@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "app/about.h"
+#include "app/controls.h"
 #include "app/labels.h"
 #include "app/resource.h"
 #include "tools/tool.h"
@@ -23,9 +25,8 @@ constexpr uint8_t kStatic = 0x00, kPulse = 0x02;
 constexpr ULONGLONG kLinksOpen = 3000;
 constexpr UINT_PTR kMinutesTimer = 1;
 constexpr UINT kTypingPause = 600;  // milliseconds
-
-int toolId(size_t tool, int part) { return IDC_TOOL + static_cast<int>(tool) * IDC_TOOL_SPAN + part; }
-enum ToolPart { kName, kText, kButton, kCannot };
+constexpr UINT kFit = WM_APP + 22;  // to itself: its scale has changed
+constexpr int kLowestList = 43;     // in dialog units: with less, the page of the keys would not fit
 
 int minutesTyped(HWND dialog, int otherwise) {
     BOOL number = FALSE;
@@ -35,8 +36,9 @@ int minutesTyped(HWND dialog, int otherwise) {
 
 }  // namespace
 
-Model::Model(Engine &e, Hands &h, Connections &c, std::filesystem::path data)
-    : engine(e), hands(h), connections(c), config(e.loadedConfig()), links(allTools().size()),
+Model::Model(Engine &e, Hands &h, Connections &c, std::filesystem::path data,
+             std::function<bool(const std::string &)> o)
+    : engine(e), hands(h), connections(c), config(e.loadedConfig()), links(allTools().size()), open(std::move(o)),
       data_(std::move(data)) {}
 
 void Model::readLinks(ULONGLONG age) {
@@ -98,6 +100,7 @@ void SettingsWindow::open() {
     front_ = keysShown_ = false;
     const INITCOMMONCONTROLSEX tabs{sizeof tabs, ICC_TAB_CLASSES};
     InitCommonControlsEx(&tabs);
+    ToolList::registerClass(instance_);
     if (!CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, proc,
                             reinterpret_cast<LPARAM>(this)))
         return;
@@ -171,7 +174,11 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
             return TRUE;
         case WM_DPICHANGED:
             loadIcons(HIWORD(wParam));
+            PostMessageW(dialog_, kFit, 0, 0);
             return FALSE;  // the dialog still has to scale itself
+        case kFit:
+            fitToolList();
+            return TRUE;
         case WM_DESTROY:
             keys_.closed();
             nameButtons(false);
@@ -200,15 +207,15 @@ void SettingsWindow::loadIcons(UINT dpi) {
 }
 
 void SettingsWindow::nameButtons(bool name) {
-    auto names = KeysPage::buttonNames();
+    auto names = tools_.buttonNames();
+    for (const auto &[id, text] : KeysPage::buttonNames()) names.emplace_back(item(id), text);
     for (size_t i = 0; i < std::size(kRows); i++)
-        names.emplace_back(IDC_TRY + static_cast<int>(i), L"Try " + status_text(kRows[i].first, false));
+        names.emplace_back(item(IDC_TRY + static_cast<int>(i)), L"Try " + status_text(kRows[i].first, false));
     IAccPropServices *services = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_IAccPropServices,
                                 reinterpret_cast<void **>(&services))))
         return;  // they are then called what they say
-    for (const auto &[id, text] : names) {
-        const HWND button = GetDlgItem(dialog_, id);
+    for (const auto &[button, text] : names) {
         const MSAAPROPID property = PROPID_ACC_NAME;
         if (name)
             services->SetHwndPropStr(button, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, property,
@@ -221,8 +228,12 @@ void SettingsWindow::nameButtons(bool name) {
 
 void SettingsWindow::build() {
     loadIcons(GetDpiForWindow(dialog_));
+    std::vector<std::pair<bool, std::wstring>> tools;
+    for (size_t i = 0; i < allTools().size(); i++)
+        tools.emplace_back(model_.links[i].first == Link::Connected, allTools()[i]->name);
+    tools_.build(instance_, item(IDC_TOOLLIST), listed_order(tools));
+    fitToolList();
     nameButtons(true);
-    addToolRows();
     const HWND tabs = GetDlgItem(dialog_, IDC_TABS);
     int at = 0;
     for (const wchar_t *name : {L"Status lights", L"Keys and dial"}) {
@@ -243,7 +254,8 @@ void SettingsWindow::build() {
     GetMonitorInfoW(MonitorFromWindow(dialog_, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const RECT &area = monitor.rcWork;
     SetWindowPos(dialog_, nullptr, (area.left + area.right - (window.right - window.left)) / 2,
-                 (area.top + area.bottom - (window.bottom - window.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+                 std::max(area.top, (area.top + area.bottom - (window.bottom - window.top)) / 2), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER);
 }
 
 void SettingsWindow::showPage(bool keys) {
@@ -251,7 +263,7 @@ void SettingsWindow::showPage(bool keys) {
     for (HWND child = GetWindow(dialog_, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
         const int id = GetDlgCtrlID(child);
         const bool onBoth = id == IDC_KEYPAD || id == IDC_STATUS || id == IDC_TABS || id == IDC_PROBLEM ||
-                            id == IDC_STARTUP || id == IDCANCEL;
+                            id == IDC_STARTUP || id == IDC_ABOUT || id == IDCANCEL;
         if (!onBoth) ShowWindow(child, (id >= IDC_KEYS && id < IDC_KEYS_END) == keys ? SW_SHOWNA : SW_HIDE);
     }
     watchKeys();
@@ -259,54 +271,31 @@ void SettingsWindow::showPage(bool keys) {
 
 void SettingsWindow::watchKeys() { keys_.watch(dialog_ && keysShown_ && front_ && !IsIconic(dialog_)); }
 
-void SettingsWindow::addToolRows() {
-    const auto pixels = [this](int x, int y, int width, int height) {
-        RECT r{x, y, x + width, y + height};
-        MapDialogRect(dialog_, &r);
-        return r;
-    };
-    const auto font = reinterpret_cast<HFONT>(SendMessageW(dialog_, WM_GETFONT, 0, 0));
-    HWND after = GetDlgItem(dialog_, IDC_TOOLS);  // the Tab order follows the order of the windows
-    const auto add = [&](const wchar_t *kind, const std::wstring &text, DWORD style, int id, RECT r) {
-        const HWND made = CreateWindowExW(0, kind, text.c_str(), WS_CHILD | WS_VISIBLE | style, r.left, r.top,
-                                          r.right - r.left, r.bottom - r.top, dialog_,
-                                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance_, nullptr);
-        if (!made) return;
-        SendMessageW(made, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
-        SetWindowPos(made, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        after = made;
-    };
-
-    // The controls under the rows were laid out as if there were none: find them before adding any.
-    std::vector<HWND> below;
-    const HWND lights = GetDlgItem(dialog_, IDC_LIGHTS);
-    for (HWND child = lights; child; child = GetWindow(child, GW_HWNDNEXT)) below.push_back(child);
-
-    int y = 47;  // in dialog units
-    for (size_t i = 0; i < allTools().size(); i++) {
-        const Tool &tool = *allTools()[i];
-        add(L"Static", tool.name, SS_NOPREFIX, toolId(i, kName), pixels(11, y + 3, 52, 9));
-        add(L"Static", L"", SS_NOPREFIX | SS_ENDELLIPSIS, toolId(i, kText), pixels(65, y + 3, 130, 9));
-        add(L"Button", L"Connect", BS_PUSHBUTTON | WS_TABSTOP, toolId(i, kButton), pixels(199, y, 54, 14));
-        y += 17;
-        if (*tool.cannotReport) {
-            add(L"Static", L"Cannot report \"" + std::wstring(tool.cannotReport) + L"\"", SS_NOPREFIX,
-                toolId(i, kCannot), pixels(65, y - 2, 188, 9));
-            y += 9;
-        }
-    }
-
-    const int down = pixels(0, y + 4 - 50, 0, 0).top;  // 50 is where "Lights" was laid out
-    for (const HWND child : below) {
-        RECT r{};
-        GetWindowRect(child, &r);
-        MapWindowPoints(nullptr, dialog_, reinterpret_cast<POINT *>(&r), 2);
-        SetWindowPos(child, nullptr, r.left, r.top + down, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-    RECT window{};
+void SettingsWindow::fitToolList() {
+    const HWND list = item(IDC_TOOLLIST);
+    RECT window{}, now{}, least{0, 0, 0, kLowestList};
     GetWindowRect(dialog_, &window);
-    SetWindowPos(dialog_, nullptr, 0, 0, window.right - window.left, window.bottom - window.top + down,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    GetWindowRect(list, &now);
+    MapDialogRect(dialog_, &least);
+    MONITORINFO monitor{sizeof monitor, {}, {}, 0};
+    GetMonitorInfoW(MonitorFromWindow(dialog_, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const LONG width = window.right - window.left, height = window.bottom - window.top, listed = now.bottom - now.top;
+    const LONG room = monitor.rcWork.bottom - monitor.rcWork.top - (height - listed);
+    const LONG wanted = std::max(least.bottom, std::min<LONG>(tools_.wantedHeight(), room)), down = wanted - listed;
+    const auto resize = [](HWND what, LONG x, LONG y) {
+        SetWindowPos(what, nullptr, 0, 0, x, y, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    if (down) {
+        for (HWND child = item(IDC_LIGHTS); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            RECT r{};
+            GetWindowRect(child, &r);
+            MapWindowPoints(nullptr, dialog_, reinterpret_cast<POINT *>(&r), 2);
+            SetWindowPos(child, nullptr, r.left, r.top + down, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        resize(dialog_, width, height + down);
+        resize(list, now.right - now.left, wanted);
+    }
+    tools_.layOut();
 }
 
 // Puts what is configured into the controls.
@@ -323,27 +312,12 @@ void SettingsWindow::fill() {
     filling_ = false;
 }
 
-void SettingsWindow::setText(int id, const std::wstring &text) {
-    const HWND control = GetDlgItem(dialog_, id);
-    std::wstring now(static_cast<size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
-    now.resize(static_cast<size_t>(GetWindowTextW(control, now.data(), static_cast<int>(now.size()))));
-    if (now != text) SetWindowTextW(control, text.c_str());  // setting it again would flicker
-}
-
 void SettingsWindow::refresh(const Snapshot &snapshot) {
     if (!dialog_) return;
     model_.readLinks(kLinksOpen);
-    setText(IDC_KEYPAD, keypad_line_text(snapshot.keypad, snapshot.restoreOwed));
-    setText(IDC_STATUS, L"Status: " + status_text(snapshot.shown, snapshot.paused));
-    for (size_t i = 0; i < allTools().size(); i++) {
-        const auto &[link, problem] = model_.links[i];
-        const auto heard = snapshot.secondsSinceHeard.find(std::string(allTools()[i]->hook->id));
-        setText(toolId(i, kText),
-                tool_row_text(link, problem,
-                              heard == snapshot.secondsSinceHeard.end() ? std::nullopt
-                                                                        : std::optional(heard->second)));
-        setText(toolId(i, kButton), link == Link::Connected ? L"Disconnect" : L"Connect");
-    }
+    setText(item(IDC_KEYPAD), keypad_line_text(snapshot.keypad, snapshot.restoreOwed));
+    setText(item(IDC_STATUS), L"Status: " + status_text(snapshot.shown, snapshot.paused));
+    if (tools_.refresh(model_.links, snapshot.secondsSinceHeard)) nameButtons(true);
     const bool connected = snapshot.keypad == Keypad::Connected;
     for (size_t i = 0; i < std::size(kRows); i++) {
         const HWND button = GetDlgItem(dialog_, IDC_TRY + static_cast<int>(i));
@@ -359,7 +333,7 @@ void SettingsWindow::refresh(const Snapshot &snapshot) {
 
 void SettingsWindow::showProblems(const std::wstring &text) {
     const HWND box = GetDlgItem(dialog_, IDC_PROBLEM);
-    setText(IDC_PROBLEM, text);
+    setText(box, text);
     const bool shown = (GetWindowLongPtrW(box, GWL_STYLE) & WS_VISIBLE) != 0;
     if (shown == !text.empty()) return;
     if (shown && GetFocus() == box) SendMessageW(dialog_, WM_NEXTDLGCTL, 0, FALSE);
@@ -427,9 +401,10 @@ void SettingsWindow::command(int id, int code) {
         changedByUser();
     } else if (id >= IDC_TRY && id < IDC_TRY + static_cast<int>(std::size(kRows))) {
         model_.engine.preview(kRows[id - IDC_TRY].first);
-    } else {
-        for (size_t i = 0; i < allTools().size(); i++)
-            if (id == toolId(i, kButton)) toggle(i);
+    } else if (id == IDC_ABOUT) {
+        showAbout(instance_, dialog_, model_.open);  // the app may have quit meanwhile, as after a message box
+    } else if (const auto tool = tools_.toolOf(id)) {
+        toggle(*tool);
     }
 }
 

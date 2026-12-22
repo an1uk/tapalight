@@ -4,9 +4,11 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <optional>
 
+#include "app/controls.h"
 #include "app/labels.h"
 #include "app/resource.h"
 #include "core/text.h"
@@ -14,8 +16,6 @@
 
 namespace tl {
 namespace {
-
-constexpr size_t kDictationBoxes = 3;  // that IDD_DICTATION has
 
 // The value and the text of each thing in a drop-down list.
 using Choices = std::vector<std::pair<std::string, std::wstring>>;
@@ -33,10 +33,18 @@ void readList(HWND list, const Choices &choices, std::string &value) {
     if (at >= 0 && at < std::ssize(choices)) value = choices[static_cast<size_t>(at)].first;
 }
 
-std::wstring textOf(HWND control) {
-    std::wstring text(static_cast<size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
-    text.resize(static_cast<size_t>(GetWindowTextW(control, text.data(), static_cast<int>(text.size()))));
-    return text;
+// Those that fit, by the name they are to be listed under.
+Choices toolsByName(bool (*fits)(const Tool &), std::wstring (*name)(const Tool &)) {
+    std::vector<std::pair<bool, std::wstring>> names;
+    std::vector<std::string> ids;
+    for (const Tool *tool : allTools())
+        if (fits(*tool)) {
+            names.emplace_back(false, name(*tool));
+            ids.emplace_back(tool->hook->id);
+        }
+    Choices choices;
+    for (const size_t i : listed_order(names)) choices.emplace_back(ids[i], names[i].second);
+    return choices;
 }
 
 bool isDown(int key) { return GetKeyState(key) < 0; }
@@ -81,8 +89,7 @@ public:
             case Detail::TwoShortcuts: shortcuts_ = {binding.value, binding.value2}; break;
             case Detail::Dictation: listDictation(); break;
             case Detail::Tool:
-                for (const Tool *tool : allTools())
-                    if (action.offers(*tool)) choices_.emplace_back(tool->hook->id, tool->app->name);
+                choices_ = toolsByName(action.offers, app_name);
                 if (binding.value.empty() && !choices_.empty()) binding.value = choices_.front().first;
                 break;
             case Detail::None: case Detail::Target: break;
@@ -99,6 +106,13 @@ public:
     }
 
 private:
+    // A shortcut that dictates to a tool, in its app or in a terminal, as it is in its box.
+    struct Place {
+        const Tool *tool;
+        bool inTerminal;
+        std::wstring text;
+    };
+
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
         if (message == WM_INITDIALOG) {
             SetWindowLongPtrW(dialog, DWLP_USER, lParam);
@@ -117,15 +131,45 @@ private:
     }
 
     void listDictation() {
+        const auto inApp = [](const Tool &tool) { return ownDictation(tool, false) != nullptr; };
+        const auto anywhere = [](const Tool &tool) { return ownDictation(tool, false) || ownDictation(tool, true); };
         choices_ = {{"attention", L"Go to the session that needs you"}, {"last", L"Go to the app used last"}};
-        for (const bool inTerminal : {false, true})
-            for (const Tool *tool : allTools()) {
-                if (!ownDictation(*tool, inTerminal)) continue;
-                if (!inTerminal) choices_.emplace_back(tool->hook->id, std::wstring(L"Go to ") + tool->app->name);
-                if (places_.size() == kDictationBoxes) continue;
-                places_.emplace_back(tool, inTerminal);
-                shortcuts_.push_back(shortcutOf(dictation_, *tool, inTerminal));
-            }
+        for (const auto &[id, name] : toolsByName(inApp, app_name)) choices_.emplace_back(id, L"Go to " + name);
+        tools_ = toolsByName(anywhere, [](const Tool &tool) { return std::wstring(tool.name); });
+        for (const auto &[id, name] : tools_)
+            for (const bool inTerminal : {false, true})
+                if (const Tool *tool = findTool(id); ownDictation(*tool, inTerminal))
+                    places_.push_back({tool, inTerminal, shown_text(shortcutOf(dictation_, *tool, inTerminal))});
+        shortcuts_.resize(shown_.size());
+    }
+
+    // Keeps what the boxes hold for the tool they are of. It is looked at when OK is pressed.
+    void keepShown() {
+        for (size_t i = 0; i < shown_.size(); i++)
+            if (shown_[i]) shown_[i]->text = textOf(item(IDC_SHORTCUT + static_cast<int>(i)));
+    }
+
+    // Puts the shortcuts and the notes of that tool in the boxes, from the first one on.
+    void showTool(std::string_view id) {
+        keepShown();
+        shown_.fill(nullptr);
+        std::wstring notes;
+        size_t used = 0;
+        for (Place &place : places_) {
+            if (place.tool->hook->id != id) continue;
+            shown_[used++] = &place;
+            const wchar_t *note = place.inTerminal ? place.tool->terminalNote : place.tool->app->dictationNote;
+            if (note) notes += (notes.empty() ? L"" : L" ") + std::wstring(note);
+        }
+        for (size_t i = 0; i < shown_.size(); i++) {
+            const int at = static_cast<int>(i);
+            const HWND name = item(IDC_SHORTCUTNAME + at), box = item(IDC_SHORTCUT + at);
+            const Place *place = shown_[i];
+            SetWindowTextW(name, place ? place->inTerminal ? L"In a terminal" : L"In its app" : L"");
+            SetWindowTextW(box, place ? place->text.c_str() : L"");
+            for (const HWND control : {name, box}) ShowWindow(control, place ? SW_SHOWNA : SW_HIDE);
+        }
+        SetWindowTextW(item(IDC_DICTATIONNOTE), notes.c_str());
     }
 
     HWND item(int id) const { return GetDlgItem(dialog_, id); }
@@ -144,18 +188,9 @@ private:
             SetWindowTextW(item(IDC_TARGET), shown_text(binding_.value).c_str());
         }
         if (action_.detail == Detail::Dictation) {
-            std::wstring notes;
-            for (size_t i = 0; i < places_.size(); i++) {
-                const auto &[tool, inTerminal] = places_[i];
-                SetWindowTextW(item(IDC_SHORTCUTNAME + static_cast<int>(i)),
-                               inTerminal ? L"Terminal" : tool->app->name);
-                const wchar_t *note = inTerminal ? tool->terminalNote : tool->app->dictationNote;
-                if (note) notes += (notes.empty() ? L"" : L" ") + std::wstring(note);
-            }
-            for (size_t i = places_.size(); i < kDictationBoxes; i++)
-                for (const int id : {IDC_SHORTCUTNAME, IDC_SHORTCUT})
-                    ShowWindow(item(id + static_cast<int>(i)), SW_HIDE);
-            SetWindowTextW(item(IDC_DICTATIONNOTE), notes.c_str());
+            const std::string first = tools_.empty() ? "" : tools_.front().first;
+            fillList(item(IDC_TOOLCHOICE), tools_, first);
+            showTool(first);
             fillList(item(IDC_WHERE), choices_, dictation_.where);
         }
         if (action_.detail == Detail::Tool) fillList(item(IDC_TOOLCHOICE), choices_, binding_.value);
@@ -169,6 +204,10 @@ private:
                                                         : shortcut_warning(utf8(textOf(item(id)))).c_str());
         } else if (code == EN_CHANGE && id == IDC_TARGET) {
             SetWindowTextW(item(IDC_DETAILPROBLEM), L"");
+        } else if (code == CBN_SELCHANGE && id == IDC_TOOLCHOICE && action_.detail == Detail::Dictation) {
+            std::string tool;
+            readList(item(id), tools_, tool);
+            showTool(tool);
         } else if (code != BN_CLICKED) {
             return;
         } else if (id == IDCANCEL) {
@@ -195,11 +234,12 @@ private:
 
     // Takes what the dialog holds, if all of it can be used.
     bool take() {
+        if (action_.detail == Detail::Dictation) return takeDictation();
         std::vector<std::string> texts;
         for (size_t i = 0; i < shortcuts_.size(); i++) {
             const int id = IDC_SHORTCUT + static_cast<int>(i);
             const std::string text = utf8(textOf(item(id)));
-            const std::wstring problem = shortcut_problem(text, action_.detail == Detail::Dictation);
+            const std::wstring problem = shortcut_problem(text, false);
             if (!problem.empty()) return refuse(id, problem);
             texts.push_back(chordText(*parseChord(text)));
         }
@@ -211,12 +251,26 @@ private:
             if (!problem.empty()) return refuse(IDC_TARGET, problem);
             binding_.value = target;
         }
-        if (action_.detail == Detail::Dictation) {
-            for (size_t i = 0; i < places_.size(); i++)
-                setShortcut(dictation_, std::string(places_[i].first->hook->id), places_[i].second, texts[i]);
-            readList(item(IDC_WHERE), choices_, dictation_.where);
-        }
         if (action_.detail == Detail::Tool) readList(item(IDC_TOOLCHOICE), choices_, binding_.value);
+        return true;
+    }
+
+    // Those of every tool, or none. One that cannot be used is shown, with its tool.
+    bool takeDictation() {
+        keepShown();
+        for (const Place &place : places_) {
+            const std::wstring problem = shortcut_problem(utf8(place.text), true);
+            if (problem.empty()) continue;
+            const auto of = std::ranges::find(tools_, place.tool->hook->id, &Choices::value_type::first);
+            SendMessageW(item(IDC_TOOLCHOICE), CB_SETCURSEL, static_cast<WPARAM>(of - tools_.begin()), 0);
+            showTool(place.tool->hook->id);
+            const auto box = std::ranges::find(shown_, &place) - shown_.begin();
+            return refuse(IDC_SHORTCUT + static_cast<int>(box), problem);
+        }
+        for (const Place &place : places_)
+            setShortcut(dictation_, std::string(place.tool->hook->id), place.inTerminal,
+                        chordText(*parseChord(utf8(place.text))));
+        readList(item(IDC_WHERE), choices_, dictation_.where);
         return true;
     }
 
@@ -271,9 +325,11 @@ private:
     const Action &action_;
     Binding &binding_;
     Dictation &dictation_;
-    std::vector<std::string> shortcuts_;                 // what the boxes start with, in their order
-    std::vector<std::pair<const Tool *, bool>> places_;  // whose they are, and whether in a terminal, to dictate
-    Choices choices_;                                    // what the drop-down list offers
+    std::vector<std::string> shortcuts_;  // what the boxes start with, in their order
+    Choices choices_;                     // what the drop-down list offers; to dictate, the one of where to go
+    Choices tools_;                       // to dictate: the tools that can be, and all of their shortcuts
+    std::vector<Place> places_;
+    std::array<Place *, 2> shown_{};      // those in the boxes now, or nullptr
     HWND dialog_ = nullptr;
     bool typing_ = false;
     ChordRecorder recorder_;

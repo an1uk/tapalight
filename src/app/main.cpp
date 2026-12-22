@@ -290,11 +290,13 @@ int run(const Options &options, HINSTANCE instance) {
     // A test copy, or one with a pretend keypad, never changes what Windows starts.
     Connections connections(options.data, !options.testData && !options.simulate);
     // With --simulate no hotkey is taken, no key sent and nothing opened.
-    Hands hands(options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine),
-                options.simulate ? simulatedGrabber(options.data) : hotkeys);
+    const auto world = [&] { return options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine); };
+    Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
     Host host{engine.get(), &hands, nullptr, told.get()};
-    Tray tray(instance, window, *engine, hands, connections, options.data, [&host] { return host.stop(); },
-              [window] { PostMessageW(window, kExit, 0, 0); });
+    Tray tray(instance, window, *engine, hands, connections, options.data,
+              // One of its own, as the other belongs to the thread of the keys.
+              [own = world()](const std::string &address) { return own->openTarget(address); },
+              [&host] { return host.stop(); }, [window] { PostMessageW(window, kExit, 0, 0); });
     host.tray = &tray;
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));
     told->window = window;

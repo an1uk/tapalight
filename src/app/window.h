@@ -12,6 +12,7 @@
 #include "app/engine.h"
 #include "app/hands.h"
 #include "app/keys_page.h"
+#include "app/tool_list.h"
 
 namespace tl {
 
@@ -19,7 +20,9 @@ namespace tl {
 // last thing the user did could not do.
 class Model {
 public:
-    Model(Engine &engine, Hands &hands, Connections &connections, std::filesystem::path data);
+    // open opens a web page, and is false if it could not.
+    Model(Engine &engine, Hands &hands, Connections &connections, std::filesystem::path data,
+          std::function<bool(const std::string &)> open);
 
     Engine &engine;
     Hands &hands;
@@ -27,6 +30,7 @@ public:
     Config config;
     std::vector<std::pair<Link, std::string>> links;  // in the order of allTools()
     std::string actionProblem;
+    const std::function<bool(const std::string &)> open;
 
     // Reads the settings files again unless that was done less than age milliseconds ago.
     void readLinks(ULONGLONG age = 0);
@@ -59,9 +63,10 @@ private:
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     INT_PTR message(UINT message, WPARAM wParam, LPARAM lParam);
     void build();
-    void addToolRows();
+    // Gives the list of tools the height it needs, or what the screen has room for.
+    void fitToolList();
     void loadIcons(UINT dpi);
-    // Tells screen readers which button is which of those that all say "Try" or "...".
+    // Tells screen readers which button is which of those that all say "Try", "Connect" or "...".
     void nameButtons(bool name);
     void showPage(bool keys);
     // Lets the keys page watch the keypad while it is in front, and only then.
@@ -74,7 +79,7 @@ private:
     void toggle(size_t tool);
     void chooseColour(size_t look);
     void drawColour(const DRAWITEMSTRUCT &item);
-    void setText(int id, const std::wstring &text);
+    HWND item(int id) const { return GetDlgItem(dialog_, id); }
     void changedByUser();
 
     HINSTANCE instance_;
@@ -82,6 +87,7 @@ private:
     std::function<void()> changed_;
     HWND dialog_ = nullptr;
     HICON icons_[2] = {};
+    ToolList tools_;
     KeysPage keys_;
     bool keysShown_ = false;  // the page
     bool front_ = false;      // this window, or a dialog of it, is the one in use

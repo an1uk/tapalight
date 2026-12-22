@@ -59,8 +59,14 @@ Assert-GuiProgram build\tapalight-hook.exe
 Invoke-Checked { windres --include-dir src\app src\app\app.rc -O coff -o build\app.res.o }
 $appSources = @('src\app', 'src\core', 'src\tools', 'src\actions' | ForEach-Object { Get-ChildItem $_ -Filter *.cpp } |
     ForEach-Object { Resolve-Path $_.FullName -Relative })
-Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe -lws2_32 -lhid -lsetupapi -lgdi32 -lcomdlg32 -lcomctl32 -ladvapi32 -lshell32 -lole32 -luuid }
+$libraries = '-lws2_32', '-lhid', '-lsetupapi', '-lgdi32', '-lcomdlg32', '-lcomctl32', '-ladvapi32', '-lshell32',
+    '-lole32', '-luuid'
+Invoke-Checked { g++ @flags -mwindows @appSources build\app.res.o -o build\Tapalight.exe @libraries }
 Assert-GuiProgram build\Tapalight.exe
+# The same with 20 tools, also for tests\e2e.py. It is never shipped.
+$manySources = @($appSources | Where-Object { $_ -ne '.\src\tools\all.cpp' }) + 'tests\many_tools.cpp'
+if ($manySources.Count -ne $appSources.Count) { throw 'src\tools\all.cpp was not found.' }
+Invoke-Checked { g++ @flags -mwindows @manySources build\app.res.o -o build\Tapalight-many.exe @libraries }
 Invoke-Checked { & build\tests.exe }
 if ($TestsOnly) { return }
 
@@ -76,7 +82,12 @@ $shipped = Get-ChildItem dist\app -Recurse -File
 Assert-NoLocalPaths $shipped
 Assert-Size "Tapalight's own files" ($shipped | Measure-Object Length -Sum).Sum 2MB
 
-Invoke-Checked { & $iscc /Qp installer\Tapalight.iss }
+# The version is kept in one place.
+$numbers = [regex]::Matches((Get-Content src\app\version.h -Raw), '#define TL_(?:MAJOR|MINOR|PATCH) (\d+)')
+if ($numbers.Count -ne 3) { throw 'src\app\version.h does not hold the version.' }
+$version = ($numbers | ForEach-Object { $_.Groups[1].Value }) -join '.'
+if ((Get-Item dist\app\Tapalight.exe).VersionInfo.ProductVersion -ne $version) { throw "The app is not $version." }
+Invoke-Checked { & $iscc /Qp "/DVersion=$version" installer\Tapalight.iss }
 $installer = Get-Item dist\TapalightSetup.exe
 Assert-NoLocalPaths $installer
 Assert-Size 'The installer' $installer.Length 4MB

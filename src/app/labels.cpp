@@ -1,11 +1,15 @@
 #include "app/labels.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <numeric>
 #include <stdexcept>
 
 #include "core/text.h"
+#include "tools/tool.h"
 
 namespace tl {
 
@@ -30,6 +34,19 @@ std::wstring status_text(Status status, bool paused) {
         case Status::Idle: break;
     }
     return L"Idle";
+}
+
+std::vector<size_t> listed_order(const std::vector<std::pair<bool, std::wstring>> &connectedAndName) {
+    std::vector<size_t> order(connectedAndName.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::ranges::stable_sort(order, [&](size_t a, size_t b) {
+        const auto &[first, name] = connectedAndName[a];
+        const auto &[second, other] = connectedAndName[b];
+        if (first != second) return first;
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, name.c_str(), -1, other.c_str(), -1, nullptr,
+                               nullptr, 0) == CSTR_LESS_THAN;
+    });
+    return order;
 }
 
 std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard) {
@@ -97,6 +114,13 @@ std::wstring menu_text(std::string_view problem) {
     }
     for (size_t at = text.find(L'&'); at != std::wstring::npos; at = text.find(L'&', at + 2)) text.insert(at, 1, L'&');
     return text;
+}
+
+std::wstring app_name(const Tool &tool) {
+    const std::wstring name = tool.app->name;
+    const bool shared = std::ranges::any_of(
+        allTools(), [&](const Tool *other) { return other != &tool && other->app && other->app->name == name; });
+    return shared ? name + L" (" + tool.name + L")" : name;
 }
 
 std::wstring action_text(const Action &action) {

@@ -16,9 +16,10 @@ public:
     static constexpr UINT kIcon = WM_APP + 10, kChanged = WM_APP + 11;
 
     // owner is a top-level window, so that it hears when Explorer has restarted. stop() restores the keypad,
-    // and is false if it could not; quit() then ends the app.
+    // and is false if it could not; quit() then ends the app. open() is the Model's.
     Tray(HINSTANCE instance, HWND owner, Engine &engine, Hands &hands, Connections &connections,
-         const std::filesystem::path &data, std::function<bool()> stop, std::function<void()> quit);
+         const std::filesystem::path &data, std::function<bool(const std::string &)> open, std::function<bool()> stop,
+         std::function<void()> quit);
     ~Tray() { close(); }
 
     // True if the message was one of the tray's. Never throws.
