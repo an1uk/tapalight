@@ -12,7 +12,7 @@ if (-not $iscc) { throw 'Inno Setup 6 was not found.' }
 
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 Invoke-Checked { dotnet test tests\Tapalight.Tests -c Release --nologo }
-Invoke-Checked { dotnet publish src\Tapalight -c Release -r win-x64 --self-contained -p:DebugType=none -o dist\app --nologo }
+Invoke-Checked { dotnet publish src\Tapalight -c Release -r win-x64 --self-contained -o dist\app --nologo }
 Invoke-Checked { g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror src\hook\hook.cpp -o dist\app\tapalight-hook.exe -lws2_32 }
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt dist\app
 
@@ -24,4 +24,21 @@ Copy-Item "$dotnet\LICENSE.txt" dist\app\licenses\dotnet-LICENSE.txt
 Copy-Item "$dotnet\ThirdPartyNotices.txt" dist\app\licenses\dotnet-ThirdPartyNotices.txt
 Copy-Item "$toolchain\LICENSE.TXT" dist\app\licenses\llvm-LICENSE.txt
 Copy-Item "$toolchain\x86_64-w64-mingw32\share\mingw32\COPYING.MinGW-w64-runtime.txt" dist\app\licenses\
+
+# Nothing shipped may carry this PC's folders (and with them the builder's user name).
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+$private = @($PSScriptRoot, $env:USERPROFILE)
+foreach ($file in Get-ChildItem dist\app -Recurse -File) {
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    $texts = @($latin1.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes),
+        [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1))
+    foreach ($path in $private) {
+        foreach ($text in $texts) {
+            if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "$($file.Name) contains the local path $path"
+            }
+        }
+    }
+}
+
 Invoke-Checked { & $iscc /Qp installer\Tapalight.iss }
