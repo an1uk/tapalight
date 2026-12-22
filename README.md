@@ -16,8 +16,9 @@ you wins.
 
 ## Status: early (0.2)
 
-0.2 is a rewrite in C++ with a settings window. It has been tested with a pretend keypad only; see
-[What is unverified](#what-is-unverified) before relying on it.
+0.2 is a rewrite in C++ with a settings window. Lighting the keys and restoring them has been confirmed on one
+real keypad; the installer has not been run. See [What is unverified](#what-is-unverified) before relying
+on it.
 
 ## Requirements
 
@@ -98,11 +99,11 @@ measured on a copy using the pretend keypad.
 
 ## What is unverified
 
-The tests use a pretend keypad and temporary settings folders. None of the following has been tried or seen:
+The tests use a pretend keypad and temporary settings folders. By hand, on one real keypad, 0.2 has been seen
+to show blue, pulsing amber and green, and then to put the owner's lighting back on quit. None of the
+following has been tried or seen:
 
-- **The keypad code of 0.2 has never run against hardware.** (The C# version 0.1.0 was seen on one real
-  keypad: blue while Claude Code worked and green when it finished.) Pulsing amber and red have not been
-  seen from either version on the hardware.
+- Red (failed), a colour you have changed, **Try**, and unplugging the keypad while it is lit.
 - The colour dialog, the tray icon, its tooltip and the first-run balloon.
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
