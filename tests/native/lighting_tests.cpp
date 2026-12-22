@@ -261,8 +261,11 @@ TEST(The_damaged_file_message_names_the_file) {
     FakePort port;
     port.records[0] = paint(port.records[0], kAttention);
     KeypadLights lights(store);
-    CHECK(damage(lights, port, kRunning).find(utf8(store.location().native())) != std::string::npos);
     CHECK(store.location() == dir.path / L"lighting2.json");
+    // Unplugging comes first, so that nothing can be saved between the deleting and the replugging.
+    CHECK(damage(lights, port, kRunning) == "Your saved lighting is damaged. Unplug the keypad, delete " +
+                                                utf8(store.location().native()) + " and " +
+                                                utf8((dir.path / L"looks.json").native()) + ", then plug it in again.");
 }
 
 TEST(Corrupt_file_with_ordinary_lighting_is_replaced) {
@@ -503,4 +506,185 @@ TEST(a_lighting_file_that_cannot_be_replaced_means_no_keypad_write) {
     CHECK(port.writes.empty());
     SetFileAttributesW((dir.path / L"lighting2.json").c_str(), FILE_ATTRIBUTE_NORMAL);
     CHECK(!fs::exists(dir.path / L"lighting2.json.tmp"));
+}
+
+// The state is lost: looks.json shows that lighting was painted, but no file says what was there.
+
+TEST(a_lighting_file_gone_while_painted_writes_nothing) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    KeypadLights lights(store);
+    lights.apply(port, kRunning);
+    fs::remove(dir.path / L"lighting2.json");
+    port.writes.clear();
+    CHECK(lights.painted());
+    CHECK_THROWS(lights.apply(port, kDone), Damaged);
+    CHECK_THROWS(lights.apply(port, std::nullopt), Damaged);
+    CHECK(port.writes.empty());
+    CHECK(!fs::exists(dir.path / L"lighting2.json"));
+}
+
+TEST(a_damaged_lighting_file_then_deleted_writes_nothing) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    KeypadLights lights(store);
+    lights.apply(port, kRunning);
+    put(dir.path / L"lighting2.json", "x");
+    port.writes.clear();
+    CHECK_THROWS(lights.apply(port, kDone), Damaged);
+    fs::remove(dir.path / L"lighting2.json");
+    CHECK_THROWS(lights.apply(port, kDone), Damaged);
+    CHECK(port.writes.empty());
+    CHECK(!fs::exists(dir.path / L"lighting2.json"));
+}
+
+TEST(damaged_looks_and_lighting_refuse_whatever_the_keys_show) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    KeypadLights lights(store);
+    lights.apply(port, kCustom);
+    put(dir.path / L"looks.json", "x");
+    put(dir.path / L"lighting2.json", "x");
+    lights.setConfiguredLooks({kOther});
+    port.writes.clear();
+    CHECK_THROWS(lights.apply(port, kOther), Damaged);
+    CHECK_THROWS(lights.apply(port, std::nullopt), Damaged);
+    CHECK(port.writes.empty());
+}
+
+TEST(a_rebuilt_looks_file_holds_every_look_still_on_the_keypad) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    KeypadLights lights(store);
+    lights.apply(port, kCustom);
+    put(dir.path / L"looks.json", "x");
+    lights.setConfiguredLooks({kOther});
+    port.writes.clear();
+    port.failAfterWrites = 0;
+    CHECK_THROWS(lights.apply(port, kOther), PortError);  // the keys still show the first colour
+    port.failAfterWrites = INT_MAX;
+    CHECK(holds(store.everWritten(), kCustom) && holds(store.everWritten(), kOther));
+    put(dir.path / L"lighting2.json", "x");
+    CHECK_THROWS(lights.apply(port, kOther), Damaged);
+    CHECK(port.writes.empty());
+}
+
+TEST(a_taken_over_painted_state_that_is_then_lost_writes_nothing) {
+    TempDir dir;
+    FakePort port;
+    put(dir.path / L"lighting.json", oldFile(true, port.records));
+    for (int i = 0; i < kLeds; i++) port.records[i] = paint(port.records[i], kRunning);
+    LightingStore store(dir.path);
+    REQUIRE(store.load().has_value());
+    fs::remove(dir.path / L"lighting2.json");
+    CHECK_THROWS(KeypadLights(store).apply(port, kDone), Damaged);
+    CHECK(port.writes.empty());
+}
+
+TEST(a_painted_0_1_0_file_wins_over_an_unpainted_new_one) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    const auto own = port.records;
+    KeypadLights lights(store);
+    lights.apply(port, kRunning);
+    lights.apply(port, std::nullopt);
+    put(dir.path / L"lighting.json", oldFile(true, own));  // 0.1.0 ran again and was killed while lit
+    for (int i = 0; i < kLeds; i++) port.records[i] = paint(own[i], kRunning);
+    CHECK(lights.painted());
+    lights.apply(port, std::nullopt);
+    CHECK(port.records == own);
+    CHECK(!fs::exists(dir.path / L"lighting.json"));
+    CHECK(!lights.painted());
+}
+
+TEST(damaged_looks_file_stays_in_place_if_it_cannot_be_replaced) {
+    TempDir dir;
+    put(dir.path / L"looks.json", "held");
+    fs::create_directories(dir.path / L"looks.json.tmp");  // the replacement cannot be written
+    LightingStore store(dir.path);
+    CHECK_THROWS(store.remember(kOther), FileError);
+    CHECK_THROWS(store.remember(kOther), FileError);
+    CHECK(get(dir.path / L"looks.json") == "held");
+    CHECK(get(dir.path / L"looks.json.damaged-1") == "held");
+    CHECK(!fs::exists(dir.path / L"looks.json.damaged-2"));  // one copy is enough
+}
+
+TEST(a_read_only_0_1_0_file_is_taken_over_and_removed) {
+    TempDir dir;
+    FakePort port;
+    const auto own = port.records;
+    put(dir.path / L"lighting.json", oldFile(true, own));
+    SetFileAttributesW((dir.path / L"lighting.json").c_str(), FILE_ATTRIBUTE_READONLY);
+    for (int i = 0; i < kLeds; i++) port.records[i] = paint(own[i], kRunning);
+    LightingStore store(dir.path);
+    KeypadLights lights(store);
+    lights.apply(port, std::nullopt);
+    CHECK(port.records == own);
+    CHECK(!fs::exists(dir.path / L"lighting.json"));
+    SetFileAttributesW((dir.path / L"lighting.json").c_str(), FILE_ATTRIBUTE_NORMAL);
+}
+
+TEST(a_0_1_0_file_that_cannot_be_deleted_allows_a_restore_but_no_painting) {
+    TempDir dir;
+    FakePort port;
+    const auto own = port.records;
+    put(dir.path / L"lighting.json", oldFile(true, own));
+    for (int i = 0; i < kLeds; i++) port.records[i] = paint(own[i], kRunning);
+    // Readable, but not deletable while this is open.
+    HANDLE held = CreateFileW((dir.path / L"lighting.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    LightingStore store(dir.path);
+    KeypadLights lights(store);
+    lights.apply(port, std::nullopt);
+    CHECK(port.records == own);
+    port.writes.clear();
+    CHECK_THROWS(lights.apply(port, kCustom), FileError);
+    lights.apply(port, std::nullopt);
+    CHECK(port.writes.empty());
+    CloseHandle(held);
+    lights.apply(port, kCustom);
+    CHECK(!fs::exists(dir.path / L"lighting.json"));
+    lights.apply(port, std::nullopt);
+    CHECK(port.records == own);
+}
+
+TEST(a_restore_that_cannot_be_recorded_is_still_owed) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;
+    const auto own = port.records;
+    KeypadLights lights(store);
+    lights.apply(port, kCustom);
+    fs::create_directories(dir.path / L"lighting2.json.tmp");  // the lighting file cannot be written
+    CHECK_THROWS(lights.apply(port, std::nullopt), FileError);
+    CHECK(port.records == own);
+    CHECK(lights.painted());
+    fs::remove(dir.path / L"lighting2.json.tmp");
+    port.writes.clear();
+    lights.apply(port, std::nullopt);
+    CHECK(port.writes.empty());
+    CHECK(!lights.painted());
+}
+
+TEST(a_first_paint_that_cannot_be_saved_writes_nothing_and_can_be_tried_again) {
+    TempDir dir;
+    LightingStore store(dir.path);
+    FakePort port;  // its third key is solid green, one of our looks
+    const auto own = port.records;
+    KeypadLights lights(store);
+    fs::create_directories(dir.path / L"lighting2.json.tmp");  // looks.json can be written, this cannot
+    CHECK_THROWS(lights.apply(port, kRunning), FileError);
+    CHECK(port.writes.empty());
+    CHECK(!lights.painted());
+    fs::remove(dir.path / L"lighting2.json.tmp");
+    lights.apply(port, kRunning);
+    CHECK(port.writes.size() == 4);
+    lights.apply(port, std::nullopt);
+    CHECK(port.records == own);
 }

@@ -163,16 +163,38 @@ std::optional<std::vector<Look>> parseLooks(const std::string &text) {
     return looks;
 }
 
-// Renames a damaged file to a name not yet taken, so that nothing it held is lost.
-void setAside(const fs::path &file) {
+// Copies a damaged file to a name not yet taken, so that replacing it loses nothing. The file itself
+// stays where it is until its replacement is complete.
+void keepCopy(const fs::path &file, const std::string &text) {
     for (int n = 1; n <= 1000; n++) {
         fs::path aside = file;
         aside += L".damaged-" + std::to_wstring(n);
-        if (MoveFileExW(file.c_str(), aside.c_str(), 0)) return;
-        if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+        HANDLE handle = CreateFileW(aside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            if (GetLastError() != ERROR_FILE_EXISTS) break;
+            if (readFile(aside) == text) return;  // kept by an earlier try
+            continue;
+        }
+        DWORD written = 0;
+        bool ok = WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+                  written == text.size() && FlushFileBuffers(handle);
+        ok = CloseHandle(handle) && ok;
+        if (ok) return;
+        DeleteFileW(aside.c_str());
+        break;
     }
     cannot("set aside", file);
 }
+
+// Best effort: what is left is noticed by requireOldFileGone().
+void removeFile(const fs::path &file) {
+    if (DeleteFileW(file.c_str())) return;
+    SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);  // it may be read-only
+    DeleteFileW(file.c_str());
+}
+
+// The look of a record that paint() made.
+Look lookOf(const Record &record) { return {record[0x10], record[0x14], record[0x15], record[0x16]}; }
 
 }  // namespace
 
@@ -180,23 +202,47 @@ LightingStore::LightingStore(fs::path folder) : folder_(std::move(folder)) {}
 
 fs::path LightingStore::location() const { return folder_ / kState; }
 
+fs::path LightingStore::looksPath() const { return folder_ / kLooks; }
+
 std::optional<Saved> LightingStore::load() {
-    const fs::path old = folder_ / kOldState;
+    std::optional<Saved> saved;
     if (const auto text = readFile(location())) {
-        auto saved = parseNew(*text);
+        saved = parseNew(*text);
         if (!saved) throw Damaged(utf8(location().native()));
-        // A takeover cut short leaves the old file behind. 0.1.0 must not find it beside our colours.
-        const auto left = readFile(old);
-        if (left && parseOld(*left) && !DeleteFileW(old.c_str())) cannot("remove", old);
+    }
+
+    const fs::path old = folder_ / kOldState;
+    const auto text = readFile(old);
+    if (!text) return saved;
+    const auto older = parseOld(*text);
+    if (!older) {  // kept
+        if (!saved) throw Damaged(utf8(old.native()));
         return saved;
     }
-    const auto text = readFile(old);
-    if (!text) return std::nullopt;
-    auto saved = parseOld(*text);
-    if (!saved) throw Damaged(utf8(old.native()));
-    save(*saved);
-    if (!DeleteFileW(old.c_str())) cannot("remove", old);
+    // Take it over if it is all there is, or if 0.1.0 has painted since our last restore. Otherwise it
+    // is left from a takeover cut short, and 0.1.0 must not find it beside our colours.
+    if (!saved || (!saved->painted && older->painted)) {
+        std::vector<Look> looks;
+        for (const auto &set : older->written)
+            for (const Record &record : set) looks.push_back(lookOf(record));
+        if (!looks.empty()) remember(looks);
+        save(*older);
+        saved = older;
+    }
+    removeFile(old);
     return saved;
+}
+
+void LightingStore::requireOldFileGone() {
+    const fs::path old = folder_ / kOldState;
+    const auto text = readFile(old);
+    if (text && parseOld(*text)) cannot("remove", old);
+}
+
+LooksFile LightingStore::looksFile() {
+    const auto text = readFile(folder_ / kLooks);
+    if (!text) return LooksFile::Missing;
+    return parseLooks(*text) ? LooksFile::Good : LooksFile::Damaged;
 }
 
 void LightingStore::save(const Saved &saved) {
@@ -223,14 +269,18 @@ std::vector<Look> LightingStore::everWritten() {
     return parseLooks(*text).value_or(defaultLooks());
 }
 
-void LightingStore::remember(Look look) {
+void LightingStore::remember(Look look) { remember(std::vector<Look>{look}); }
+
+void LightingStore::remember(const std::vector<Look> &more) {
     const fs::path file = folder_ / kLooks;
     const auto text = readFile(file);
     auto looks = text ? parseLooks(*text) : std::nullopt;
-    if (looks && std::find(looks->begin(), looks->end(), look) != looks->end()) return;
-    if (text && !looks) setAside(file);
+    const bool readable = looks.has_value();
+    if (text && !readable) keepCopy(file, *text);
     if (!looks) looks = defaultLooks();
-    add(*looks, look);
+    const size_t before = looks->size();
+    for (Look look : more) add(*looks, look);
+    if (readable && looks->size() == before) return;
     Json root = jsonArray();
     for (const Look &each : *looks) {
         const uint8_t b[4] = {each.mode, each.r, each.g, each.b};
@@ -246,7 +296,8 @@ void KeypadLights::setConfiguredLooks(std::vector<Look> looks) { configured_ = s
 bool KeypadLights::painted() {
     try {
         const auto saved = store_.load();
-        return saved && saved->painted;
+        if (saved) return saved->painted;
+        return store_.looksFile() != LooksFile::Missing;  // lit once, and what was there is lost
     } catch (const Damaged &) {
         return true;
     } catch (const FileError &) {
@@ -262,17 +313,25 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
     }
 
     std::optional<Saved> saved;
+    std::optional<std::string> untrusted;  // the lighting file that is damaged, or gone after painting
     try {
         saved = store_.load();
+        if (!saved && store_.looksFile() != LooksFile::Missing) untrusted = utf8(store_.location().native());
     } catch (const Damaged &damaged) {
+        untrusted = damaged.what();
+    }
+    if (untrusted) {
+        // A damaged looks.json leaves no telling which colours are ours, so no key can be trusted.
+        bool refuse = store_.looksFile() == LooksFile::Damaged;
         std::vector<Look> ours = store_.everWritten();
         ours.insert(ours.end(), configured_.begin(), configured_.end());
         for (const Record &record : current)
-            for (Look each : ours)
-                if (shows(record, each))
-                    throw Damaged(std::string("Your saved lighting is damaged. Delete ") + damaged.what() +
-                                  ", then unplug the keypad and plug it in again.");
+            for (Look each : ours) refuse = refuse || shows(record, each);
+        if (refuse)
+            throw Damaged("Your saved lighting is damaged. Unplug the keypad, delete " + *untrusted + " and " +
+                          utf8(store_.looksPath().native()) + ", then plug it in again.");
     }
+    if (look && saved) store_.requireOldFileGone();
 
     const bool painted = saved && saved->painted;
     if (!look && !painted) return;
@@ -296,8 +355,18 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
     }
 
     if (look) {  // all of this is on disk before the first write
-        store_.remember(*look);
-        store_.save(state);
+        std::vector<Look> looks{*look};
+        for (const auto &set : state.written)
+            for (const Record &record : set) looks.push_back(lookOf(record));
+        const bool first = store_.looksFile() == LooksFile::Missing;
+        store_.remember(looks);
+        try {
+            store_.save(state);
+        } catch (const FileError &) {
+            // Nothing has been written, so a looks.json made just now must not suggest a lost state.
+            if (first) DeleteFileW(store_.looksPath().c_str());
+            throw;
+        }
     }
 
     for (int led = 0; led < kLeds; led++) {

@@ -27,17 +27,25 @@ struct FileError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// What looks.json is: it exists from the first paint on, so it also tells a fresh install from a lost state.
+enum class LooksFile { Missing, Good, Damaged };
+
 class LightingStore {
 public:
     explicit LightingStore(std::filesystem::path folder);
 
-    // Nothing if there is no file. Takes over the file of 0.1.0. Throws Damaged or FileError.
+    // Nothing if there is no file. Takes over the file of 0.1.0, so may write. Throws Damaged or FileError.
     std::optional<Saved> load();
     void save(const Saved &saved);
     // Every look ever written, the defaults included. A damaged file gives the defaults alone.
     std::vector<Look> everWritten();
     void remember(Look look);
+    void remember(const std::vector<Look> &looks);  // in one write
+    LooksFile looksFile();
+    // Throws FileError while a readable file of 0.1.0 is still there.
+    void requireOldFileGone();
     std::filesystem::path location() const;
+    std::filesystem::path looksPath() const;
 
 private:
     std::filesystem::path folder_;
@@ -49,7 +57,8 @@ public:
 
     // The looks now configured: a key showing one is not trusted when the saved lighting is damaged.
     void setConfiguredLooks(std::vector<Look> looks);
-    // True also if the file cannot be read, since a restore may still be owed.
+    // True also if the file cannot be read or has gone missing, since a restore may still be owed.
+    // May write files.
     bool painted();
     // Nothing restores the user's own lighting.
     void apply(LedPort &port, std::optional<Look> look);
