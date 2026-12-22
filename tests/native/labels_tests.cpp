@@ -65,6 +65,48 @@ TEST(tray_tooltip_is_cut_to_127_without_splitting_a_pair) {
     CHECK(cut.back() == L'x');
 }
 
-TEST(shown_text_survives_bytes_that_are_not_utf8) {
-    CHECK(!shown_text("\xFF\xFE broken").empty());
+TEST(shown_text_takes_bytes_that_are_not_utf8_as_single_characters) {
+    CHECK(shown_text("\xE9t\xE9") == L"\u00E9t\u00E9");
+}
+
+TEST(window_problem_nothing) {
+    CHECK(window_problem_text("", std::nullopt, {}).empty());
+}
+
+TEST(window_problem_lists_each_with_its_tool) {
+    CHECK(window_problem_text("The settings could not be saved.", "No FiiO KB1 found.",
+                              {{L"Claude Code", "a.json is bad."}, {L"Codex", "b.json is bad."}}) ==
+          L"The settings could not be saved.\r\n\r\nNo FiiO KB1 found.\r\n\r\nClaude Code: a.json is bad."
+          L"\r\n\r\nCodex: b.json is bad.");
+}
+
+TEST(window_problem_says_each_thing_once) {
+    CHECK(window_problem_text("a.json is bad.", std::nullopt, {{L"Claude Code", "a.json is bad."}}) ==
+          L"Claude Code: a.json is bad.");
+    CHECK(window_problem_text("Same.", "Same.", {}) == L"Same.");
+}
+
+TEST(menu_text_doubles_ampersands) {
+    CHECK(menu_text("C:\\R&D\\x.json") == L"C:\\R&&D\\x.json");
+}
+
+TEST(menu_text_shortens_in_the_middle) {
+    const std::wstring cut = menu_text("start " + std::string(300, 'x') + " the reason");
+    CHECK(cut.size() == 80);
+    CHECK(cut.starts_with(L"start "));
+    CHECK(cut.ends_with(L" the reason"));
+    CHECK(cut.find(L'\u2026') != std::wstring::npos);
+    CHECK(menu_text(std::string(80, 'y')) == std::wstring(80, L'y'));
+}
+
+TEST(menu_text_does_not_split_a_pair) {
+    std::string long_text;
+    for (int i = 0; i < 100; i++) long_text += "\xF0\x9F\x98\x80";
+    for (const std::string &text : {long_text, "a" + long_text}) {
+        const std::wstring cut = menu_text(text);
+        for (size_t i = 0; i < cut.size(); i++) {
+            if (cut[i] >= 0xD800 && cut[i] <= 0xDBFF) CHECK(i + 1 < cut.size() && cut[i + 1] >= 0xDC00 && cut[i + 1] <= 0xDFFF);
+            if (cut[i] >= 0xDC00 && cut[i] <= 0xDFFF) CHECK(i > 0 && cut[i - 1] >= 0xD800 && cut[i - 1] <= 0xDBFF);
+        }
+    }
 }

@@ -29,8 +29,9 @@ public:
 
 private:
     NOTIFYICONDATAW data() const;
+    // Puts the icon there, or brings it up to date if it is; then the balloon, if it is still owed.
     void add();
-    void modify(UINT extra = 0);
+    void modify();
     void menu(int x, int y);
 
     HWND owner_;
@@ -41,7 +42,7 @@ private:
     HICON icon_ = nullptr;
     COLORREF colour_ = 0;
     std::wstring tip_;
-    bool closed_ = false;
+    bool added_ = false, balloon_ = false, closed_ = false;
 };
 
 }  // namespace tl

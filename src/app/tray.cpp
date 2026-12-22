@@ -71,16 +71,8 @@ Tray::Tray(HINSTANCE instance, HWND owner, Engine &engine, Connections &connecti
     colour_ = kSilver;
     icon_ = dot(colour_, GetSystemMetrics(SM_CXSMICON));
     tip_ = tray_tooltip_text(Status::Idle, false, model_.problem({}));
+    balloon_ = !std::ranges::any_of(model_.links, [](const auto &l) { return l.first == Link::Connected; });
     add();
-    const bool any = std::ranges::any_of(model_.links, [](const auto &l) { return l.first == Link::Connected; });
-    if (!any) {
-        NOTIFYICONDATAW info = data();
-        info.uFlags = NIF_INFO | NIF_SHOWTIP;
-        info.dwInfoFlags = NIIF_INFO;
-        put(info.szInfoTitle, L"Tapalight");
-        put(info.szInfo, L"Double-click this icon to connect your AI tools.");
-        Shell_NotifyIconW(NIM_MODIFY, &info);
-    }
 }
 
 NOTIFYICONDATAW Tray::data() const {
@@ -95,24 +87,30 @@ NOTIFYICONDATAW Tray::data() const {
     return icon;
 }
 
-// Fails while there is no taskbar, which then says TaskbarCreated when it comes.
+// Fails while there is no taskbar, which then says TaskbarCreated when it comes; refresh() tries too.
 void Tray::add() {
     NOTIFYICONDATAW icon = data();
-    if (!Shell_NotifyIconW(NIM_ADD, &icon)) {
-        Shell_NotifyIconW(NIM_MODIFY, &icon);  // already there
-    }
+    added_ = Shell_NotifyIconW(NIM_ADD, &icon) || Shell_NotifyIconW(NIM_MODIFY, &icon);
+    if (!added_) return;
     icon.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &icon);
+    if (!balloon_) return;
+    NOTIFYICONDATAW info = data();
+    info.uFlags = NIF_INFO | NIF_SHOWTIP;
+    info.dwInfoFlags = NIIF_INFO;
+    put(info.szInfoTitle, L"Tapalight");
+    put(info.szInfo, L"Double-click this icon to connect your AI tools.");
+    balloon_ = !Shell_NotifyIconW(NIM_MODIFY, &info);
 }
 
-void Tray::modify(UINT extra) {
+void Tray::modify() {
     NOTIFYICONDATAW icon = data();
-    icon.uFlags |= extra;
-    Shell_NotifyIconW(NIM_MODIFY, &icon);
+    if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) add();
 }
 
 void Tray::refresh() {
     if (closed_) return;
+    if (!added_) add();
     const Snapshot snapshot = model_.engine.snapshot();
     window_.refresh(snapshot);
     if (!window_.handle()) model_.readLinks(kLinksClosed);
@@ -136,7 +134,7 @@ void Tray::menu(int x, int y) {
     const auto problem = model_.problem(snapshot);
     const HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    const std::wstring status = problem ? shown_text(*problem) : status_text(snapshot.shown, snapshot.paused);
+    const std::wstring status = problem ? menu_text(*problem) : status_text(snapshot.shown, snapshot.paused);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (snapshot.paused ? MF_CHECKED : 0), kPause, L"Pause");

@@ -1,6 +1,8 @@
 #include "app/window.h"
 
 #include <commdlg.h>
+#include <initguid.h>  // so that PROPID_ACC_NAME is defined here
+#include <oleacc.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -18,6 +20,8 @@ constexpr std::pair<Status, Look Looks::*> kRows[] = {{Status::Running, &Looks::
                                                       {Status::Failed, &Looks::failed}};
 constexpr uint8_t kStatic = 0x00, kPulse = 0x02;
 constexpr ULONGLONG kLinksOpen = 3000;
+constexpr UINT_PTR kMinutesTimer = 1;
+constexpr UINT kTypingPause = 600;  // milliseconds
 
 int toolId(size_t tool, int part) { return IDC_TOOL + static_cast<int>(tool) * IDC_TOOL_SPAN + part; }
 enum ToolPart { kName, kText, kButton, kCannot };
@@ -41,7 +45,6 @@ void Model::readLinks(ULONGLONG age) {
 }
 
 std::optional<std::string> Model::problem(const Snapshot &snapshot) const {
-    if (!actionProblem.empty()) return actionProblem;
     if (snapshot.problem) return snapshot.problem;
     for (const auto &[link, text] : links)
         if (link == Link::Problem) return text;
@@ -92,7 +95,9 @@ void SettingsWindow::open() {
 }
 
 void SettingsWindow::close() {
-    if (dialog_) DestroyWindow(dialog_);
+    if (!dialog_) return;
+    commitMinutes();
+    DestroyWindow(dialog_);
 }
 
 INT_PTR CALLBACK SettingsWindow::proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -123,7 +128,15 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_DRAWITEM:
             drawColour(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
             return TRUE;
+        case WM_TIMER:
+            if (wParam == kMinutesTimer) commitMinutes();
+            return TRUE;
+        case WM_DPICHANGED:
+            loadIcons(HIWORD(wParam));
+            return FALSE;  // the dialog still has to scale itself
         case WM_DESTROY:
+            nameTryButtons(false);
+            model_.actionProblem.clear();  // it was about something done in this window
             dialog_ = nullptr;
             for (HICON &icon : icons_) {
                 if (icon) DestroyIcon(icon);
@@ -135,15 +148,38 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
     return FALSE;
 }
 
-void SettingsWindow::build() {
-    const UINT dpi = GetDpiForWindow(dialog_);
+void SettingsWindow::loadIcons(UINT dpi) {
     const std::pair<WPARAM, int> sizes[] = {{ICON_SMALL, SM_CXSMICON}, {ICON_BIG, SM_CXICON}};
     for (int i = 0; i < 2; i++) {
         const int size = GetSystemMetricsForDpi(sizes[i].second, dpi);
+        const HICON old = icons_[i];
         icons_[i] = static_cast<HICON>(
             LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
         SendMessageW(dialog_, WM_SETICON, sizes[i].first, reinterpret_cast<LPARAM>(icons_[i]));
+        if (old) DestroyIcon(old);
     }
+}
+
+void SettingsWindow::nameTryButtons(bool name) {
+    IAccPropServices *services = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_IAccPropServices,
+                                reinterpret_cast<void **>(&services))))
+        return;  // they are then all called "Try"
+    for (size_t i = 0; i < std::size(kRows); i++) {
+        const HWND button = GetDlgItem(dialog_, IDC_TRY + static_cast<int>(i));
+        const MSAAPROPID property = PROPID_ACC_NAME;
+        if (name)
+            services->SetHwndPropStr(button, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, property,
+                                     (L"Try " + status_text(kRows[i].first, false)).c_str());
+        else
+            services->ClearHwndProps(button, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &property, 1);
+    }
+    services->Release();
+}
+
+void SettingsWindow::build() {
+    loadIcons(GetDpiForWindow(dialog_));
+    nameTryButtons(true);
     addToolRows();
     SendDlgItemMessageW(dialog_, IDC_MINUTES, EM_SETLIMITTEXT, 2, 0);
     fill();
@@ -210,6 +246,7 @@ void SettingsWindow::addToolRows() {
 
 // Puts what is configured into the controls.
 void SettingsWindow::fill() {
+    KillTimer(dialog_, kMinutesTimer);  // the box is about to show what is in force
     filling_ = true;
     for (size_t i = 0; i < std::size(kRows); i++) {
         const Look &look = model_.config.looks.*kRows[i].second;
@@ -249,8 +286,28 @@ void SettingsWindow::refresh(const Snapshot &snapshot) {
         if (!connected && GetFocus() == button) SendMessageW(dialog_, WM_NEXTDLGCTL, 0, FALSE);
         if ((IsWindowEnabled(button) != FALSE) != connected) EnableWindow(button, connected);
     }
-    const auto problem = model_.problem(snapshot);
-    setText(IDC_PROBLEM, problem ? shown_text(*problem) : std::wstring());
+    std::vector<std::pair<std::wstring, std::string>> wrong;
+    for (size_t i = 0; i < allTools().size(); i++)
+        if (model_.links[i].first == Link::Problem) wrong.emplace_back(allTools()[i]->name, model_.links[i].second);
+    showProblems(window_problem_text(model_.actionProblem, snapshot.problem, wrong));
+}
+
+void SettingsWindow::showProblems(const std::wstring &text) {
+    const HWND box = GetDlgItem(dialog_, IDC_PROBLEM);
+    setText(IDC_PROBLEM, text);
+    const bool shown = (GetWindowLongPtrW(box, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (shown == !text.empty()) return;
+    if (shown && GetFocus() == box) SendMessageW(dialog_, WM_NEXTDLGCTL, 0, FALSE);
+    ShowWindow(box, shown ? SW_HIDE : SW_SHOWNA);
+}
+
+void SettingsWindow::commitMinutes() {
+    KillTimer(dialog_, kMinutesTimer);
+    const int minutes = minutesTyped(dialog_, model_.config.clearMinutes);
+    if (minutes == model_.config.clearMinutes) return;
+    model_.config.clearMinutes = minutes;
+    model_.configChanged();
+    changedByUser();
 }
 
 void SettingsWindow::changedByUser() {
@@ -263,12 +320,9 @@ void SettingsWindow::command(int id, int code) {
     if (id == IDC_MINUTES) {
         if (filling_) return;
         if (code == EN_CHANGE) {
-            const int minutes = minutesTyped(dialog_, config.clearMinutes);
-            if (minutes == config.clearMinutes) return;
-            config.clearMinutes = minutes;
-            model_.configChanged();
-            changedByUser();
+            SetTimer(dialog_, kMinutesTimer, kTypingPause, nullptr);  // "1" may be on its way to "15"
         } else if (code == EN_KILLFOCUS) {
+            commitMinutes();
             fill();  // an empty or out-of-range box shows what is in force
         }
         return;
@@ -278,8 +332,10 @@ void SettingsWindow::command(int id, int code) {
     // Enter on a checkbox or a colour arrives as IDOK: press what has the focus.
     if (id == IDOK) {
         const HWND focus = GetFocus();
-        if (GetDlgCtrlID(focus) == IDC_MINUTES)
+        if (GetDlgCtrlID(focus) == IDC_MINUTES) {
+            commitMinutes();
             fill();
+        }
         else if (focus && IsChild(dialog_, focus))
             SendMessageW(focus, BM_CLICK, 0, 0);
         return;

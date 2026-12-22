@@ -2,6 +2,7 @@
 // check), and for testing --simulate (no keypad) and --port N. TAPALIGHT_DATA moves the data folder and
 // makes this a test copy, with its own instance and pipe names, that never changes what Windows starts.
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -175,21 +176,25 @@ int disconnectAll(const Options &options) {
     return 1;
 }
 
-struct Host {
-    Engine *engine;
-    Tray *tray;
-};
-
 // The engine reports changes before there is a window to tell, and faster than one need be told.
 struct Told {
     std::atomic<HWND> window = nullptr;
     std::atomic<bool> pending = false;
 };
 
+struct Host {
+    Engine *engine;
+    Tray *tray;
+    Told *told;
+};
+
 // A top-level window that is never shown: only such a window hears of sleep, sign-out and shutdown.
 LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     auto *host = reinterpret_cast<Host *>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (host) {
+        // Cleared here, where every message loop brings it (a message box, a menu and a drag have their
+        // own), and before the change is read, so that one made meanwhile is told again.
+        if (message == Tray::kChanged) host->told->pending = false;
         if (host->tray->message(message, wParam, lParam)) return 0;
         Engine *engine = host->engine;
         switch (message) {
@@ -244,10 +249,11 @@ int run(const Options &options, HINSTANCE instance) {
     const HWND window = CreateWindowExW(0, kind.lpszClassName, L"Tapalight", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
                                         nullptr, instance, nullptr);
     if (!window) return 1;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the window names its controls through COM
     // A test copy, or one with a pretend keypad, never changes what Windows starts.
     Connections connections(options.data, !options.testData && !options.simulate);
     Tray tray(instance, window, *engine, connections, options.data, [window] { PostMessageW(window, kExit, 0, 0); });
-    Host host{engine.get(), &tray};
+    Host host{engine.get(), &tray, told.get()};
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));
     told->window = window;
     engine->start();
@@ -267,8 +273,6 @@ int run(const Options &options, HINSTANCE instance) {
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-        // Cleared before the message is handled, so that a change made meanwhile is told again.
-        if (message.message == Tray::kChanged) told->pending = false;
         if (const HWND dialog = tray.dialog(); dialog && IsDialogMessageW(dialog, &message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);

@@ -123,14 +123,148 @@ class App:
         return any(r[0x10] == look[0] and r[0x14:0x17].hex().upper() == look[1] for r in records)
 
 
+# The settings window, driven only by messages to the test copy's own windows, found by its process id.
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.SendMessageW.restype = ctypes.c_ssize_t
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.GetDlgItem.restype = wintypes.HWND
+user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
+STATUS, MINUTES, PROBLEM, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = 102, 106, 109, 140, 201, 202, 206
+
+
+def windows(pid, name):
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(window, _):
+        owner, kind = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        user32.GetClassNameW(window, kind, 64)
+        if owner.value == pid and kind.value == name:
+            found.append(window)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+class Window:
+    def __init__(self, process):
+        self.pid = process.pid
+        check(within(10, lambda: windows(self.pid, "Tapalight.Events")), "a copy for the window runs")
+        time.sleep(0.5)
+
+    def dialogs(self):
+        """The settings window (it has the status line) and any message box."""
+        found = [w for w in windows(self.pid, "#32770") if user32.IsWindowVisible(w)]
+        ours = [w for w in found if user32.GetDlgItem(w, STATUS)]
+        return ours, [w for w in found if w not in ours]
+
+    def open(self):
+        user32.PostMessageW(windows(self.pid, "Tapalight.Events")[0], TRAY, 0, 0x203 | 1 << 16)  # double-click
+        check(within(5, lambda: self.dialogs()[0]), "the settings window opens")
+        self.dialog = self.dialogs()[0][0]
+        time.sleep(0.3)
+
+    def close(self):
+        user32.PostMessageW(self.dialog, WM_CLOSE, 0, 0)
+        check(within(5, lambda: not self.dialogs()[0]), "the settings window closes")
+
+    def item(self, ident):
+        return user32.GetDlgItem(self.dialog, ident)
+
+    def text(self, ident):
+        buffer = ctypes.create_unicode_buffer(8192)
+        user32.SendMessageW(self.item(ident), WM_GETTEXT, 8192, ctypes.addressof(buffer))
+        return buffer.value
+
+    def type(self, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(self.item(ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def click(self, ident):
+        user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+
+def minutes(app):
+    try:
+        with open(os.path.join(app.data, "config.json"), encoding="utf-8") as f:
+            return json.load(f)["ClearMinutes"]
+    except (OSError, ValueError):
+        return None
+
+
+def window_tests(app, started):
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+
+    # A message box runs a loop of its own; the window must still be kept up to date afterwards.
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: window.text(STATUS) == "Status: Working"), "the window shows Working")
+    window.click(CLAUDE_BUTTON)
+    check(within(5, lambda: window.dialogs()[1]), "connecting shows the note")
+    time.sleep(2.5)
+    user32.PostMessageW(window.dialogs()[1][0], WM_CLOSE, 0, 0)
+    check(within(5, lambda: not window.dialogs()[1]), "the note closes")
+    app.send("Stop")
+    check(within(5, lambda: window.text(STATUS) == "Status: Finished"),
+          "after a note that stayed up, the window still follows: Finished")
+
+    # Typed minutes are stored after a pause, not at each key, and on closing.
+    window.type(MINUTES, "1")
+    time.sleep(0.2)
+    window.type(MINUTES, "15")
+    time.sleep(0.2)
+    check(minutes(app) is None, "minutes are not stored while they are being typed")
+    check(within(3, lambda: minutes(app) == 15), "and are stored after a pause")
+    window.type(MINUTES, "7")
+    window.close()
+    check(within(3, lambda: minutes(app) == 7), "closing stores what was just typed")
+
+    # What the user just tried and could not do is shown until the window closes.
+    config = os.path.join(app.data, "config.json")
+    os.remove(config)
+    os.mkdir(config)  # it cannot be written over now
+    window.open()
+    window.click(PULSE)
+    check(within(8, lambda: "could not be saved" in window.text(PROBLEM)), "a setting that cannot be saved is reported")
+    window.close()
+    window.open()
+    check("could not be saved" not in window.text(PROBLEM), "and the report is gone once the window was closed")
+    window.close()
+    os.rmdir(config)
+
+    # Every tool's problem can be read in full, named.
+    for folder, name in ((app.claude, "settings.json"), (app.codex, "hooks.json")):
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write("not json tapalight-hook")
+    window.open()
+    shown = window.text(PROBLEM)
+    check("Claude Code: " in shown and "Codex: " in shown and shown.count("strict JSON") == 2
+          and "settings.json" in shown and "hooks.json" in shown, "both tools' problems are listed, each named")
+    window.click(CODEX_BUTTON)
+    time.sleep(0.5)
+    check(window.text(PROBLEM).count("hooks.json") == 1 and not window.dialogs()[1],
+          "a connect that fails lists the same problem once")
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the window")
+
+
 def main(exe):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
     with tempfile.TemporaryDirectory(prefix="tapalight-e2e-") as root:
         app = App(exe, root)
         started = []
+        os.mkdir(os.path.join(root, "window"))
         try:
             run_tests(app, started)
+            window_tests(App(exe, os.path.join(root, "window")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

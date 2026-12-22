@@ -1,5 +1,6 @@
 #include "app/labels.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -12,7 +13,9 @@ std::wstring shown_text(std::string_view text) {
         return wide(text);
     } catch (const std::invalid_argument &) {
         // Only what Windows or the library said can be anything else; its plain letters still read.
-        return std::wstring(text.begin(), text.end());
+        std::wstring plain;
+        for (const char c : text) plain += static_cast<wchar_t>(static_cast<unsigned char>(c));
+        return plain;
     }
 }
 
@@ -60,6 +63,36 @@ std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<s
         const bool splits = text[kMost - 1] >= 0xD800 && text[kMost - 1] <= 0xDBFF;
         text.resize(splits ? kMost - 1 : kMost);
     }
+    return text;
+}
+
+std::wstring window_problem_text(const std::string &action, const std::optional<std::string> &engine,
+                                 const std::vector<std::pair<std::wstring, std::string>> &tools) {
+    const auto ofATool = [&](const std::string &message) {
+        return std::ranges::any_of(tools, [&](const auto &tool) { return tool.second == message; });
+    };
+    std::wstring all;
+    const auto add = [&all](const std::wstring &line) {
+        if (!all.empty()) all += L"\r\n\r\n";
+        all += line;
+    };
+    if (!action.empty() && !ofATool(action)) add(shown_text(action));
+    if (engine && *engine != action && !ofATool(*engine)) add(shown_text(*engine));
+    for (const auto &[name, message] : tools) add(name + L": " + shown_text(message));
+    return all;
+}
+
+std::wstring menu_text(std::string_view problem) {
+    constexpr size_t kMost = 80, kHead = 30;
+    std::wstring text = shown_text(problem);
+    if (text.size() > kMost) {
+        // The start says which file and the end what is wrong with it, so the middle goes.
+        size_t head = kHead, tail = text.size() - (kMost - kHead - 1);
+        if (text[head - 1] >= 0xD800 && text[head - 1] <= 0xDBFF) head--;
+        if (text[tail] >= 0xDC00 && text[tail] <= 0xDFFF) tail++;
+        text = text.substr(0, head) + L'\u2026' + text.substr(tail);
+    }
+    for (size_t at = text.find(L'&'); at != std::wstring::npos; at = text.find(L'&', at + 2)) text.insert(at, 1, L'&');
     return text;
 }
 

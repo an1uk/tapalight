@@ -27,7 +27,7 @@ public:
 
     // Reads the settings files again unless that was done less than age milliseconds ago.
     void readLinks(ULONGLONG age = 0);
-    // What the window and the tooltip report: what was just tried, else the engine's, else a tool's.
+    // What the tray reports: the engine's problem, else a tool's. The window shows actionProblem too.
     std::optional<std::string> problem(const Snapshot &snapshot) const;
     // Applies config and stores it. A failure becomes actionProblem.
     void configChanged();
@@ -55,6 +55,12 @@ private:
     INT_PTR message(UINT message, WPARAM wParam, LPARAM lParam);
     void build();
     void addToolRows();
+    void loadIcons(UINT dpi);
+    // Tells screen readers which Try button is which; on the screen each says only "Try".
+    void nameTryButtons(bool name);
+    void showProblems(const std::wstring &text);
+    // Takes what is typed in the minutes box, if it is a number and a new one.
+    void commitMinutes();
     void fill();
     void command(int id, int code);
     void toggle(size_t tool);

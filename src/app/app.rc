@@ -30,8 +30,8 @@ BEGIN
     EDITTEXT IDC_MINUTES, 89, 116, 20, 13, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT "minutes", IDC_MINUTESLABEL, 113, 118, 36, 9
     PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 115, 54, 14
-    // Wraps inside a long path too, as an edit control would.
-    CONTROL "", IDC_PROBLEM, "Static", SS_LEFT | SS_NOPREFIX | SS_EDITCONTROL, 7, 134, 246, 36
+    // Everything that is wrong, scrollable; hidden while nothing is.
+    EDITTEXT IDC_PROBLEM, 7, 134, 246, 36, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
     AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 177, 110, 10
     PUSHBUTTON "Close", IDCANCEL, 199, 175, 54, 14
 END
