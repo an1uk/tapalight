@@ -18,7 +18,9 @@
   <!-- This debugging helper is not MIT (it carries the .NET Library licence) and Tapalight does not need it. -->
   <Target Name="LeaveOutNonMitFiles" AfterTargets="ResolveRuntimePackAssets">
     <ItemGroup>
-      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="$([System.String]::new('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native'))" />
+      <_NonMit Include="@(RuntimePackAsset)" Condition="$([System.String]::new('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native'))" />
+      <RuntimePackAsset Remove="@(_NonMit)" />
+      <ReferenceCopyLocalPaths Remove="@(_NonMit)" />
     </ItemGroup>
   </Target>
 </Project>
