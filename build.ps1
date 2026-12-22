@@ -17,11 +17,20 @@ Invoke-Checked { g++ -std=c++20 -Os -s -static -municode -mwindows -Wall -Werror
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt dist\app
 
 # The full licence texts of what the installer redistributes, taken from the tools that supplied it.
-$dotnet = Split-Path (Get-Command dotnet).Source
 $toolchain = Split-Path (Split-Path (Get-Command g++).Source)
 New-Item -ItemType Directory dist\app\licenses | Out-Null
-Copy-Item "$dotnet\LICENSE.txt" dist\app\licenses\dotnet-LICENSE.txt
-Copy-Item "$dotnet\ThirdPartyNotices.txt" dist\app\licenses\dotnet-ThirdPartyNotices.txt
+# .NET's MIT texts come from the runtime packages that supplied the files (the SDK folder has other terms).
+$packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$env:USERPROFILE\.nuget\packages" }
+$frameworks = (Get-Content dist\app\Tapalight.runtimeconfig.json -Raw | ConvertFrom-Json).runtimeOptions.includedFrameworks
+foreach ($framework in $frameworks) {
+    $name = $framework.name.ToLowerInvariant()
+    $pack = "$packages\$name.runtime.win-x64\$($framework.version)"
+    $licence = Get-ChildItem $pack -File | Where-Object Name -in 'LICENSE', 'LICENSE.TXT' | Select-Object -First 1
+    if (-not $licence -or -not (Select-String -Path $licence.FullName -Pattern 'MIT License' -Quiet)) { throw "No MIT licence in $pack" }
+    Copy-Item $licence.FullName "dist\app\licenses\$name-LICENSE.txt"
+    if (Test-Path "$pack\THIRD-PARTY-NOTICES.TXT") { Copy-Item "$pack\THIRD-PARTY-NOTICES.TXT" "dist\app\licenses\$name-THIRD-PARTY-NOTICES.txt" }
+}
+if (Get-ChildItem dist\app -Recurse -Filter 'Microsoft.DiaSymReader.Native*') { throw 'A file under the .NET Library licence is being shipped.' }
 Copy-Item "$toolchain\LICENSE.TXT" dist\app\licenses\llvm-LICENSE.txt
 Copy-Item "$toolchain\x86_64-w64-mingw32\share\mingw32\COPYING.MinGW-w64-runtime.txt" dist\app\licenses\
 
