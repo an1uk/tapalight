@@ -40,7 +40,8 @@ constexpr AiApp kApp{
     .dictation = "RightCtrl",
     .listening = Listening::Held,
     .realKeyOnly = true,  // seen on 2026-12-23
-    .dictationNote = L"Turn on \"Dictate anywhere\" in Claude's desktop settings.",
+    .dictationNote = L"In Claude, open Settings, Desktop app, Quick write and turn on \"Dictate anywhere\". Hold the "
+                     L"key while you speak.",
     .waitingLink = "claude://code/needs-input",
     .newLink = "claude://code/new",
 };

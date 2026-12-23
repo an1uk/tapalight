@@ -84,6 +84,9 @@ TEST(An_app_that_hears_only_real_keys_has_a_shortcut_that_is_held_and_the_keypad
         CHECK(keypadKey(*parseChord(tool->app->dictation), [](uint16_t key) { return simulatedScanCode(false, key); }));
     }
     CHECK(found == 1);
+    CHECK(findTool("claude")->app->dictationNote ==
+          std::wstring(L"In Claude, open Settings, Desktop app, Quick write and turn on \"Dictate anywhere\". Hold the "
+                       L"key while you speak."));
 }
 
 TEST(Programs_are_found_by_their_name) {

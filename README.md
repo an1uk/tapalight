@@ -19,12 +19,13 @@ you wins.
 
 ## Status: early (0.3)
 
-0.3 adds [actions for the keys and dial](#keys-and-dial). **The actions themselves have been tested only with a
-pretend keypad so far**, and none is on until you choose it. What they rest on was checked on the left key of one
-real keypad: it accepts a temporary key without saving it, a tap and a hold can be told apart, and unplugging the
-keypad brings the key's own function back. Lighting the keys and restoring them was confirmed on the same keypad
-with 0.2, whose installer also passed a silent install, upgrade and uninstall trial on one PC. See
-[What is unverified](#what-is-unverified) before relying on it.
+0.3 adds [actions for the keys and dial](#keys-and-dial). **0.3.2's way of sending them has been tested only
+with a pretend keypad so far**, and none is on until you choose it. What they rest on was checked by hand on
+two keys of one real keypad: it accepts a temporary key without saving it, a tap and a hold can be told apart,
+unplugging the keypad brings the key's own function back, and Claude dictates while the keypad itself holds
+Right Ctrl. Lighting the keys and restoring them was confirmed on the same keypad with 0.2, whose installer
+also passed a silent install, upgrade and uninstall trial on one PC. See [What is
+unverified](#what-is-unverified) before relying on it.
 
 ## Requirements
 
@@ -49,7 +50,7 @@ removes the .NET files the old version left, and keeps your connections.
 **Upgrading from 0.2.0:** run the new installer. Your lights, connections and settings stay as they are, and
 every key keeps its own function until you choose an action for it.
 
-**Upgrading from 0.3.0:** run the new installer. The actions and dictation shortcuts you chose are kept.
+**Upgrading from 0.3.0 or 0.3.1:** run the new installer. The actions and dictation shortcuts you chose are kept.
 
 **Going back to 0.1.0 is not supported.** If you must, uninstall Tapalight and replug the keypad first.
 
@@ -101,16 +102,28 @@ The other choices:
 - **Nothing**, or **Keep its own function**, which every control does at first.
 
 **Bring back my own keys** undoes it all. While this page is in front, a key that has an action is shown in the
-list and its action is not done, so you can find out which is which. A control that the keypad handles by itself,
-such as a dial that already does the volume, works as always and is not shown.
+list and its action is not done, so you can find out which is which. One that the keypad sends by itself, such as copy
+or the volume, works as always and is not shown.
 
 ### How it works
 
-While Tapalight runs, a control with an action sends a key that hardly any keyboard has, F19 to F24, and
-Tapalight does the action when it arrives. **Nothing is saved to the keypad.** Your own keys are put back when
-you quit, sign out or put the PC to sleep, and unplugging the keypad should too (seen for the left key). If a control
-already does the action by itself, such as a dial that already sends volume, it is left alone.
+While Tapalight runs, it lends the keypad other keys. **Nothing is saved to the keypad.** Your own keys are put back
+when you quit, sign out or put the PC to sleep, and unplugging the keypad should too (seen for the left key).
 
+| Sent by | Actions |
+|---|---|
+| The keypad, as a real key | Media, volume and tracks; copy, paste, undo, redo, screenshot, Enter, tabs; show the desktop, Windows' own dictation; your own shortcuts; dictation while Claude or a terminal is in front |
+| Tapalight | Stop, scroll, zoom, dictation in Codex, going to a session or an app, opening, locking, the lights |
+
+- **A key that the keypad sends repeats while you hold it**, as on any keyboard. Hold *Paste* and it pastes again and
+  again.
+- For what Tapalight does, the control sends a key that hardly any keyboard has, F19 to F24, and Tapalight does the
+  action when it arrives.
+- If a control already sends the right key by itself, such as a dial that already does the volume, it is left alone.
+- The keypad knows positions on a keyboard, not letters. Tapalight looks them up in the keyboard layout you are using,
+  and again when you change it.
+- The keypad can send only one key together with Ctrl, Shift, Alt and Win. Tapalight sends a shortcut with more, or
+  with F13 to F18.
 - F19 to F24 are taken from *every* keyboard while they are in use. If another program has one of them, the
   window says so and the other controls keep working.
 - **Quit Tapalight before using a keypad configurator.** Saving there while Tapalight runs could make the
@@ -122,17 +135,24 @@ already does the action by itself, such as a dial that already sends volume, it 
 Hold the key, speak, let go. Tapalight uses the AI app's own dictation, leaves the text in the message box for
 you to read and send, and never presses Enter. Each app has to be ready for it:
 
-| App | What to set up | What Tapalight sends |
+| App | What to set up | What is sent |
 |---|---|---|
-| Claude desktop | Turn on **Dictate anywhere** in its settings | Right Ctrl, held |
-| Codex | Nothing, unless you changed its dictation shortcut | Ctrl+Shift+D, once to start and once to stop |
-| Claude Code in a terminal | Turn on `/voice` | Space, held |
+| Claude desktop | In Claude, open **Settings**, **Desktop app**, **Quick write** and turn on **Dictate anywhere** | Right Ctrl, held, by the keypad |
+| Codex | Nothing, unless you changed its dictation shortcut | Ctrl+Shift+D, once to start and once to stop, by Tapalight |
+| Claude Code in a terminal | Turn on `/voice` | Space, held, by the keypad |
+
+**Why the keypad sends Claude's key itself:** Claude ignores a key press that a program makes. On 2026-12-23, with one
+real keypad, words appeared in Claude while the keypad sent Right Ctrl, and nothing happened when a program did. So
+the control has Right Ctrl only while Claude is in front. **Going to Claude therefore takes one press, and dictating
+the next**, which you hold. The shortcut for Claude must be one that the keypad can send; the settings refuse any
+other.
 
 If you use other shortcuts in those apps, set the same ones with the **...** button beside the action: choose the
 AI tool there, and its shortcuts and notes are shown. **OK** stores what you changed for every tool, and **Cancel**
 none of it. Do not give Codex's system-wide dictation the same key as Claude's. If no AI app or terminal is in
 front, Tapalight first goes to the one chosen there: the session that needs you, the app used last, Claude or
-Codex. A held key is let go after 5 minutes at most, and when you press another key that has an action.
+Codex. What Tapalight itself holds down or has started ends after 5 minutes at most, and when you press another key
+whose action it does.
 
 If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
 come back to Codex within a minute. After that, look whether it is still listening.
@@ -155,8 +175,9 @@ You can give the keypad the same keys for good with the SayoDevice configurator:
 | Dial turned left | F23 |
 | Dial turned right | F24 |
 
-Set only the controls you want actions for. Tapalight sees that they already send the right key and writes
-nothing to them. They then do nothing useful while Tapalight is closed.
+Set only the controls you want actions for. Tapalight sees that they already send the right key, does each action
+itself and writes nothing to them. The one exception is dictation: while Claude is in front it still has to lend the
+control Claude's key. They then do nothing useful while Tapalight is closed.
 
 ## What it changes
 
@@ -170,20 +191,21 @@ nothing to them. They then do nothing useful while Tapalight is closed.
 - **Its own files:** your choices (with any shortcut, file or address you gave an action), connections and a copy
   of your lighting and keys, in `%LOCALAPPDATA%\Tapalight`.
 - **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It asks
-  Windows for F19 to F24 only and sees no other typing. The hook passes on event names, tool
+  Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
+  which keyboard layouts there are and whether a key it lent is down. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
   which the link to that session needs.
 
 ## Size
 
-Measured on one Windows 11 PC, with 0.3.1 (the hook's time with 0.2.0):
+Measured on one Windows 11 PC, with 0.3.2 (the hook's time with 0.2.0):
 
 | | |
 |---|---|
 | Installer | 2.3 MB |
-| Tapalight's installed files (programs and licences) | 0.90 MB |
+| Tapalight's installed files (programs and licences) | 0.94 MB |
 | Private memory, idle, settings window never opened | about 2.2 MB |
-| Private memory after the window has been closed | about 3.0 MB |
+| Private memory after the window has been closed | about 2.9 MB |
 | Hook program, one run | about 11 ms |
 
 The install folder is larger than Tapalight's own files because it also holds the uninstaller. Memory was
@@ -198,7 +220,11 @@ measured on a copy using the pretend keypad.
 - If another program saves Claude's or Codex's settings file within a couple of milliseconds of your
   **Connect** or **Disconnect**, that save can be overwritten. The `.bak` file made at that moment holds the
   content from before it.
-- Windows ignores keys sent to a program that runs as administrator, so actions do nothing there.
+- Windows ignores keys that Tapalight sends to a program that runs as administrator, so those actions do nothing
+  there.
+- If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
+  does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
+- A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
 - **Open an AI app** can start Claude and Codex only as they are packaged today; if the app is already open, it is
   brought to the front.
 - On a 1080-pixel-high screen the settings window should fit above the taskbar at up to 200 % scale (calculated, and
@@ -211,15 +237,17 @@ measured on a copy using the pretend keypad.
 The tests use a pretend keypad and temporary settings folders. By hand, on one real keypad, 0.2 has been seen
 to show blue, pulsing amber and green, and then to put the owner's lighting back on quit. On the left key of the
 same keypad a separate test, not Tapalight itself, has seen that it accepts F21 without saving it, that a tap and a
-hold can be told apart, and that unplugging the keypad brings the owner's own key back. None of the following has
-been tried or seen.
+hold can be told apart, and that unplugging the keypad brings the owner's own key back. On 2026-12-23 another such
+test gave the middle key Right Ctrl, unsaved: Claude listened while it was held and the words appeared. With Right
+Ctrl from a program nothing happened. None of the following has been tried or seen.
 
 Keys and dial, new in 0.3:
 
-- Any action on a real keypad, and a temporary key on any control but the left key.
+- The actions of 0.3.2 on a real keypad: Tapalight itself lending it Right Ctrl, media keys and shortcuts, and how
+  soon it does so when Claude comes to the front. A temporary key on any control but the left and middle ones.
 - That F19 to F24 reach Tapalight itself, and that other programs accept the keys it sends.
-- Dictation in Claude, Codex or a terminal, and that the message box has the focus after going to a session.
-  Codex's shortcut was read from the installed app and is not documented.
+- Dictation in Codex or a terminal, in Claude through Tapalight itself, and that the message box has the focus
+  after going to a session. Codex's shortcut was read from the installed app and is not documented.
 - The links to sessions. The one for a Claude session that needs you is not documented; without a working link
   Tapalight brings the app to the front.
 - Unplugging the keypad while a key is held, and sleep, sign-out and quit with a real keypad.
@@ -235,7 +263,7 @@ The lights and the program, not tried with 0.2 either:
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
 - The installer's windows and error prompts (it was trialled silently), and its refusal to install or uninstall
-  while Tapalight is still running. 0.3.0 has been installed on one PC; the upgrade from it to 0.3.1 and uninstalling
+  while Tapalight is still running. 0.3.1 has been installed on one PC; the upgrade from it to 0.3.2 and uninstalling
   0.3 have not been tried.
 - Codex hooks on a real Codex, including whether it keeps trusting them after an upgrade.
 - Failed turns and terminal (CLI) sessions of Claude Code.
