@@ -81,9 +81,8 @@ bool sameFirstLayer(const Record &a, const Record &b) { return std::equal(&a[0x1
 // What the control is to hold: the user's own record if that does by itself what is wished. A neutral key that the
 // user has set stays too, as Tapalight then does the rest, unless that would not be heard.
 Record wantedRecord(int key, const KeyWish &wish, const Record &own) {
-    const bool media = wish.media && sends(own, {kMediaMode, *wish.media});
     const bool enough =
-        wish.keys.empty() || media || sends(own, wish.now) || (sends(own, neutralKey(key)) && !wish.realOnly);
+        wish.keys.empty() || sends(own, wish.now) || (sends(own, neutralKey(key)) && !wish.realOnly);
     return enough ? own : lending(wish.now, own);
 }
 
@@ -106,8 +105,7 @@ bool KeypadKeys::owed() {
     }
 }
 
-unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wished, bool everything) {
-    KeyWishes wishes = wished;
+unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everything) {
     const auto text = readFile(file_);
     const auto saved = text ? parseKeys(*text) : std::nullopt;
     const bool damaged = text && !saved;
@@ -133,10 +131,6 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wished, bool everythi
         keepCopy(file_, *text);
     }
     const std::array<Record, kKeys> originals = assigned ? saved->originals : current;
-
-    for (int key = 0; key < kKeys; key++)
-        if (const auto media = wishes[key].media; media && sends(originals[key], {kMediaMode, *media}))
-            wishes[key].keys = {wishes[key].now = {kMediaMode, *media}};
 
     std::array<std::optional<Record>, kKeys> wanted;
     Lent lent;             // what is to be known as ours from now on

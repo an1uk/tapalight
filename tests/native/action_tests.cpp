@@ -77,22 +77,6 @@ TEST(The_suggested_actions_exist) {
     CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
 }
 
-TEST(Media_codes_are_the_keypads) {
-    const auto is = [](const char *id, Kind kind, std::optional<uint8_t> first, std::optional<uint8_t> second) {
-        const Action &action = findAction(id, kind);
-        return action.id == id && action.media[0] == first && action.media[1] == second;
-    };
-    CHECK(is("media-play", Kind::Key, 12, {}));
-    CHECK(is("media-next", Kind::Key, 15, {}));
-    CHECK(is("media-previous", Kind::Key, 14, {}));
-    CHECK(is("media-mute", Kind::Key, 8, {}));
-    CHECK(is("volume", Kind::Turn, 11, 10));
-    CHECK(is("tracks", Kind::Turn, 14, 15));
-    int withMedia = 0;
-    for (const Action *action : allActions()) withMedia += action->media[0] || action->media[1];
-    CHECK(withMedia == 6);
-}
-
 TEST(Details_and_warnings) {
     CHECK(findAction("shortcut", Kind::Key).detail == Detail::Shortcut);
     CHECK(findAction("shortcuts", Kind::Turn).detail == Detail::TwoShortcuts);
@@ -206,31 +190,6 @@ TEST(What_could_not_be_opened_is_a_problem_that_names_nothing) {
     r.binding.value = "notepad";
     CHECK(r.pressed("open") == Log{"open C:\\secret.txt", "open C:\\secret.txt"});  // the two above
     CHECK(r.memory.problem);
-}
-
-TEST(What_each_control_asks_of_the_keypad) {
-    CHECK(wishesFor({})[0].keys.empty());
-    Keys keys = suggestedKeys();
-    const auto at = [](const KeyWishes &all, Control c) { return all[static_cast<int>(c)]; };
-    KeyWishes wishes = wishesFor(keys);
-    const auto takes = [&](Control c) { return !at(wishes, c).keys.empty(); };
-    for (const Control c : {Control::Left, Control::Middle, Control::Right})
-        CHECK(takes(c) && !at(wishes, c).media);
-    CHECK(takes(Control::Press) && at(wishes, Control::Press).media == 8);
-    CHECK(takes(Control::TurnLeft) && at(wishes, Control::TurnLeft).media == 11);
-    CHECK(takes(Control::TurnRight) && at(wishes, Control::TurnRight).media == 10);
-    keys.left.action = "from-a-later-version";
-    keys.middle.action = "none";
-    keys.right.action = "volume";  // the dial's
-    keys.press.action = "own";
-    keys.turn.action = "scroll";
-    wishes = wishesFor(keys);
-    CHECK(!takes(Control::Left));
-    CHECK(takes(Control::Middle));
-    CHECK(!takes(Control::Right));
-    CHECK(!takes(Control::Press));
-    CHECK(takes(Control::TurnLeft) && !at(wishes, Control::TurnLeft).media);
-    CHECK(takes(Control::TurnRight));
 }
 
 TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
@@ -716,6 +675,110 @@ bool offers(const KeyWish &wish, const KeypadKey &key) { return std::ranges::fin
 constexpr KeypadKey kNeutral = {kKeyboardMode, 0, 0x6F};  // F20, the middle key's
 
 }  // namespace
+
+TEST(What_each_control_asks_of_the_keypad) {
+    for (const KeyWish &wish : wishesFor({}, scene(at::none))) CHECK(wish.keys.empty());
+    Keys keys = suggestedKeys();
+    keys.left.action = "from-a-later-version";
+    keys.middle.action = "none";
+    keys.right.action = "volume";  // the dial's
+    keys.press.action = "own";
+    const auto media = [](uint8_t code) { return KeypadKey{kMediaMode, code}; };
+    const KeyWishes wishes = wishesFor(keys, scene(at::none));
+    const auto at = [&](Control c) { return wishes[static_cast<int>(c)]; };
+    CHECK(at(Control::Left).keys.empty());
+    CHECK(at(Control::Middle).keys == std::vector{kNeutral});  // or it would do what it does by itself
+    CHECK(at(Control::Right).keys.empty());
+    CHECK(at(Control::Press).keys.empty());
+    CHECK(at(Control::TurnLeft).keys == std::vector{media(11)} && at(Control::TurnLeft).now == media(11));
+    CHECK(at(Control::TurnRight).keys == std::vector{media(10)} && at(Control::TurnRight).now == media(10));
+}
+
+namespace {
+
+// What the left key, or the dial turned that way, is to send with that action. Nothing: Tapalight does it.
+std::optional<KeypadKey> sentFor(const char *id, Kind kind = Kind::Key, bool right = false, bool french = false,
+                                 const char *value = "", const char *value2 = "") {
+    Keys keys;
+    (kind == Kind::Key ? keys.left : keys.turn) = {id, value, value2};
+    const Control control = kind == Kind::Key ? Control::Left : right ? Control::TurnRight : Control::TurnLeft;
+    const int key = static_cast<int>(control);
+    const KeyWish wish = wishesFor(keys, scene(at::none, {}, french))[key];
+    REQUIRE(offers(wish, wish.now));
+    CHECK(!wish.realOnly);
+    for (const Place &front : {at::claude, at::codex, at::terminal})
+        CHECK(wishesFor(keys, scene(front, {}, french))[key] == wish);  // whatever is in front
+    if (wish.now == neutralKey(key)) return std::nullopt;
+    return wish.now;
+}
+
+}  // namespace
+
+TEST(The_keypad_sends_every_action_that_is_a_plain_key) {
+    const auto media = [](uint8_t code) { return KeypadKey{kMediaMode, code}; };
+    const auto key = [](uint8_t modifiers, uint8_t code) { return KeypadKey{kKeyboardMode, modifiers, code}; };
+    std::set<std::pair<std::string_view, Kind>> sent;
+    const auto is = [&](const char *id, const KeypadKey &wanted) {
+        sent.emplace(id, Kind::Key);
+        return sentFor(id) == wanted;
+    };
+    const auto turns = [&](const char *id, const KeypadKey &left, const KeypadKey &right) {
+        sent.emplace(id, Kind::Turn);
+        return sentFor(id, Kind::Turn, false) == left && sentFor(id, Kind::Turn, true) == right;
+    };
+    CHECK(is("media-play", media(12)));
+    CHECK(is("media-next", media(15)));
+    CHECK(is("media-previous", media(14)));
+    CHECK(is("media-mute", media(8)));
+    CHECK(turns("volume", media(11), media(10)));
+    CHECK(turns("tracks", media(14), media(15)));
+    CHECK(is("copy", key(1, 0x06)));
+    CHECK(is("paste", key(1, 0x19)));
+    CHECK(is("undo", key(1, 0x1D)));
+    CHECK(is("screenshot", key(0x0A, 0x16)));
+    CHECK(is("enter", key(0, 0x28)));
+    CHECK(is("win-desktop", key(8, 0x07)));
+    CHECK(is("win-dictation", key(8, 0x0B)));
+    CHECK(turns("tabs", key(3, 0x2B), key(1, 0x2B)));
+    CHECK(turns("undo-redo", key(1, 0x1D), key(1, 0x1C)));
+    CHECK(sentFor("shortcut", Kind::Key, false, false, "Ctrl+Alt+K") == key(5, 0x0E));
+    CHECK(sentFor("shortcuts", Kind::Turn, false, false, "Left", "Ctrl+Right") == key(0, 0x50));
+    CHECK(sentFor("shortcuts", Kind::Turn, true, false, "Left", "Ctrl+Right") == key(1, 0x4F));
+    sent.insert({{"shortcut", Kind::Key}, {"shortcuts", Kind::Turn}});
+    for (const Action *action : allActions())  // Tapalight does the others, some dictation apart
+        if (action->id != "own" && action->id != "ai-dictate" && !sent.contains({action->id, action->kind}))
+            CHECK(!sentFor(std::string(action->id).c_str(), action->kind));
+}
+
+TEST(A_letter_of_an_action_is_where_the_layout_in_use_has_it) {
+    const auto ctrl = [](uint8_t code) { return KeypadKey{kKeyboardMode, 1, code}; };
+    CHECK(sentFor("undo", Kind::Key, false, true) == ctrl(0x1A));
+    CHECK(sentFor("shortcut", Kind::Key, false, true, "Ctrl+A") == ctrl(0x14));
+    CHECK(sentFor("copy", Kind::Key, false, true) == ctrl(0x06));
+    Keys keys;
+    keys.left.action = "undo";
+    const int left = static_cast<int>(Control::Left);
+    const KeyWish english = wishesFor(keys, scene(at::none))[left];
+    CHECK(english.keys == std::vector{ctrl(0x1D), ctrl(0x1A)});  // both known as ours beforehand
+    CHECK(wishesFor(keys, scene(at::none, {}, true))[left].now == ctrl(0x1A));
+}
+
+TEST(A_shortcut_the_keypad_cannot_send_is_left_to_Tapalight) {
+    for (const char *text : {"Ctrl+A+B", "Space+Tab", "F13", "Ctrl+F18", "", "nonsense"})
+        CHECK(!sentFor("shortcut", Kind::Key, false, false, text));
+    CHECK(!sentFor("shortcuts", Kind::Turn, true, false, "Left", "A+B"));
+    CHECK(sentFor("shortcuts", Kind::Turn, false, false, "Left", "A+B"));
+    // Where one layout has the key and another does not, it goes by the one in use.
+    Keys keys;
+    keys.left = {"shortcut", "Ctrl+A", ""};
+    const auto layout = [](uint16_t key) { return simulatedScanCode(false, key); };
+    const auto without = [](uint16_t) { return uint16_t{0}; };
+    const int left = static_cast<int>(Control::Left);
+    const KeyWish has = wishesFor(keys, {{}, {}, {layout, without}})[left];
+    const KeyWish hasNot = wishesFor(keys, {{}, {}, {without, layout}})[left];
+    CHECK(has.now == KeypadKey{kKeyboardMode, 1, 0x04} && hasNot.now == neutralKey(left));
+    CHECK(offers(has, neutralKey(left)) && offers(hasNot, has.now));
+}
 
 TEST(The_keypad_sends_the_key_where_one_is_held_to_dictate) {
     CHECK(kNeutral == neutralKey(static_cast<int>(Control::Middle)));

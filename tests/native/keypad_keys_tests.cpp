@@ -147,17 +147,27 @@ TEST(a_neutral_key_set_by_the_user_is_used_as_it_is) {
     CHECK(port.writes == std::vector<int>{kMiddle, kMiddle});
 }
 
+namespace {
+
+KeyWish mediaKey(uint8_t code) { return {{{kMediaMode, code}}, {kMediaMode, code}}; }
+
+}  // namespace
+
 TEST(a_media_key_the_keypad_sends_by_itself_is_left_to_it) {
     TempDir dir;
     KeyPort port;
     KeypadKeys keys(dir.path);
-    KeyWishes wishes = take({kPress});
-    wishes[kPress].media = 8;
+    KeyWishes wishes{};
+    wishes[kPress] = mediaKey(8);
     CHECK(keys.apply(port, wishes) == 0);
     CHECK(port.writes.empty() && !keys.owed());
-    wishes[kPress].media = 12;  // not what this one sends
-    CHECK(keys.apply(port, wishes) == 1u << kPress);
-    wishes[kPress].media = 8;  // its own again
+    wishes[kPress] = mediaKey(12);  // not what this one sends
+    CHECK(keys.apply(port, wishes) == 0);
+    CHECK(port.keys[kPress] == lending({kMediaMode, 12}, kOwn[kPress]));
+    CHECK(keys.owed());
+    CHECK(keys.apply(port, wishes) == 0);
+    CHECK(port.writes == std::vector{kPress});
+    wishes[kPress] = mediaKey(8);  // its own again
     CHECK(keys.apply(port, wishes) == 0);
     CHECK(port.keys == kOwn);
     CHECK(!keys.owed());
@@ -166,11 +176,40 @@ TEST(a_media_key_the_keypad_sends_by_itself_is_left_to_it) {
 TEST(the_same_value_in_another_mode_is_no_media_key) {
     TempDir dir;
     KeyPort port;
-    port.keys[kPress][16] = 1;
+    const Record own = port.keys[kPress] = lending({kKeyboardMode, 8}, kOwn[kPress]);
     KeypadKeys keys(dir.path);
-    KeyWishes wishes = take({kPress});
-    wishes[kPress].media = 8;
-    CHECK(keys.apply(port, wishes) == 1u << kPress);
+    KeyWishes wishes{};
+    wishes[kPress] = mediaKey(8);
+    keys.apply(port, wishes);
+    CHECK(sends(port.keys[kPress], {kMediaMode, 8}));
+    keys.apply(port, {});
+    CHECK(port.keys[kPress] == own);
+}
+
+TEST(a_lent_media_key_left_by_a_crash_is_known_as_ours) {
+    TempDir dir;
+    KeyPort port;
+    KeyWishes wishes{};
+    wishes[kLeft] = mediaKey(8);
+    KeypadKeys(dir.path).apply(port, wishes);
+    REQUIRE(port.keys != kOwn);
+    KeypadKeys(dir.path).apply(port, {});
+    CHECK(port.keys == kOwn);
+}
+
+TEST(a_control_whose_shortcut_changes_is_not_taken_for_someone_elses) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys keys(dir.path);
+    for (uint8_t code = 0x04; code < 0x0A; code++) {
+        KeyWishes wishes{};
+        wishes[kLeft].keys = {wishes[kLeft].now = {kKeyboardMode, 1, code}};
+        CHECK(keys.apply(port, wishes, code % 2) == 0);
+        CHECK(!keys.notice());
+        CHECK(sends(port.keys[kLeft], wishes[kLeft].now));
+    }
+    keys.apply(port, {});
+    CHECK(port.keys == kOwn);
 }
 
 TEST(the_users_own_records_are_on_disk_before_the_first_write) {
@@ -439,7 +478,7 @@ constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10}, kSpace{kKeyboardMode, 0, 0x
 
 // Dictation, as it is with that key wanted now.
 KeyWish dictates(int key, const KeypadKey &now, bool realOnly = false) {
-    return {{neutralKey(key), kRightCtrl, kSpace}, now, realOnly, {}};
+    return {{neutralKey(key), kRightCtrl, kSpace}, now, realOnly};
 }
 
 struct Lender {
@@ -528,7 +567,7 @@ TEST(a_shortcut_left_by_a_crash_is_known_as_ours) {
     l.give(kRightCtrl);
     KeypadKeys next(l.dir.path);  // with another shortcut wanted by now
     KeyWishes wishes{};
-    wishes[kMiddle] = {{neutralKey(kMiddle), kSpace}, kSpace, false, {}};
+    wishes[kMiddle] = {{neutralKey(kMiddle), kSpace}, kSpace, false};
     CHECK(next.apply(l.port, wishes) == 1u << kMiddle);
     CHECK(sends(l.port.keys[kMiddle], kSpace));
     KeypadKeys(l.dir.path).apply(l.port, {});

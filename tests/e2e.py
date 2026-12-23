@@ -550,8 +550,12 @@ def keys_tests(app, started):
     started.append(process)
     check(within(10, lambda: assigned() is True and keys_window(process.pid)), "chosen actions lend keys")
     events = windows(process.pid, "Tapalight.Events")[0]
-    check(within(5, lambda: press(process, LEFT) or done()), "a pressed key does its action")
-    check(done()[:2] == ["down Ctrl+C", "up Ctrl+C"], "which is the one chosen")
+    check(within(5, lambda: press(process, RIGHT) or done()), "a pressed key does its action")
+    check(done()[:2] == ["down Esc", "up Esc"], "which is the one chosen")
+    count = len(done())
+    press(process, LEFT)
+    time.sleep(0.3)
+    check(app.sends(LEFT) == layer(1, 0x06) and len(done()) == count, "a plain key is the keypad's to send, not ours")
     user32.SendMessageW(events, WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
 
     tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
@@ -783,6 +787,52 @@ def real_key_tests(app, started):
     killed.wait(10)
     check(app.assigned() is True and "011000" in app.keys()["Lent"][MIDDLE], "one that is killed leaves word of it")
     check(app.run("--quit") == 0 and app.assigned() is False, "and --quit clears up after it")
+
+
+def plain_key_tests(app, started):
+    """The keypad sends every action that is a plain key, by the layout in use; Tapalight only what it cannot."""
+    def use(**keys):
+        app.write("config.json", json.dumps({"Keys": keys}))
+        process = app.start()
+        started.append(process)
+        check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy with plain keys runs")
+        return process
+
+    def end(process):
+        check(app.run("--quit") == 0 and process.wait(10) == 0 and app.assigned() is False, "--quit ends it")
+
+    os.mkdir(app.data)
+    # As 0.3.1 stored them.
+    process = use(Left={"Action": "undo"}, Middle={"Action": "media-play"}, Right={"Action": "media-mute"},
+                  Turn={"Action": "undo-redo"})
+    check(within(5, lambda: app.sends(5) == layer(1, 0x1C)), "the dial turned right: Ctrl+Y")
+    check(app.sends(4) == app.sends(LEFT) == layer(1, 0x1D), "turned left, and the left key: Ctrl+Z")
+    check(app.sends(RIGHT) == "0300000008000000", "mute is a media key")
+    check(app.sends(MIDDLE) is None, "and the key that plays by itself is left as it is")
+    time.sleep(0.5)
+    before = len(app.lines("keypad.txt"))
+    for front in ("claude", "terminal", ""):
+        app.write("front.txt", front)
+        time.sleep(0.1)
+    check(len(app.lines("keypad.txt")) == before, "another app in front changes none of them")
+    app.write("layout.txt", "french")
+    check(within(2, lambda: app.sends(LEFT) == app.sends(4) == layer(1, 0x1A)), "a French keyboard has its Z elsewhere")
+    app.remove("layout.txt")
+    check(within(2, lambda: app.sends(LEFT) == app.sends(4) == layer(1, 0x1D)), "and it is put back with the layout")
+    for key in range(6):
+        press(process, key)
+    time.sleep(0.3)
+    check(app.done() == [], "Tapalight sends none of them as well")
+    end(process)
+    check(app.sends(LEFT) == "030000000E000000", "and the user's own key is back")
+
+    process = use(Left={"Action": "shortcut", "Value": "Ctrl+A+B"}, Right={"Action": "shortcut", "Value": "Ctrl+A"})
+    check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70) and app.sends(RIGHT) == layer(1, 0x04)),
+          "two keys at once are more than the keypad can send")
+    check(within(5, lambda: press(process, LEFT) or app.done()), "so Tapalight sends them")
+    time.sleep(0.3)
+    check(app.done() == ["down Ctrl+A+B", "up Ctrl+A+B"], "once")
+    end(process)
 
 
 def upgrade_tests(app, started):
@@ -1027,6 +1077,14 @@ def page_tests(app, started):
     check(asked.text(SHORTCUT) == "Ctrl+Shift+D" and not asked.shows(SHORTCUT + 1)
           and "Dictate anywhere" not in asked.text(DICTATION_NOTE),
           "another tool shows its own, without the box it lacks")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    asked.put(SHORTCUT, "Ctrl+A+B")
+    asked.push(IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "only one key" in asked.text(DETAIL_PROBLEM),
+          "Claude is refused what the keypad cannot send")
+    asked.put(SHORTCUT, "RightCtrl")
+    asked.choose(TOOL_CHOICE, "Codex")
     asked.put(SHORTCUT, "Enter")
     asked.choose(TOOL_CHOICE, "Claude Code")
     asked.put(SHORTCUT + 1, "F9")
@@ -1321,6 +1379,7 @@ def main(exe):
         os.mkdir(os.path.join(root, "page"))
         os.mkdir(os.path.join(root, "dictation"))
         os.mkdir(os.path.join(root, "real"))
+        os.mkdir(os.path.join(root, "plain"))
         os.mkdir(os.path.join(root, "upgrade"))
         os.mkdir(os.path.join(root, "upgrade3"))
         os.mkdir(os.path.join(root, "list"))
@@ -1332,6 +1391,7 @@ def main(exe):
             keys_tests(App(exe, os.path.join(root, "keys")), started)
             dictation_tests(App(exe, os.path.join(root, "dictation")), started)
             real_key_tests(App(exe, os.path.join(root, "real")), started)
+            plain_key_tests(App(exe, os.path.join(root, "plain")), started)
             upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
             upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
             page_tests(App(exe, os.path.join(root, "page")), started)

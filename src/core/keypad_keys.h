@@ -18,11 +18,11 @@ inline constexpr const char *kControlNames[kKeys] = {"right key",  "middle key",
                                                      "dial press", "dial left",  "dial right"};
 
 struct KeyWish {
-    // All that the control is to be lent as one app or another comes to the front. None: it keeps its own function.
+    // All that the control is to be lent as the app in front and the keyboard layout change. None: it keeps its own
+    // function.
     std::vector<KeypadKey> keys;
-    KeypadKey now{};               // the one of them for the app in front
-    bool realOnly = false;         // which hears no key that a program sends
-    std::optional<uint8_t> media;  // what the action sends, if a media key
+    KeypadKey now{};        // the one of them for the app in front
+    bool realOnly = false;  // which hears no key that a program sends
     bool operator==(const KeyWish &) const = default;
 };
 using KeyWishes = std::array<KeyWish, kKeys>;

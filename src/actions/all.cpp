@@ -46,25 +46,34 @@ const Action &actionOf(const Keys &keys, int key) {
     return findAction(bindingOf(keys, key).action, key < static_cast<int>(Control::TurnLeft) ? Kind::Key : Kind::Turn);
 }
 
-// "none" too needs the neutral key, or the control would do what it does by itself.
+// An action that does nothing needs the neutral key as well, or the control would do what it does by itself.
 KeyWishes wishesFor(const Keys &keys, const Scene &scene) {
     KeyWishes wishes;
     for (int key = 0; key < kKeys; key++) {
         const Action &action = actionOf(keys, key);
         if (action.id == "own") continue;
+        Sent sent;
+        if (action.sent) sent = action.sent(keys.dictation, scene);
+        if (action.keys) {
+            const Chord chord = action.keys(bindingOf(keys, key), key == static_cast<int>(Control::TurnRight));
+            if (!chord.keys.empty()) sent = {.now = chord, .all = {chord}};
+        }
         KeyWish &wish = wishes[key];
-        wish.keys = {wish.now = neutralKey(key)};
-        wish.media = action.media[key == static_cast<int>(Control::TurnRight)];
-        if (!action.sent) continue;
-        const Sent sent = action.sent(keys.dictation, scene);
+        wish.now = neutralKey(key);
         wish.realOnly = sent.realOnly;
+        const auto offer = [&](const KeypadKey &one) {
+            if (std::ranges::find(wish.keys, one) == wish.keys.end()) wish.keys.push_back(one);
+        };
+        // A key that depends on the app has the neutral one for all others. Any other has it only if a layout calls
+        // for a key that Tapalight has to send.
+        if (!action.keys || !sent.now || scene.layouts.empty()) offer(wish.now);
         for (const ScanCodes &layout : scene.layouts)
-            for (const Chord &chord : sent.all)
-                if (const auto lent = keypadKey(chord, layout);
-                    lent && std::ranges::find(wish.keys, *lent) == wish.keys.end())
-                    wish.keys.push_back(*lent);
+            for (const Chord &chord : sent.all) {
+                const auto lent = keypadKey(chord, layout);
+                if (lent || action.keys) offer(lent.value_or(neutralKey(key)));
+            }
         if (!sent.now || scene.layouts.empty()) continue;
-        if (const auto lent = keypadKey(*sent.now, scene.layouts.front())) wish.now = *lent;
+        wish.now = keypadKey(*sent.now, scene.layouts.front()).value_or(neutralKey(key));
     }
     return wishes;
 }

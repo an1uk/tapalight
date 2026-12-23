@@ -3,6 +3,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "check.h"
@@ -120,6 +121,18 @@ TEST(A_shortcut_becomes_modifiers_and_one_key) {
     CHECK(onKeypad("Num1") == keyboard(0, 0x59) && onKeypad("Num0") == keyboard(0, 0x62));
     CHECK(onKeypad("Left") == keyboard(0, 0x50) && onKeypad("PrintScreen") == keyboard(0, 0x46));
     CHECK(onKeypad("Win+Shift+S") == keyboard(0x0A, 0x16));
+}
+
+TEST(A_media_key_alone_is_one_of_the_keypads_own) {
+    const auto media = [](uint16_t key) { return keypadKey({{key}}, [](uint16_t) { return uint16_t{0}; }); };
+    const std::pair<uint16_t, uint8_t> all[] = {{VK_VOLUME_MUTE, 8}, {VK_VOLUME_UP, 10}, {VK_VOLUME_DOWN, 11},
+        {VK_MEDIA_PLAY_PAUSE, 12}, {VK_MEDIA_PREV_TRACK, 14}, {VK_MEDIA_NEXT_TRACK, 15}};
+    for (const auto &[key, code] : all) {
+        CHECK(media(key) == KeypadKey{kMediaMode, code});
+        CHECK(!keypadKey({{VK_CONTROL, key}}, [](uint16_t) { return uint16_t{0}; }));
+        CHECK(virtualKeys({kMediaMode, code}, [](uint16_t) { return uint16_t{0}; }) == std::vector{key});
+    }
+    CHECK(!media(VK_MEDIA_STOP));
 }
 
 TEST(A_shortcut_the_keypad_cannot_send_is_none_of_its_keys) {

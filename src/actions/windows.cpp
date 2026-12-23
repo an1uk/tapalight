@@ -10,14 +10,15 @@ namespace {
 constexpr const wchar_t *kGroup = L"Windows";
 
 void lock(const Call &call) { call.world.lockPc(); }  // Windows ignores a Win+L sent by a program
-void desktop(const Call &call) { tap(call.world, {{VK_LWIN, 'D'}}); }
-void dictation(const Call &call) { tap(call.world, {{VK_LWIN, 'H'}}); }
+Chord desktop(const Binding &, bool) { return {{VK_LWIN, 'D'}}; }
+Chord dictation(const Binding &, bool) { return {{VK_LWIN, 'H'}}; }
 
 constexpr Action kActions[] = {
     {.id = "win-lock", .name = L"Lock the PC", .group = kGroup, .kind = Kind::Key, .press = lock},
-    {.id = "win-desktop", .name = L"Show the desktop", .group = kGroup, .kind = Kind::Key, .press = desktop},
+    {.id = "win-desktop", .name = L"Show the desktop", .group = kGroup, .kind = Kind::Key, .keys = desktop,
+     .press = sendKeys<desktop>},
     {.id = "win-dictation", .name = L"Windows' own dictation", .group = kGroup, .kind = Kind::Key,
-     .press = dictation},
+     .keys = dictation, .press = sendKeys<dictation>},
 };
 
 }  // namespace

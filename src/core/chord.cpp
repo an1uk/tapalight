@@ -102,6 +102,9 @@ constexpr Code kCodes[] = {
     {VK_DECIMAL, 0x63}, {VK_APPS, 0x65},
 };
 constexpr uint8_t kF19 = 0x6E;
+// By the keypad's own codes.
+constexpr Code kMediaCodes[] = {{VK_VOLUME_MUTE, 8}, {VK_VOLUME_UP, 10}, {VK_VOLUME_DOWN, 11},
+                                {VK_MEDIA_PLAY_PAUSE, 12}, {VK_MEDIA_PREV_TRACK, 14}, {VK_MEDIA_NEXT_TRACK, 15}};
 
 // The keys whose place says nothing of what they type: each row of a keyboard from its first scan code on.
 struct Row {
@@ -164,6 +167,8 @@ std::string chordText(const Chord &chord) {
 }
 
 std::optional<KeypadKey> keypadKey(const Chord &chord, const ScanCodes &scanCodes) {
+    for (const Code &media : kMediaCodes)
+        if (chord == Chord{{media.key}}) return KeypadKey{kMediaMode, media.code};
     KeypadKey made{kKeyboardMode, 0};
     for (const uint16_t key : chord.keys) {
         if (const auto held = std::ranges::find(kModifiers, sided(key)); held != std::end(kModifiers)) {
@@ -189,6 +194,9 @@ std::vector<uint16_t> virtualKeys(const KeypadKey &key, const std::function<uint
         return 0;
     };
     std::vector<uint16_t> keys;
+    if (key.mode == kMediaMode)
+        for (const Code &media : kMediaCodes)
+            if (media.code == key.value) keys.push_back(media.key);
     if (key.mode != kKeyboardMode) return keys;
     for (int i = 0; i < 8; i++)
         if (key.value & 1 << i) keys.push_back(kModifiers[i]);

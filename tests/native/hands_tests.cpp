@@ -146,6 +146,23 @@ TEST(Bindings_do_nothing_for_a_press_that_came_just_before_the_real_key) {
     CHECK(d.world.take().empty());
 }
 
+// One that the keypad has begun to send by itself, and one that it no longer does.
+TEST(Bindings_do_no_action_that_the_keypad_does) {
+    Rig d;
+    Keys keys;
+    keys.left.action = "copy";
+    d.bindings.set(keys, 1u << kLeft);  // it cannot, for once
+    d.bindings.pressed(kLeft, 1);
+    CHECK(d.world.take() == Log{"down Ctrl+C", "up Ctrl+C"});
+    d.bindings.set(keys, 0);
+    d.bindings.pressed(kLeft, 2);  // on its way before that
+    CHECK(d.world.take().empty());
+    CHECK(d.hotkeys.grabbed.empty());
+    d.bindings.set(keys, 1u << kLeft);
+    d.bindings.pressed(kLeft, 3);
+    CHECK(d.world.take() == Log{"down Ctrl+C", "up Ctrl+C"});
+}
+
 TEST(Bindings_end_what_has_run_too_long) {
     Rig d;
     d.dictate(1);

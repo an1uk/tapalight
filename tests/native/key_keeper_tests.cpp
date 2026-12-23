@@ -32,7 +32,7 @@ struct Shown : Keyboard {
     }
 };
 
-KeyWish neutralWish(int key) { return {{neutralKey(key)}, neutralKey(key), false, {}}; }
+KeyWish neutralWish(int key) { return {{neutralKey(key)}, neutralKey(key), false}; }
 
 struct Setup {
     TempDir dir;
@@ -99,8 +99,7 @@ TEST(KeyKeeper_reports_a_damaged_file) {
 TEST(KeyKeeper_forgets_what_it_said_once_nothing_is_wished) {
     Setup s;
     KeyWishes media{};
-    media[2] = neutralWish(2);
-    media[2].media = 14;  // which the left key sends by itself
+    media[2].keys = {media[2].now = {kMediaMode, 14}};  // which the left key sends by itself
     media[0] = neutralWish(0);
     CHECK(s.keeper.keep(media));
     s.pad->keys[2][20] = 0x55;
@@ -134,7 +133,7 @@ constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10};
 struct Dictating : Setup {
     KeyWishes elsewhere{}, inFront{};  // the app that hears only a real key
     Dictating() {
-        elsewhere[1] = inFront[1] = {{neutralKey(1), kRightCtrl}, neutralKey(1), false, {}};
+        elsewhere[1] = inFront[1] = {{neutralKey(1), kRightCtrl}, neutralKey(1), false};
         inFront[1].now = kRightCtrl;
         inFront[1].realOnly = true;
     }

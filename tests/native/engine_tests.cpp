@@ -775,7 +775,7 @@ TEST(engine_gives_back_a_shortcut_that_a_killed_one_had_lent) {
     auto pad = std::make_shared<Pad>();
     const auto own = pad->port.keys;
     KeyWishes wishes{};
-    wishes[kMiddle] = {{neutralKey(kMiddle), kRightCtrl}, kRightCtrl, true, {}};
+    wishes[kMiddle] = {{neutralKey(kMiddle), kRightCtrl}, kRightCtrl, true};
     KeypadKeys(dir.path).apply(pad->port, wishes);
     REQUIRE(pad->port.keys != own);
     auto e = engine(pad, dir.path);
@@ -810,4 +810,57 @@ TEST(engine_never_overwrites_a_key_set_by_someone_while_one_is_lent) {
     CHECK(r.middle() == theirs);
     CHECK(r.e->stop());
     CHECK(r.pad->port.keys[kMiddle] == theirs);
+}
+
+TEST(engine_has_the_keypad_send_what_is_a_plain_key_in_every_app) {
+    Room r;
+    const int left = static_cast<int>(Control::Left);
+    Config config;
+    config.keys.left.action = "undo";
+    config.keys.press.action = "media-mute";  // its own
+    r.e->setConfig(config);
+    const auto gives = [&](uint8_t code) {
+        return within(2, [&] {
+            const std::lock_guard lock(r.pad->mutex);
+            return sends(r.pad->port.keys[left], {kKeyboardMode, 1, code});
+        });
+    };
+    CHECK(gives(0x1D));
+    CHECK(within(1, [&] { return r.e->snapshot().keysTaken == 0u; }));  // nothing for Tapalight to hear
+    Sleep(50);
+    const int reads = r.pad->keyReads, writes = r.pad->keyWrites;
+    for (const char *front : {"claude", "terminal", "codex", ""}) {
+        r.go(front);
+        Sleep(50);
+    }
+    CHECK(r.pad->keyReads == reads && r.pad->keyWrites == writes);
+    {
+        const std::lock_guard lock(r.around->mutex);
+        r.around->french = true;
+    }
+    CHECK(gives(0x1A));  // Z is elsewhere there
+    CHECK(r.pad->keyWrites == writes + 1);
+    CHECK(r.e->stop());
+    CHECK(r.pad->port.keys == r.own);
+}
+
+// Either the keypad sends it, and Tapalight hears nothing, or the reverse.
+TEST(engine_never_has_an_action_done_twice) {
+    Room r;
+    const int left = static_cast<int>(Control::Left);
+    const unsigned bit = 1u << left;
+    Config config;
+    for (const char *text : {"Ctrl+A", "Ctrl+A+B", "Ctrl+A", "F13", "Space"}) {
+        config.keys.left = {"shortcut", text, ""};
+        r.e->setConfig(config);
+        const bool ours = std::string(text) == "Ctrl+A+B" || std::string(text) == "F13";
+        CHECK(within(2, [&] {
+            const std::lock_guard lock(r.pad->mutex);
+            return sends(r.pad->port.keys[left], neutralKey(left)) == ours;
+        }));
+        CHECK(within(2, [&] { return r.e->snapshot().keysTaken == (ours ? bit : 0u); }));
+    }
+    config.keys.left = {"own", "", ""};
+    r.e->setConfig(config);
+    CHECK(within(2, [&] { return !assigned(r.dir.path); }));
 }

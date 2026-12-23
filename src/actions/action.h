@@ -129,8 +129,9 @@ struct Action {
     Kind kind;
     Detail detail = Detail::None;
     bool (*offers)(const Tool &) = nullptr;  // for Detail::Tool: whether that one can do it. Its id is the value
-    std::optional<uint8_t> media[2] = {};  // the keypad's own media codes: press or turn left, and turn right
-    void (*press)(const Call &);           // for a turn, once for each notch
+    // What a plain key is, for the keypad to send. Tapalight does only what it cannot.
+    Chord (*keys)(const Binding &, bool right) = nullptr;
+    void (*press)(const Call &);  // for a turn, once for each notch
     void (*release)(const Call &) = nullptr;  // nullptr if it has nothing to let go
     const wchar_t *warning = L"";
     Sent (*sent)(const tl::Dictation &, const Scene &) = nullptr;  // if its key depends on the app in front
@@ -151,6 +152,11 @@ bool safeTarget(std::string_view target);
 inline void tap(World &world, const Chord &chord) {
     world.down(chord);
     world.up(chord);
+}
+
+// The press of an action that is a plain key, for when the keypad cannot send it. No key: nothing.
+template <Chord (*Keys)(const Binding &, bool)> void sendKeys(const Call &call) {
+    if (const Chord chord = Keys(call.binding, call.right); !chord.keys.empty()) tap(call.world, chord);
 }
 
 }  // namespace tl

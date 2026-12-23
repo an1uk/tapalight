@@ -49,6 +49,8 @@ Choices toolsByName(bool (*fits)(const Tool &), std::wstring (*name)(const Tool 
 
 bool isDown(int key) { return GetKeyState(key) < 0; }
 
+uint16_t scanCodeOf(uint16_t key) { return static_cast<uint16_t>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX)); }
+
 // The key of a WM_KEYDOWN or WM_KEYUP, with the side of a modifier.
 uint16_t keyOf(WPARAM key, LPARAM details) {
     const bool extended = (details & 1 << 24) != 0;
@@ -265,7 +267,10 @@ private:
     bool takeDictation() {
         keepShown();
         for (const Place &place : places_) {
-            const std::wstring problem = shortcut_problem(utf8(place.text), true);
+            const std::string text = utf8(place.text);
+            std::wstring problem = shortcut_problem(text, true);
+            if (problem.empty() && !place.inTerminal && place.tool->app->realKeyOnly)
+                problem = real_key_problem(text, scanCodeOf);
             if (problem.empty()) continue;
             const auto of = std::ranges::find(tools_, place.tool->hook->id, &Choices::value_type::first);
             SendMessageW(item(IDC_TOOLCHOICE), CB_SETCURSEL, static_cast<WPARAM>(of - tools_.begin()), 0);

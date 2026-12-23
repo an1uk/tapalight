@@ -40,6 +40,8 @@ std::wstring chosen_text(const Action &action, const Binding &binding);
 std::wstring pressed_text(int key);
 // Why a typed or recorded shortcut cannot be used; empty if it can.
 std::wstring shortcut_problem(std::string_view text, bool forDictation);
+// The same for an app that hears no key a program sends: why the keypad cannot send it by itself, in that layout.
+std::wstring real_key_problem(std::string_view text, const ScanCodes &layout);
 // What to know about one that can.
 std::wstring shortcut_warning(std::string_view text);
 // What was typed to be opened, without the quotes that Windows puts around a copied path.

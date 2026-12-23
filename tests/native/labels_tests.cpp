@@ -187,3 +187,13 @@ TEST(app_name_tells_two_tools_with_one_app_apart) {
     CHECK(app_name(two) == L"Studio (Two)");
     CHECK(app_name(three) == L"Alone");
 }
+
+TEST(Why_the_keypad_cannot_send_a_shortcut_itself) {
+    const auto why = [](const char *text) {
+        return real_key_problem(text, [](uint16_t key) { return simulatedScanCode(false, key); });
+    };
+    for (const char *good : {"RightCtrl", "Space", "Ctrl+Shift+D", "F9"}) CHECK(why(good).empty());
+    CHECK(why("Ctrl+A+B") == L"The keypad has to send this one itself, and it can send only one key besides Ctrl, "
+                             L"Shift, Alt and Win.");
+    CHECK(why("Ctrl+F13") == L"The keypad has to send this one itself, and it cannot send that key.");
+}

@@ -158,6 +158,19 @@ std::wstring shortcut_problem(std::string_view text, bool forDictation) {
     return {};
 }
 
+std::wstring real_key_problem(std::string_view text, const ScanCodes &layout) {
+    const auto chord = parseChord(text);
+    if (!chord || keypadKey(*chord, layout)) return {};
+    const auto alone = [&](uint16_t key) {
+        const auto sent = keypadKey({{key}}, layout);
+        return !sent || sent->code;  // no modifier
+    };
+    const std::wstring why = L"The keypad has to send this one itself, and it can";
+    if (std::ranges::count_if(chord->keys, alone) > 1)
+        return why + L" send only one key besides Ctrl, Shift, Alt and Win.";
+    return why + L"not send that key.";
+}
+
 std::wstring shortcut_warning(std::string_view text) {
     return hasEnter(text) ? findAction("enter", Kind::Key).warning : L"";
 }
