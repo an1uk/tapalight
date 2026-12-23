@@ -38,7 +38,14 @@ inline void put(const fs::path &file, std::string_view text) {
 }
 
 inline std::string get(const fs::path &file) {
-    HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    // The engine's thread may be putting a new file in this one's place at this very moment, and for that
+    // moment Windows refuses to open it.
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    for (int tries = 0; tries < 100 && handle == INVALID_HANDLE_VALUE; tries++) {
+        if (tries) Sleep(10);
+        handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    }
     REQUIRE(handle != INVALID_HANDLE_VALUE);
     std::string text(65536, '\0');
     DWORD read = 0;

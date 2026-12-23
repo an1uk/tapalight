@@ -298,6 +298,12 @@ The version is in `src/app/version.h` alone.
 
 Try it without a keypad: `Tapalight.exe --simulate`.
 
+### Checks on GitHub
+
+Every change is built and tested there: the unit tests, the real app with a pretend keypad, a CodeQL security scan,
+fuzzing of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer there
+and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
+
 ### Adding an AI tool
 
 Everything about a tool is in its own files in `src/tools`; nothing in `src/app`, `src/actions` or `src/core` names
