@@ -151,7 +151,9 @@ int quit(const Options &options) {
     const Connect connect = connector(options);
     Controller controller(board, lights, connect);
     controller.setLooks(loadConfig(options.data).looks);
-    const bool lightsBack = controller.restore(), keysBack = KeyKeeper(options.data, connect, deskOf(options)).keep({});
+    KeyKeeper keeper(options.data, connect, deskOf(options));
+    const bool lightsBack = controller.restore(), keysBack = keeper.keep({});
+    keeper.finish();
     return lightsBack && keysBack ? 0 : 2;
 }
 

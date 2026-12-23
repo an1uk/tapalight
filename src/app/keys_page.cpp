@@ -26,7 +26,7 @@ constexpr int kRowOf[kKeys] = {2, 1, 0, 3, 4, 4};  // by control, in the keypad'
 constexpr UINT_PTR kChoiceTimer = 2, kLitTimer = 3;
 constexpr UINT kChoicePause = 600, kLitFor = 1000;  // milliseconds
 constexpr const wchar_t *kHint =
-    L"Press a key to find it here. One the keypad handles by itself is not shown.";
+    L"Press a key to find it here. One that still sends its own key is not shown.";
 
 }  // namespace
 
@@ -80,6 +80,7 @@ void KeysPage::fill() {
 void KeysPage::watch(bool watching) {
     if (watching == watching_) return;
     watching_ = watching;
+    model_.engine.setWatching(watching);
     if (watching)
         model_.hands.setObserver([to = dialog_](int key) { PostMessageW(to, kSeen, static_cast<WPARAM>(key), 0); });
     else

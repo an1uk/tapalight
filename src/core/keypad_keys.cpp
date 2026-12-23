@@ -83,7 +83,7 @@ bool sameFirstLayer(const Record &a, const Record &b) { return std::equal(&a[0x1
 Record wantedRecord(int key, const KeyWish &wish, const Record &own) {
     const bool enough =
         wish.keys.empty() || sends(own, wish.now) || (sends(own, neutralKey(key)) && !wish.realOnly);
-    return enough ? own : lending(wish.now, own);
+    return enough ? own : lending(wish.shown ? neutralKey(key) : wish.now, own);
 }
 
 }  // namespace
@@ -106,6 +106,7 @@ bool KeypadKeys::owed() {
 }
 
 unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everything) {
+    replaced_.clear();
     const auto text = readFile(file_);
     const auto saved = text ? parseKeys(*text) : std::nullopt;
     const bool damaged = text && !saved;
@@ -129,6 +130,9 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
                 throw Damaged("Your saved key assignments are damaged. Unplug the keypad, delete " +
                               utf8(file_.native()) + ", then plug it in again.");
         keepCopy(file_, *text);
+        // A media key of ours cannot be told from one of the user's own.
+        setAside_ = "Your saved key assignments were damaged and have been set aside. If a control no longer does what "
+                    "it did by itself, quit Tapalight, unplug the keypad, plug it in again and start Tapalight.";
     }
     const std::array<Record, kKeys> originals = assigned ? saved->originals : current;
 
@@ -137,9 +141,9 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
     bool lending = false;  // a control may be given a key that is not the user's own
     bool listed = assigned;  // and the file says so already
     std::optional<std::string> stuck;  // why a key of ours cannot be taken back
+    std::array<std::optional<KeypadKey>, kKeys> leaving;  // what was lent and will be gone
     unsigned taken = 0;
     notice_.reset();
-    replaced_.clear();
     for (int key = 0; key < kKeys; key++) {
         const Record &own = originals[key];
         const KeyWish &wish = wishes[key];
@@ -153,8 +157,9 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
         // Where we know what we left there, another first layer is someone else's, though it may look like ours.
         if (current[key] == own) theirs_[key].reset();
         else if (given_[key] && !sameFirstLayer(current[key], *given_[key])) theirs_[key] = current[key];
-        else if (theirs_[key] != current[key]) theirs_[key].reset();
+        else if (theirs_[key]) theirs_[key] = current[key];  // however often they change it
 
+        lending = lending || next != own;  // a neutral key may stay for a press under way
         for (const KeypadKey &k : wish.keys) {
             if (sends(own, k)) continue;
             lending = true;
@@ -171,7 +176,10 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
         if (current[key] != own && !(ours && current[key] == tl::lending(*sent, own)) && !misread_[key]) {
             const std::string name = std::string("The ") + kControlNames[key];
             given_[key].reset();
-            lent_[key].reset();
+            if (lent_[key] && !sends(current[key], *lent_[key])) {
+                replaced_.push_back(*lent_[key]);
+                lent_[key].reset();
+            }
             if (wished && hears && sends(current[key], neutralKey(key))) taken |= 1u << key;
             if (wished && sends(current[key], wish.now)) continue;  // it does what it is to do
             if (ours && !sends(own, *sent))  // but it still sends our key
@@ -188,7 +196,7 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
         // Taken away now, or gone from the keypad since it was given.
         if (!lent_[key] && ours && current[key] != own) lent_[key] = *sent;
         if (lent_[key] && (!sends(next, *lent_[key]) || !sends(current[key], *lent_[key])))
-            replaced_.push_back(*lent_[key]);
+            leaving[key] = lent_[key];
     }
 
     // On disk before the first write. It holds an assigned state already at every later recheck.
@@ -209,6 +217,7 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
             continue;  // someone else's
         }
         given_[key] = current[key];
+        if (leaving[key]) replaced_.push_back(*leaving[key]);
         lent_[key].reset();
         if (!wish.keys.empty()) lent_[key] = sends(current[key], wish.now) ? wish.now : neutralKey(key);
     }
@@ -218,6 +227,7 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
         notice_ = stuck;
         return taken;
     }
+    if (!notice_) notice_ = setAside_;
     // Only once every restore is verified. A damaged file, now set aside, is replaced as well.
     if (!lending && (assigned || damaged)) saveKeys(file_, {false, originals, {}});
     return taken;

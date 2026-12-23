@@ -15,7 +15,7 @@
 - All Global Constraints of `2026-12-22-tapalight-keys.md` and `2026-12-22-tapalight-many-tools.md` hold.
 - Commands to the keypad stay Info 0x00, Key 0x10, Light 0x11. No Save (0x0D). `writeKey` still refuses any record but the user's own, the neutral one, and the exact shortcut record now lent.
 - Record of a shortcut: first layer mode byte 0x10 = 1; 0x14 = modifiers (LCtrl 1, LShift 2, LAlt 4, LWin 8, RCtrl 0x10, RShift 0x20, RAlt 0x40, RWin 0x80); 0x15 = HID key or 0; 0x16, 0x17 = 0. Known good packet, middle key, Right Ctrl, on the user's own record: `21 92 b0 b5 3c 00 10 01 01 00 00 00 4e 0c 6c 07 08 07 08 07 64 00 00 00 01 00 00 00 10 00 00 00 03 00 ...` (restore checksum `ae b5`).
-- keys.json of 0.3.0 and 0.3.1 is read; an older Tapalight that finds the new file must still be able to restore the user's own keys.
+- keys.json of 0.3.0 and 0.3.1 is read; an older Tapalight that finds the new file must still be able to restore the user's own keys. Accepted exception: 0.3.1 and older know only the neutral keys, so a shortcut or media key still lent after a crash stays until a replug.
 - No timer runs while nothing is owed. A front change to an app that alters nothing causes no traffic to the keypad.
 - From the front change to the key being ready: at most 150 ms on the simulated keypad; read and write only the controls concerned where that is safe.
 

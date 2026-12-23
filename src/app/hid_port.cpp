@@ -161,7 +161,8 @@ private:
 
 std::unique_ptr<LedPort> openKeypad() {
     const auto paths = find();
-    if (paths.size() != 1) throw PortError(paths.empty() ? "No FiiO KB1 found." : "More than one FiiO KB1 found.");
+    if (paths.empty()) throw Absent("No FiiO KB1 found.");
+    if (paths.size() > 1) throw PortError("More than one FiiO KB1 found.");
     return std::make_unique<HidPort>(paths.front());
 }
 

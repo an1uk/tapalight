@@ -23,6 +23,7 @@ struct KeyWish {
     std::vector<KeypadKey> keys;
     KeypadKey now{};        // the one of them for the app in front
     bool realOnly = false;  // which hears no key that a program sends
+    bool shown = false;     // it is only to be seen: the neutral key, unless its own record does what is wished
     bool operator==(const KeyWish &) const = default;
 };
 using KeyWishes = std::array<KeyWish, kKeys>;
@@ -41,14 +42,15 @@ public:
     unsigned apply(LedPort &port, const KeyWishes &wishes, bool everything = true);
     // What that control sent for Tapalight when it was last looked at, if anything.
     const std::optional<KeypadKey> &lent(int key) const { return lent_[key]; }
-    // Of those, the ones that the last apply() took away or found gone.
+    void forgetLent() { lent_ = {}; }  // the keypad has gone, and all that was lent with it
+    // Of those, the ones that the last apply() took away or found gone, also if it then threw.
     const std::vector<KeypadKey> &replaced() const { return replaced_; }
     // What the user should know after the last apply(), though it did not fail.
     const std::optional<std::string> &notice() const { return notice_; }
 
 private:
     std::filesystem::path file_;
-    std::optional<std::string> notice_;
+    std::optional<std::string> notice_, setAside_;      // the second once a damaged file was, for as long as this runs
     std::array<std::optional<Record>, kKeys> misread_;  // what a write of ours that went wrong left there
     std::array<std::optional<Record>, kKeys> given_;    // what is known to be there
     std::array<std::optional<Record>, kKeys> theirs_;   // what someone else put there, even if it looks like ours

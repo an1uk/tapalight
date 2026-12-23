@@ -51,7 +51,10 @@ void Bindings::pressed(int key, double now) {
     if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
     memory_.problem.reset();
     const Action &action = actionOf(keys_, key);
-    if (action.id != "none") releaseAll();  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
+    if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
+        releaseAll();
+        world_.letGoOfLent();
+    }
     if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
     tellHeld();
     action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,

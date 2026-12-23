@@ -59,6 +59,7 @@ struct Around : Desk {
     std::mutex mutex;
     std::string inFront;
     bool french = false;
+    bool deaf = false;  // Windows takes no release and shows no key as down
     std::vector<KeypadKey> held, letGone;
 
     Front front() override {
@@ -73,12 +74,17 @@ struct Around : Desk {
     }
     bool down(const KeypadKey &key) override {
         const std::lock_guard lock(mutex);
-        return std::ranges::find(held, key) != held.end();
+        return !deaf && std::ranges::find(held, key) != held.end();
     }
-    void letGo(const KeypadKey &key) override {
+    bool letGo(const KeypadKey &key) override {
         const std::lock_guard lock(mutex);
-        std::erase(held, key);
-        letGone.push_back(key);
+        if (deaf) return false;
+        if (std::erase(held, key)) letGone.push_back(key);
+        return true;
+    }
+    void setDeaf(bool now) {
+        const std::lock_guard lock(mutex);
+        deaf = now;
     }
     void hold(std::vector<KeypadKey> keys) {
         const std::lock_guard lock(mutex);
@@ -97,7 +103,7 @@ std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &
         port, data,
         [pad] {
             ++pad->connects;
-            if (pad->gone) throw PortError("No FiiO KB1 found.");
+            if (pad->gone) throw Absent("No FiiO KB1 found.");
             return std::make_unique<Wrapper>(pad);
         },
         std::move(desk),
@@ -758,6 +764,75 @@ TEST(engine_leaves_no_lent_key_down_when_it_stops_sleeps_or_loses_the_keypad) {
         }
         CHECK(r.around->wasLetGo() == std::vector{kRightCtrl});
     }
+}
+
+TEST(engine_lets_go_of_a_lent_key_once_Windows_takes_it) {
+    for (const bool asleep : {false, true}) {
+        Room r("claude");
+        r.around->hold({kRightCtrl});
+        r.around->setDeaf(true);
+        if (asleep) r.e->sleep();
+        else r.go("");
+        CHECK(within(1, [&] { return !sends(r.middle(), kRightCtrl); }));
+        CHECK(r.around->wasLetGo().empty());
+        r.around->setDeaf(false);
+        CHECK(within(2, [&] { return r.around->wasLetGo() == std::vector{kRightCtrl}; }));
+    }
+}
+
+TEST(engine_lets_go_of_the_keys_that_the_keypad_holds_by_itself) {
+    Room r("claude");
+    r.around->hold({kRightCtrl, neutralKey(kMiddle)});
+    r.e->letGoOfLent();
+    CHECK(r.around->wasLetGo() == std::vector{kRightCtrl});  // the other is how a hold is known
+    r.go("terminal");
+    REQUIRE(r.gives(kSpace));
+    r.around->hold({kRightCtrl});  // no longer the keypad's
+    REQUIRE(within(1, [&] {
+        const auto lent = r.e->snapshot().lent;  // the media keys of the dial too
+        return std::ranges::find(lent, kSpace) != lent.end() && std::ranges::find(lent, kRightCtrl) == lent.end();
+    }));
+    r.e->letGoOfLent();
+    CHECK(r.around->wasLetGo().size() == 1);
+}
+
+TEST(engine_knows_the_app_that_the_keypad_last_dictated_in) {
+    Room r;
+    CHECK(!r.e->snapshot().lentTo.first);
+    r.go("claude");
+    REQUIRE(r.gives(kRightCtrl));
+    CHECK(within(1, [&] { return r.e->snapshot().lentTo.first == findTool("claude"); }));
+    const double at = r.e->snapshot().lentTo.second;
+    CHECK(at > 0 && at <= static_cast<double>(GetTickCount64()) / 1000.0);
+    r.go("terminal");  // where most keys that are typed have nothing to do with it
+    REQUIRE(r.gives(kSpace));
+    r.go("codex");
+    REQUIRE(r.gives(neutralKey(kMiddle)));
+    CHECK(r.e->snapshot().lentTo.first == findTool("claude"));
+}
+
+TEST(engine_has_every_key_that_is_only_to_be_seen_come_to_Tapalight) {
+    Room r;
+    const int left = static_cast<int>(Control::Left), press = static_cast<int>(Control::Press);
+    Config config;
+    config.keys.left.action = "enter";
+    config.keys.press.action = "media-mute";  // its own
+    r.e->setConfig(config);
+    REQUIRE(taken(*r.e, 0));
+    const auto sent = [&](const KeypadKey &key) {
+        return within(1, [&] {
+            const std::lock_guard lock(r.pad->mutex);
+            return sends(r.pad->port.keys[left], key);
+        });
+    };
+    CHECK(sent({kKeyboardMode, 0, 0x28}));
+    r.e->setWatching(true);
+    CHECK(sent(neutralKey(left)));
+    CHECK(taken(*r.e, 1u << left));
+    CHECK(r.pad->port.keys[press] == r.own[press]);
+    r.e->setWatching(false);
+    CHECK(sent({kKeyboardMode, 0, 0x28}));
+    CHECK(taken(*r.e, 0));
 }
 
 TEST(engine_lends_nothing_for_an_app_in_front_while_it_sleeps) {

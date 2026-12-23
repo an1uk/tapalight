@@ -11,9 +11,18 @@ using namespace tl;
 
 namespace {
 
+struct Pad : SimulatedPort {
+    int refuses = -1, times = 1;  // a key that is not written, that many times
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
+        if (key == refuses && times-- > 0) throw PortError("stale handle");
+        SimulatedPort::writeKey(key, record, original, lent);
+    }
+};
+
 struct Shared : LedPort {
-    std::shared_ptr<SimulatedPort> pad;
-    explicit Shared(std::shared_ptr<SimulatedPort> p) : pad(std::move(p)) {}
+    std::shared_ptr<Pad> pad;
+    explicit Shared(std::shared_ptr<Pad> p) : pad(std::move(p)) {}
     Record read(int led) override { return pad->read(led); }
     void write(int led, const Record &record, const Record &original) override { pad->write(led, record, original); }
     Record readKey(int key) override { return pad->readKey(key); }
@@ -24,12 +33,15 @@ struct Shared : LedPort {
 };
 
 struct Shown : Keyboard {
-    std::vector<KeypadKey> held, letGone;
-    bool down(const KeypadKey &key) override { return std::ranges::find(held, key) != held.end(); }
-    void letGo(const KeypadKey &key) override {
-        std::erase(held, key);
-        letGone.push_back(key);
+    std::vector<KeypadKey> held, letGone, given_;
+    int deaf = 0;  // how often it does not take a release, as in front of a program running as administrator
+    bool down(const KeypadKey &key) override { return !deaf && std::ranges::find(held, key) != held.end(); }
+    bool letGo(const KeypadKey &key) override {
+        if (deaf) return !deaf--;
+        if (std::erase(held, key)) letGone.push_back(key);
+        return true;
     }
+    void given(const KeypadKey &key) override { given_.push_back(key); }
 };
 
 KeyWish neutralWish(int key) { return {{neutralKey(key)}, neutralKey(key), false}; }
@@ -37,12 +49,13 @@ KeyWish neutralWish(int key) { return {{neutralKey(key)}, neutralKey(key), false
 struct Setup {
     TempDir dir;
     std::shared_ptr<Shown> keyboard = std::make_shared<Shown>();
-    std::shared_ptr<SimulatedPort> pad = std::make_shared<SimulatedPort>();
+    std::shared_ptr<Pad> pad = std::make_shared<Pad>();
     int connects = 0;
-    bool absent = false;
+    bool absent = false, busy = false;
     KeyKeeper keeper{dir.path, [this]() -> std::unique_ptr<LedPort> {
                          ++connects;
-                         if (absent) throw PortError("No FiiO KB1 found.");
+                         if (absent) throw Absent("No FiiO KB1 found.");
+                         if (busy) throw PortError("The keypad did not answer.");
                          return std::make_unique<Shared>(pad);
                      }, keyboard};
     KeyWishes one{};
@@ -190,6 +203,88 @@ TEST(KeyKeeper_lets_go_of_what_was_down_when_the_keypad_went) {
     CHECK(!s.keeper.shouldWait(s.elsewhere, 10));  // for a keypad that is not there
     CHECK(!s.keeper.keep(s.inFront));
     CHECK(s.keyboard->letGone.size() == 1);
+}
+
+TEST(KeyKeeper_lets_go_again_until_Windows_takes_it) {
+    for (const bool unplugged : {false, true}) {
+        Dictating s;
+        s.keeper.keep(s.inFront);
+        s.keyboard->held = {kRightCtrl};
+        s.keyboard->deaf = 3;
+        s.absent = s.pad->failOnce = unplugged;
+        CHECK(s.keeper.keep(s.elsewhere) == !unplugged);
+        s.keeper.keep(s.elsewhere);
+        CHECK(s.keyboard->letGone.empty());
+        for (int i = 0; i < 3; i++) s.keeper.letGoOwed();
+        CHECK(s.keyboard->letGone == std::vector{kRightCtrl});
+        s.keyboard->held = {kRightCtrl};
+        s.keeper.letGoOwed();
+        CHECK(s.keyboard->letGone.size() == 1);
+    }
+    Dictating s;
+    s.keeper.keep(s.inFront);
+    s.keyboard->held = {kRightCtrl};
+    s.keyboard->deaf = 3;
+    s.keeper.keep({});
+    s.keeper.finish();
+    CHECK(s.keyboard->letGone == std::vector{kRightCtrl});
+}
+
+// It may well be held there, and be let go of there.
+TEST(KeyKeeper_does_not_take_a_keypad_that_fails_for_one_that_is_gone) {
+    const auto failing = [](Dictating &s) {
+        s.keeper.keep(s.inFront);
+        s.busy = s.pad->failOnce = true;
+        CHECK(!s.keeper.keep(s.inFront));
+        s.keyboard->held = {kRightCtrl};
+        CHECK(!s.keeper.keep(s.inFront));
+        CHECK(s.keyboard->letGone.empty());
+        CHECK(s.keeper.shouldWait(s.elsewhere, 10));
+    };
+    Dictating unplugged;
+    failing(unplugged);
+    unplugged.absent = true;
+    CHECK(!unplugged.keeper.keep(unplugged.inFront));
+    CHECK(unplugged.keyboard->letGone == std::vector{kRightCtrl});
+
+    Dictating recovered;
+    failing(recovered);
+    recovered.busy = false;
+    CHECK(recovered.keeper.keep({}));
+    CHECK(recovered.keyboard->letGone == std::vector{kRightCtrl});
+
+    Dictating ended;  // while it still fails
+    failing(ended);
+    CHECK(!ended.keeper.keep({}));
+    ended.keeper.finish();
+    CHECK(ended.keyboard->letGone == std::vector{kRightCtrl});
+}
+
+TEST(KeyKeeper_lets_go_of_a_key_that_two_controls_gave_back_in_two_tries) {
+    for (const int times : {1, 2}) {
+        Dictating s;
+        s.elsewhere[2] = neutralWish(2);
+        s.elsewhere[2].keys.push_back(kRightCtrl);
+        s.inFront[2] = s.elsewhere[2];
+        s.inFront[2].now = kRightCtrl;
+        s.keeper.keep(s.inFront);
+        s.keyboard->held = {kRightCtrl};
+        s.pad->refuses = 2;  // the middle key has been written by then
+        s.pad->times = times;
+        CHECK(s.keeper.keep(s.elsewhere) == (times == 1));
+        CHECK(s.keyboard->letGone.empty() == (times == 2));  // the left key may still hold it
+        CHECK(s.keeper.keep(s.elsewhere));
+        CHECK(s.keyboard->letGone == std::vector{kRightCtrl});
+    }
+}
+
+TEST(KeyKeeper_says_what_is_given_when_it_is) {
+    Dictating s;
+    s.keeper.keep(s.elsewhere);
+    s.keeper.keep(s.elsewhere);
+    CHECK(s.keyboard->given_ == std::vector{neutralKey(1)});
+    s.keeper.keep(s.inFront);
+    CHECK((s.keyboard->given_ == std::vector{neutralKey(1), kRightCtrl}));
 }
 
 TEST(KeyKeeper_leaves_a_key_that_another_control_still_has) {

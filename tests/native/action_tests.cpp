@@ -850,6 +850,24 @@ TEST(An_app_that_hears_only_a_real_key_is_sent_none) {
     CHECK(r.world.take() == Log{"forward claude"});
 }
 
+TEST(The_app_that_the_keypad_dictated_in_counts_as_the_one_used_last) {
+    Rig r;
+    r.world.inFront = at::codex;
+    r.press("ai-dictate", 10);
+    r.release("ai-dictate", 11);
+    r.world.inFront = at::none;
+    r.dictation.where = "last";
+    const auto goes = [&](double seen, double now) {
+        r.world.keypadIn = {findTool("claude"), seen};
+        r.world.take();
+        r.press("ai-dictate", now);
+        r.release("ai-dictate", now);
+        return r.world.take();
+    };
+    CHECK(goes(5, 20) == Log{"forward codex"});  // that was before
+    CHECK(goes(15, 30) == Log{"forward claude"});
+}
+
 TEST(A_terminal_that_is_gone_to_first_is_dictated_to_with_the_same_press) {
     Rig r;
     r.world.open = {"terminal"};

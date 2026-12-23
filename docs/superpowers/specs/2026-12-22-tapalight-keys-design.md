@@ -212,7 +212,13 @@ owner asked for this: "make the app make the fiio to send the right ctrl keypres
   neutral key as down, for at most 2 s, and then makes it. It never takes "up" as proof that the key was let go, and
   starts nothing, and ends nothing, because of it.
 - **A lent key left down.** If Windows still shows a lent key as down after the keypad has gone, or after a change
-  and those 2 s, Tapalight lets go of it once. It never presses one.
+  and those 2 s, Tapalight lets go of it once. It never presses one. Where Windows does not take that, or does not say
+  what is down (lock screen, consent prompt, a program running as administrator), it is tried again until it does, and
+  for half a second on quit. A keypad that fails but is still there keeps its key: it can be let go of there.
+- **Any other action of Tapalight's lets go of the held key first**, also one that the keypad holds, if Windows shows
+  it as down. Otherwise Stop would be Ctrl+Esc. A key of the same name held on another keyboard cannot be told from it.
+- **The app used last** is also one in front of which the keypad had the key that dictates. Whether it was pressed
+  there is not known. A terminal does not count, as most of what is typed there has nothing to do with it.
 - **Never saved.** Changing apps writes to the keypad's temporary memory only. The owner's own assignments are on
   file before the first write, and so is each record lent, so that after a crash it is known as ours. Changing apps
   writes nothing to disk.
@@ -241,5 +247,10 @@ nothing but a key is lent that key itself, and Tapalight sends nothing for it.
 - **Letters go by the user's keyboard layout.** The keypad sends a position on the keyboard, not a letter, so the
   position is looked up in the layout in use, and again when the layout changes.
 - A held key now repeats as on any keyboard. The README says so.
+- **While the page "Keys and dial" is in front**, every control with an action has its neutral key, so that it is
+  highlighted and its action is not done. One that does its action by its own assignment is left alone, and not shown.
+- **An older version does not know a lent shortcut or media key.** 0.3.1, started after a crash of this one, takes it for
+  someone else's and leaves it there; only a replug brings the user's own back. A released version cannot be taught it,
+  so this limit is accepted, and the README gives the way round it.
 - The keypad's own assignment stays where it already sends the wanted key. Only the exact record that the chosen
   action needs may be written; the media codes are those seen in the owner's own assignments: 8, 10, 11, 12, 14, 15.

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <iterator>
+#include <mutex>
 #include <string_view>
 
 #include "core/files.h"
@@ -38,6 +39,13 @@ struct EngineWorld : World {
     void holding(int key) override {
         if (const auto there = engine.lock()) there->setHolding(key);
     }
+    void letGoOfLent() override {
+        if (const auto there = engine.lock()) there->letGoOfLent();
+    }
+    std::pair<const Tool *, double> lentTo() override {
+        const auto there = engine.lock();
+        return there ? there->snapshot().lentTo : std::pair<const Tool *, double>{};
+    }
 };
 
 // Keys
@@ -65,6 +73,13 @@ INPUT keyInput(WORD key, bool up) {
     input.ki.wScan = key == VK_SNAPSHOT ? 0x37 : static_cast<WORD>(MapVirtualKeyExW(key, MAPVK_VK_TO_VSC, layout));
     input.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (isExtended(key) ? KEYEVENTF_EXTENDEDKEY : 0);
     return input;
+}
+
+// Whether keys go to the user's own desktop, and not to the lock screen or a consent prompt, which tell us nothing.
+bool desktopIsOurs() {
+    const HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (desktop) CloseDesktop(desktop);
+    return desktop != nullptr;
 }
 
 // False if Windows took less than all, as it does while the lock screen or a consent prompt is up.
@@ -247,7 +262,9 @@ struct RealWorld : EngineWorld {
 
 struct RealDesk : Desk {
     Front last;
+    std::mutex mutex;  // for what is below, as keys are let go of on another thread too
     HKL layout = GetKeyboardLayout(0);
+    std::vector<std::pair<KeypadKey, std::vector<uint16_t>>> made;  // what Windows makes of each key given
 
     Front front() override {
         // For a moment between two windows there is none, which is no reason to change a key.
@@ -258,6 +275,7 @@ struct RealDesk : Desk {
         const auto codes = [](HKL of) {
             return [of](uint16_t key) { return static_cast<uint16_t>(MapVirtualKeyExW(key, MAPVK_VK_TO_VSC_EX, of)); };
         };
+        const std::lock_guard lock(mutex);
         // Each window may have its own. Some, such as a console's, do not say.
         const DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
         if (const HKL now = thread ? GetKeyboardLayout(thread) : nullptr) layout = now;
@@ -272,16 +290,30 @@ struct RealDesk : Desk {
         const auto keys = virtualKeysOf(key);
         return !keys.empty() && std::ranges::all_of(keys, isDown);
     }
-    void letGo(const KeypadKey &key) override {
-        std::vector<INPUT> inputs;
-        for (const uint16_t one : virtualKeysOf(key))
-            if (isDown(one)) inputs.push_back(keyInput(one, true));
-        send(inputs);
+    bool letGo(const KeypadKey &key) override {
+        const auto heard = [] { return desktopIsOurs() && frontHearsUs(); };
+        const bool before = heard();  // asked on both sides, as the front may change meanwhile
+        if (down(key)) {
+            std::vector<INPUT> inputs;
+            for (const uint16_t one : virtualKeysOf(key)) inputs.push_back(keyInput(one, true));
+            if (!send(inputs)) return false;
+        }
+        return before && heard() && !down(key);
+    }
+    void given(const KeypadKey &key) override {
+        const std::lock_guard lock(mutex);
+        std::erase_if(made, [&](const auto &one) { return one.first == key; });
+        made.emplace_back(key, translated(key));
     }
 
 private:
     static bool isDown(uint16_t key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
-    std::vector<uint16_t> virtualKeysOf(const KeypadKey &key) const {
+    std::vector<uint16_t> virtualKeysOf(const KeypadKey &key) {
+        const std::lock_guard lock(mutex);
+        const auto known = std::ranges::find_if(made, [&](const auto &one) { return one.first == key; });
+        return known != made.end() ? known->second : translated(key);
+    }
+    std::vector<uint16_t> translated(const KeypadKey &key) const {
         return virtualKeys(key, [this](uint16_t scanCode) {
             return static_cast<uint16_t>(MapVirtualKeyExW(scanCode, MAPVK_VSC_TO_VK, layout));
         });
@@ -352,9 +384,11 @@ struct SimulatedDesk : Desk {
             return false;  // being written
         }
     }
-    void letGo(const KeypadKey &key) override {
+    bool letGo(const KeypadKey &key) override {
+        if (!down(key)) return true;
         appendLine(folder / L"actions.txt", "let go " + text(key));
         DeleteFileW((folder / L"down.txt").c_str());
+        return true;
     }
 
 private:

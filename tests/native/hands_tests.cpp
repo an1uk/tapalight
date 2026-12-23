@@ -251,6 +251,24 @@ TEST(Bindings_let_go_before_another_action) {
     CHECK(d.bindings.busy());
 }
 
+// Which they did not press and so do not hold.
+TEST(Bindings_let_go_of_what_the_keypad_holds_before_another_action) {
+    Rig d;
+    for (const auto &[key, sent] : {std::pair{kRight, tapped("Esc")}, std::pair{kTurnRight, Log{"wheel -1"}}}) {
+        d.world.lentDown = true;
+        d.bindings.pressed(key, 1);
+        Log wanted{"let go"};  // or it would be Ctrl+Esc, and a zoom
+        wanted.insert(wanted.end(), sent.begin(), sent.end());
+        CHECK(d.world.take() == wanted);
+    }
+    Keys keys = chosen();
+    keys.left.action = "none";
+    d.bindings.set(keys, kAll);
+    d.world.lentDown = true;
+    d.bindings.pressed(kLeft, 2);
+    CHECK(d.world.take().empty());
+}
+
 TEST(Bindings_try_a_release_again_until_Windows_takes_it) {
     Rig d;
     d.dictate(1);

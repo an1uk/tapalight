@@ -35,9 +35,12 @@ struct Snapshot {
     Keys keys;               // what the user chose for them, as of keysTaken
     std::optional<std::string> keysProblem;
     std::vector<SessionInfo> sessions;  // the most urgent first
+    std::vector<KeypadKey> lent;        // what the keypad sends for the actions by itself, neutral keys left out
+    std::pair<const Tool *, double> lentTo{};  // as World has it
 };
 
-// What the engine sees of the PC. The one of the tests and of --simulate is pretended.
+// What the engine sees of the PC. The one of the tests and of --simulate is pretended. down() and letGo() are called on
+// other threads too.
 struct Desk : Keyboard {
     virtual Front front() = 0;
     virtual std::vector<ScanCodes> layouts() = 0;  // the one in use first
@@ -64,6 +67,10 @@ public:
     void frontChanged();
     // As World::holding().
     void setHolding(int key);
+    // As World has it. On the calling thread.
+    void letGoOfLent();
+    // Keys pressed are only to be seen: what the keypad would send for an action is held back meanwhile.
+    void setWatching(bool watching);
     // Before sleep: restores the lights and keys, and touches neither until wake(). Returns when restored, or
     // after 8 s.
     void sleep();

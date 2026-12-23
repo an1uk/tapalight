@@ -47,6 +47,10 @@ struct World {
     virtual void clearFinished() = 0;
     // The control whose key is held for an action that is under way, or -1: it is to keep its neutral key meanwhile.
     virtual void holding(int key) = 0;
+    // Lets go of a key that the keypad itself holds down for an action, as it would join what is sent next.
+    virtual void letGoOfLent() = 0;
+    // The app in which the keypad itself last had the key that dictates, and when; nullptr if there was none.
+    virtual std::pair<const Tool *, double> lentTo() = 0;
 };
 
 // Dictation from the press to the release. If nothing that listens is in front it goes to an app and waits for it. The
@@ -85,6 +89,7 @@ private:
     Dictation dictation_;   // as it was at the press
     Chord chord_;           // what the press sent
     double pressed_ = 0, repeated_ = 0;
+    double lastPressed_ = 0;         // for last_
     std::optional<double> waiting_;  // since when it has looked for the app
     std::optional<Chord> up_;        // a key that may still be down in Windows
     std::vector<Stop> stops_;        // one at most for each program

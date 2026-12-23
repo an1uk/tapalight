@@ -664,6 +664,76 @@ TEST(a_key_changed_by_someone_while_a_shortcut_is_lent_is_never_overwritten) {
     }
 }
 
+TEST(a_key_changed_twice_by_someone_is_never_overwritten) {
+    for (const KeypadKey &second : {neutralKey(kMiddle), kRightCtrl, kSpace}) {  // which Tapalight lends as well
+        Lender l;
+        l.give(kRightCtrl);
+        l.set(lending({kMediaMode, 8}, kOwn[kMiddle]));
+        l.give(kRightCtrl);
+        CHECK(l.keys.notice().has_value());
+        const Record theirs = l.set(lending(second, kOwn[kMiddle]));
+        l.port.writes.clear();
+        l.give(kRightCtrl);
+        l.neutralNow();
+        l.give(kSpace);
+        l.keys.apply(l.port, {});
+        CHECK(l.port.keys[kMiddle] == theirs);
+        CHECK(l.port.writes.empty());
+    }
+}
+
+TEST(a_lent_key_that_someone_has_replaced_may_still_be_down) {
+    Lender l;
+    l.give(kRightCtrl);
+    l.set(lending({kMediaMode, 8}, kOwn[kMiddle]));
+    l.give(kRightCtrl);
+    CHECK(l.keys.replaced() == std::vector{kRightCtrl});
+    l.give(kRightCtrl);
+    CHECK(l.keys.replaced().empty());
+}
+
+TEST(a_neutral_key_kept_for_a_press_under_way_is_still_ours) {
+    Lender l;
+    l.neutralNow();
+    l.wishes[kMiddle] = {{{kMediaMode, 12}}, neutralKey(kMiddle)};  // its own function, once the press has ended
+    CHECK(l.keys.apply(l.port, l.wishes) == 1u << kMiddle);
+    CHECK(sends(l.port.keys[kMiddle], neutralKey(kMiddle)));
+    CHECK(l.keys.owed());
+    l.keys.apply(l.port, {});
+    CHECK(l.port.keys == kOwn);
+    CHECK(!l.keys.owed());
+}
+
+TEST(what_is_only_to_be_seen_has_its_neutral_key) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys keys(dir.path);
+    KeyWishes wishes{};
+    wishes[kLeft].keys = {wishes[kLeft].now = {kKeyboardMode, 1, 0x06}};
+    wishes[kPress] = mediaKey(8);  // which it does by itself
+    CHECK(keys.apply(port, wishes) == 0);
+    for (KeyWish &wish : wishes) wish.shown = !wish.keys.empty();
+    CHECK(keys.apply(port, wishes, false) == 1u << kLeft);
+    CHECK(sends(port.keys[kLeft], neutralKey(kLeft)));
+    CHECK(port.keys[kPress] == kOwn[kPress]);
+    for (KeyWish &wish : wishes) wish.shown = false;
+    CHECK(keys.apply(port, wishes, false) == 0);
+    CHECK(sends(port.keys[kLeft], wishes[kLeft].now));
+}
+
+// A media key that was lent looks like one of the user's own.
+TEST(a_damaged_file_that_is_set_aside_is_told_of) {
+    TempDir dir;
+    KeyPort port;
+    port.keys[kLeft] = lending({kMediaMode, 12}, kOwn[kLeft]);
+    put(dir.path / L"keys.json", "{broken");
+    KeypadKeys keys(dir.path);
+    for (int i = 0; i < 2; i++) {
+        keys.apply(port, take({kRight}));
+        CHECK(keys.notice().value_or("").find("unplug the keypad") != std::string::npos);
+    }
+}
+
 TEST(a_lent_shortcut_in_a_record_changed_elsewhere_is_still_ours) {
     Lender l;
     l.give(kRightCtrl);

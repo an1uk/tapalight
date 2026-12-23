@@ -12,6 +12,10 @@ namespace tl {
 struct PortError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+// There is no keypad.
+struct Absent : PortError {
+    using PortError::PortError;
+};
 // The keypad is a model or firmware this program does not write to.
 struct Unsupported : std::runtime_error {
     using std::runtime_error::runtime_error;

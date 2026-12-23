@@ -43,6 +43,8 @@ struct Engine::State {
     std::shared_ptr<Desk> desk;
     Keys keys;  // what the user chose for them
     int holding = -1;
+    bool watching = false;
+    std::pair<const Tool *, double> lentTo{};
     std::function<Keypad()> check;
     std::function<void()> changed;
     std::optional<Keypad> keypad;
@@ -85,13 +87,20 @@ struct Engine::State {
     // Both, whether or not the other can be: false if either is still owed.
     bool restore() {
         const bool lightsBack = controller.restore(), keysBack = keeper.keep({});
+        keeper.finish();
         return lightsBack && keysBack;
     }
 
     KeyWishes wishesNow() {
         KeyWishes wishes = wishesFor(keys);
         if (!anyWish(wishes)) return wishes;  // and nobody need be asked
-        wishes = wishesFor(keys, {desk->front(), board.sessions(seconds()), desk->layouts()});
+        const Front front = desk->front();
+        wishes = wishesFor(keys, {front, board.sessions(seconds()), desk->layouts()});
+        for (int key = 0; key < kKeys; key++) {
+            if (front.tool && actionOf(keys, key).sent && wishes[key].now != neutralKey(key))
+                lentTo = {front.tool, seconds()};
+            wishes[key].shown = watching && !wishes[key].keys.empty();
+        }
         // What Tapalight is sending meanwhile would end with the key it is held by.
         if (holding >= 0 && !wishes[holding].realOnly && !wishes[holding].keys.empty())
             wishes[holding].now = neutralKey(holding);
@@ -136,6 +145,7 @@ struct Engine::State {
     void step() {
         const double now = seconds();
         controller.tick(now);
+        keeper.letGoOwed();
         tendKeys();
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
@@ -150,6 +160,11 @@ struct Engine::State {
             published.keysTaken = keeper.taken();
             published.keysProblem = keeper.problem();
             published.sessions = board.sessions(seconds());
+            published.lentTo = lentTo;
+            published.lent.clear();
+            for (int key = 0; key < kKeys; key++)
+                if (const auto &lent = keeper.lent(key); lent && lent != neutralKey(key))
+                    published.lent.push_back(*lent);
         }
         const std::optional<std::string> problem = controller.problem();
         const double now = seconds();
@@ -300,6 +315,14 @@ void Engine::frontChanged() {
 
 void Engine::setHolding(int key) {
     state_->post([state = state_.get(), key] { state->holding = key; });
+}
+
+void Engine::letGoOfLent() {
+    for (const KeypadKey &key : snapshot().lent) state_->desk->letGo(key);
+}
+
+void Engine::setWatching(bool watching) {
+    state_->post([state = state_.get(), watching] { state->watching = watching; });
 }
 
 void Engine::setConfig(const Config &config) {

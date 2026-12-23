@@ -102,8 +102,8 @@ The other choices:
 - **Nothing**, or **Keep its own function**, which every control does at first.
 
 **Bring back my own keys** undoes it all. While this page is in front, a key that has an action is shown in the
-list and its action is not done, so you can find out which is which. One that the keypad sends by itself, such as copy
-or the volume, works as always and is not shown.
+list and its action is not done, so you can find out which is which. One whose own function already is its action, such
+as a dial that does the volume, works as always and is not shown.
 
 ### How it works
 
@@ -151,8 +151,8 @@ If you use other shortcuts in those apps, set the same ones with the **...** but
 AI tool there, and its shortcuts and notes are shown. **OK** stores what you changed for every tool, and **Cancel**
 none of it. Do not give Codex's system-wide dictation the same key as Claude's. If no AI app or terminal is in
 front, Tapalight first goes to the one chosen there: the session that needs you, the app used last, Claude or
-Codex. What Tapalight itself holds down or has started ends after 5 minutes at most, and when you press another key
-whose action it does.
+Codex. What Tapalight itself holds down or has started ends after 5 minutes at most. Pressing another key whose action
+Tapalight does ends any dictation.
 
 If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
 come back to Codex within a minute. After that, look whether it is still listening.

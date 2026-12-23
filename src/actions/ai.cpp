@@ -190,8 +190,12 @@ void Dictating::press(World &world, const Dictation &dictation, double now) {
     place_ = world.front();
     if (listener(world.sessions(), place_)) return begin(world);
     place_ = go(world);
-    if (hearsRealKeysOnly(listener({}, place_), place_)) last_ = place_;  // the next press is the keypad's own
-    else if (place_) stage_ = Stage::Waiting;
+    if (hearsRealKeysOnly(listener({}, place_), place_)) {  // the next press is the keypad's own
+        last_ = place_;
+        lastPressed_ = now;
+    } else if (place_) {
+        stage_ = Stage::Waiting;
+    }
     waiting_.reset();  // from the first tick, as opening the app may have taken a while
 }
 
@@ -262,6 +266,7 @@ void Dictating::begin(World &world) {
     if (!chord || hearsRealKeysOnly(tool, place_)) return;
     chord_ = *chord;
     last_ = place_;
+    lastPressed_ = pressed_;
     stage_ = Stage::Talking;
     tapped_ = !isHeld(*tool, place_.terminal);
     if (!tapped_) return world.down(chord_);
@@ -284,6 +289,7 @@ Front Dictating::go(World &world) const {
         return openSession(world, *session);
     }
     // Nothing to tell by: the app dictated to before, or else whichever is there.
+    if (const auto [tool, at] = world.lentTo(); tool && (!last_ || at > lastPressed_)) return bringApp(world, tool);
     if (last_) return last_.terminal ? bringTerminal(world) : bringApp(world, last_.tool);
     for (const Tool *tool : allTools())
         if (ownDictation(*tool, false))

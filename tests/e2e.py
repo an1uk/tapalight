@@ -761,6 +761,11 @@ def real_key_tests(app, started):
     check(len(app.done()) == count, "and nobody needs to let go of it")
     go("claude", real)
     app.write("down.txt", "011000")
+    count = len(app.done())
+    press(process, LEFT)
+    check(app.done()[count:] == ["let go 011000"], "another action lets go of the key that the keypad holds")
+    app.write("down.txt", "011000")
+    count = len(app.done())
     waited = go("", neutral)
     check(1500 < waited < 2700, "a key that seems to stay down holds it up for 2 s (%.0f ms)" % waited)
     check(within(1, lambda: app.done()[count:] == ["let go 011000"]), "and is let go of once")
@@ -907,7 +912,8 @@ def page_tests(app, started):
         user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, page, 0)
 
     def chosen(row):
-        return config_of(app)["Keys"][row]
+        within(2, lambda: "Keys" in config_of(app))  # it may be being replaced
+        return config_of(app).get("Keys", {}).get(row, {"Action": None})
 
     def selected(row):
         return user32.SendMessageW(window.item(KEY_ACTION + row), CB_GETCURSEL, 0, 0)
@@ -987,6 +993,13 @@ def page_tests(app, started):
     turn_to(1)
     choose(0, "Keyboard: Copy")
     check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list is stored")
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70)),
+          "the keypad sends no plain key while the page is in front")
+    check(within(5, lambda: press(process, LEFT) or window.text(KEY_HINT) == "That was the left key."),
+          "so that one too is shown")
+    user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
+    check(within(5, lambda: app.sends(LEFT) == layer(1, 0x06)), "and sends it again with another app in front")
     # As the arrow keys, Enter and Esc do in the open list.
     box = window.item(KEY_ACTION)
     for key, action, what in ((0x1B, "copy", "leaving the open list with Esc changes nothing"),

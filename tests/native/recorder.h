@@ -40,6 +40,8 @@ struct Recorder : World {
     std::set<std::string> open{"claude", "codex", "terminal"};  // what can be brought forward
     std::vector<SessionInfo> all;
     int held = -1;  // the control last said to be held
+    bool lentDown = false;                         // whether the keypad holds a key by itself
+    std::pair<const Tool *, double> keypadIn{};  // what lentTo() says
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
     bool up(const tl::Chord &chord) override {
@@ -71,6 +73,10 @@ struct Recorder : World {
     void togglePause() override { log.push_back("pause"); }
     void clearFinished() override { log.push_back("clear"); }
     void holding(int key) override { held = key; }
+    void letGoOfLent() override {
+        if (std::exchange(lentDown, false)) log.push_back("let go");
+    }
+    std::pair<const Tool *, double> lentTo() override { return keypadIn; }
 
     Log take() { return std::exchange(log, {}); }
 
