@@ -3,6 +3,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include "app/resource.h"
@@ -12,22 +13,47 @@ namespace tl {
 namespace {
 
 constexpr UINT kScaled = WM_APP + 24;  // to itself: its scale has changed
-// In dialog units.
+constexpr int kPoints = 9;             // the size of the dialog's own font
+// In dialog units, for a font of that size.
 constexpr int kMargin = 8, kWidest = 230, kNarrowest = 90, kButtonWidth = 50, kButtonHeight = 14, kFoot = 26;
 
 struct Message {
     const std::wstring &text;
     UINT kind;
     HICON icon = nullptr;
+    HFONT font = nullptr;
     int foot = 0;  // where the lower part begins, in pixels
 };
 
-// Makes the dialog as large as the text needs, in the middle of the screen its owner is on.
+// Gives the dialog Windows' font for messages, which is as large as the user has asked for in Windows.
+void setFont(HWND dialog, Message &message, UINT dpi) {
+    NONCLIENTMETRICSW metrics{};
+    metrics.cbSize = sizeof metrics;
+    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, dpi)) return;
+    const HFONT font = CreateFontIndirectW(&metrics.lfMessageFont);
+    if (!font) return;
+    for (const int id : {IDC_MESSAGETEXT, IDOK})
+        SendDlgItemMessageW(dialog, id, WM_SETFONT, reinterpret_cast<WPARAM>(font), 0);
+    if (message.font) DeleteObject(message.font);
+    message.font = font;
+}
+
+// Makes the dialog as large as the text needs.
 void layOut(HWND dialog, Message &message) {
     const auto item = [dialog](int id) { return GetDlgItem(dialog, id); };
     RECT margin{kMargin, kFoot, 0, 0}, widths{kNarrowest, 0, kWidest, 0}, button{0, 0, kButtonWidth, kButtonHeight};
-    for (RECT *r : {&margin, &widths, &button}) MapDialogRect(dialog, r);
-    const int gap = margin.left, size = GetSystemMetricsForDpi(SM_CXICON, GetDpiForWindow(dialog));
+    const UINT dpi = GetDpiForWindow(dialog);
+    setFont(dialog, message, dpi);
+    const HFONT letters = reinterpret_cast<HFONT>(SendMessageW(item(IDC_MESSAGETEXT), WM_GETFONT, 0, 0));
+    const int usual = MulDiv(kPoints, static_cast<int>(dpi), 72);
+    LOGFONTW font{};
+    GetObjectW(letters, sizeof font, &font);
+    const int now = font.lfHeight ? std::abs(font.lfHeight) : usual;
+    for (RECT *r : {&margin, &widths, &button}) {
+        MapDialogRect(dialog, r);
+        for (LONG *side : {&r->left, &r->top, &r->right, &r->bottom}) *side = MulDiv(*side, now, usual);
+    }
+    const int gap = margin.left, size = GetSystemMetricsForDpi(SM_CXICON, dpi);
     const HICON old = message.icon;
     message.icon = nullptr;
     LoadIconWithScaleDown(nullptr, message.kind == MB_ICONWARNING ? IDI_WARNING : IDI_INFORMATION, size, size,
@@ -37,9 +63,9 @@ void layOut(HWND dialog, Message &message) {
 
     RECT text{0, 0, widths.right, 0};
     const HDC dc = GetDC(dialog);
-    const HGDIOBJ font = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0)));
+    const HGDIOBJ before = SelectObject(dc, letters);
     DrawTextW(dc, message.text.c_str(), -1, &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
-    SelectObject(dc, font);
+    SelectObject(dc, before);
     ReleaseDC(dialog, dc);
     const int left = 2 * gap + size, high = std::max(size, static_cast<int>(text.bottom));
     const int width = left + std::max(widths.left, text.right) + 2 * gap;
@@ -57,12 +83,20 @@ void layOut(HWND dialog, Message &message) {
     GetClientRect(dialog, &inside);
     const int w = window.right - window.left - inside.right + width;
     const int h = window.bottom - window.top - inside.bottom + message.foot + margin.top;
+    SetWindowPos(dialog, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(dialog, nullptr, TRUE);
+}
+
+// Puts it in the middle of the screen its owner is on.
+void centre(HWND dialog) {
+    RECT window{};
+    GetWindowRect(dialog, &window);
     MONITORINFO monitor{sizeof monitor, {}, {}, 0};
     GetMonitorInfoW(MonitorFromWindow(dialog, MONITOR_DEFAULTTONEAREST), &monitor);
     const RECT &area = monitor.rcWork;
-    SetWindowPos(dialog, nullptr, (area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2, w, h,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-    InvalidateRect(dialog, nullptr, TRUE);
+    SetWindowPos(dialog, nullptr, (area.left + area.right - (window.right - window.left)) / 2,
+                 (area.top + area.bottom - (window.bottom - window.top)) / 2, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // Ctrl+C copies a message, as it does in Windows' own.
@@ -103,6 +137,7 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
             SetDlgItemTextW(dialog, IDC_MESSAGETEXT, shown->text.c_str());
             SetWindowSubclass(GetDlgItem(dialog, IDOK), keys, 0, lParam);
             layOut(dialog, *shown);
+            centre(dialog);
             followTheme(dialog);
             MessageBeep(shown->kind);
             return TRUE;
@@ -139,6 +174,7 @@ void showMessage(HINSTANCE instance, HWND owner, const std::wstring &text, UINT 
     Message message{text, kind};
     DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_MESSAGE), owner, proc, reinterpret_cast<LPARAM>(&message));
     if (message.icon) DestroyIcon(message.icon);
+    if (message.font) DeleteObject(message.font);
 }
 
 }  // namespace tl

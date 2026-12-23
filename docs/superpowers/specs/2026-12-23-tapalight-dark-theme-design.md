@@ -21,7 +21,7 @@ The owner asked: "add a dark theme and make automatically switch with windows th
   contrast by its own WM_SETTINGCHANGE and WM_THEMECHANGED. No timer.
 - Title bars use the documented DwmSetWindowAttribute. For lists, scroll bars and menus Windows has no documented
   way; the usual one is the "DarkMode_" visual styles and two unnamed functions in uxtheme.dll. They are looked up when
-  the program runs, only on Windows builds known to have them (18362 or later), and only from the system folder.
+  the program runs, only on Windows builds known to have all of it (19041 or later), and only from the system folder.
   **Where anything is missing, the whole window stays light**, never half dark or unreadable.
 - What those styles do not cover (tabs, the text of check boxes, disabled text, links) Tapalight draws itself, keeping
   the focus mark, the disabled look and what a screen reader is told.

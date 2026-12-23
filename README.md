@@ -228,8 +228,9 @@ measured on a copy using the pretend keypad.
 - If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
   does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
-- Dark windows should need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray
-  menu is Windows' own dim grey, and the small black arrow beside the brightness bar of the colour dialog is hard to see.
+- Dark windows need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray menu is
+  Windows' own dim grey (a contrast of 2.7 to 1; the settings window says the same in full), and the small black arrow
+  beside the brightness bar of the colour dialog is hard to see.
 - **Open an AI app** can start Claude and Codex only as they are packaged today; if the app is already open, it is
   brought to the front.
 - On a 1080-pixel-high screen the settings window should fit above the taskbar at up to 200 % scale (calculated, and
@@ -263,8 +264,9 @@ Keys and dial, new in 0.3:
 - Setting the keys with the SayoDevice configurator instead.
 - The settings window with a screen reader or in high contrast.
 - Dark windows: the change when Windows itself is switched, any Windows but one Windows 11 PC, 200 % scale,
-  and the dialogs that choose a file or folder. The tests tell a test copy that the setting has changed, and look at
-  pictures of its windows in light and dark, at 100, 125 and 150 %.
+  the dialogs that choose a file or folder, and a message with Windows' larger text size. The tests tell a test copy
+  that the setting has changed, and look at pictures of all its other windows in light and dark, at 125 %. At 100 and
+  150 % they look only at the first page of the settings window, with 20 tools, in the dark.
 - The two links in **About**, which the tests only record. With more AI tools than the two there are, the window has
   been tried only in a test build with 20, 18 of them invented.
 

@@ -13,7 +13,9 @@
 namespace tl {
 namespace {
 
-constexpr DWORD kFirstBuild = 18362;  // of Windows, with the two unnamed functions as they are used here
+// Windows 10 2004. The two unnamed functions are as they are used here since 18362, but the title bar's attribute is
+// not, and the tray menu could not know that before a window has opened.
+constexpr DWORD kFirstBuild = 19041;
 constexpr const wchar_t *kFollows = L"Tapalight.Theme";     // a property of the windows that follow the theme
 constexpr const wchar_t *kLater = L"Tapalight.ThemeLater";  // of an open list that is to get its style
 

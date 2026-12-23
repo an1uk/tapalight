@@ -428,7 +428,9 @@ gdi32.CreateDIBSection.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.UI
 user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HANDLE, wintypes.UINT]
 user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 WM_SETTINGCHANGE, WM_CONTEXTMENU, WM_CANCELMODE, WM_CHANGEUISTATE, WM_THEMECHANGED = 0x1A, 0x7B, 0x1F, 0x127, 0x31A
-COLOUR, TRY = 130, 150
+SPI_SETHIGHCONTRAST, COLOR_HIGHLIGHT = 0x43, 13
+COLOUR, TRY, KEY_NAME = 130, 150, 160
+EDGE, MARKED = 0x9B9B9B, 0x005FB8  # as theme.h has them
 
 
 class Picture:
@@ -1257,7 +1259,12 @@ def list_tests(app, started):
           "all of the list is seen, with no scroll bar")
     check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
     window.click(CODEX_BUTTON)
-    window.ask("connecting shows its note").close()
+    note = window.ask("connecting shows its note")
+    for scale in other_scales(note.handle):
+        there = work_area(user32.MonitorFromWindow(wintypes.HWND(note.handle), 2))
+        place = rect(note.handle)
+        check((place.left, place.top) == (there.left + 20, there.top), "at %d %% it stays where it was put" % scale)
+    note.close()
     check(within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and the button now disconnects")
     check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
     window.close()
@@ -1484,17 +1491,23 @@ def theme_tests(app, started):
     """Light and dark, as theme.txt in the test's folder says it is in Windows. This PC's own setting is not read."""
     os.mkdir(app.data)
     app.write("theme.txt", "light")
+    lights = ["1040C0", "FF8000", "20C060", "D01050"]  # none of which is the same with its red and blue swapped
+    app.write("config.json", json.dumps({"Looks": {name: {"Colour": colour, "Pulse": False} for name, colour in zip(
+        ("Running", "Attention", "Done", "Failed"), lights)}}))
     process = app.start()
     started.append(process)
     window = Window(process)
     events = windows(process.pid, "Tapalight.Events")[0]
 
-    def tell(setting):
+    colours = ctypes.create_unicode_buffer("ImmersiveColorSet")
+    by_colours = (WM_SETTINGCHANGE, 0, ctypes.addressof(colours))
+    by_contrast, by_style = (WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST, 0), (WM_THEMECHANGED, 0, 0)
+
+    def tell(setting, how=by_colours):
         """Says to the test copy's own windows that this is now what Windows is set to."""
         app.write("theme.txt", setting)
-        what = ctypes.create_unicode_buffer("ImmersiveColorSet")
         for to in [events] + windows(process.pid, "#32770"):
-            user32.SendMessageW(to, WM_SETTINGCHANGE, 0, ctypes.addressof(what))
+            user32.SendMessageW(to, *how)
 
     def look(handle):
         time.sleep(0.4)  # Windows fades some changes
@@ -1547,6 +1560,13 @@ def theme_tests(app, started):
         """Each window there is, by name, open while it is this generator's turn."""
         user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
         yield "the lights page", window.dialog
+        hooks = os.path.join(app.codex, "hooks.json")
+        with open(hooks, "w", encoding="utf-8") as f:
+            f.write("not json tapalight-hook")
+        check(within(8, lambda: user32.IsWindowVisible(window.item(PROBLEM))), "a problem is shown")
+        yield "the page with a problem", window.dialog
+        os.remove(hooks)
+        check(within(8, lambda: not user32.IsWindowVisible(window.item(PROBLEM))), "and is gone")
         for name, button in (("About", ABOUT), ("the colour dialog", COLOUR), ("a message", CLAUDE_BUTTON)):
             window.click(button)
             asked = window.ask(name + " opens")
@@ -1582,10 +1602,54 @@ def theme_tests(app, started):
             check(lightness(titles[1]) < 0.1, "and so is its title bar")
         tell("light")
         check(same(handle, light[name]), "it is as it was in light once Windows is")
-        tell("dark contrast")
-        check(same(handle, light[name]), "and in high contrast nothing is of our own")
         tell("dark")
-        check(same(handle, dark), "and dark again")
+        for how in (by_contrast, by_style):
+            tell("dark contrast", how)
+            check(same(handle, light[name]), "and in high contrast nothing is of our own")
+            tell("dark", how)
+            check(same(handle, dark), "and dark again")
+
+    # What the box with the problems, the colours and a key just pressed look like in each.
+    def strip():
+        """The scroll bar of the box."""
+        width = user32.GetSystemMetricsForDpi(2, dpi_of(window.dialog))
+        return [row[-width:] for row in look(window.dialog).part(window.item(PROBLEM))]
+
+    def swatches():
+        picture, found = look(window.dialog), []
+        for i in range(4):
+            rows = picture.part(window.item(COLOUR + i))
+            high, wide = len(rows) // 3, len(rows[0]) // 3
+            found.append("%06X" % ground([row[wide:-wide] for row in rows[high:-high]]))
+        return found
+
+    def lit():
+        """The background of the name of the right key, just after a press of it."""
+        user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+        press(process, RIGHT)
+        rows = Picture(window.dialog, process.pid).part(window.item(KEY_NAME + 2))
+        return ground(rows), max(contrast(ground(rows), p) for row in rows for p in row) > 4  # in light the system's
+
+    system = user32.GetSysColor(COLOR_HIGHLIGHT)
+    highlight = (system & 0xFF) << 16 | system & 0xFF00 | system >> 16
+    with open(os.path.join(app.codex, "hooks.json"), "w", encoding="utf-8") as f:
+        f.write("not json tapalight-hook")
+    window.click(SUGGESTED)
+    check(within(5, lambda: app.assigned() is True), "keys are lent")
+    for setting, marked in (("light", highlight), ("dark", MARKED)):
+        tell(setting)
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+        check(within(5, lambda: lit() == (marked, True)), "a key that is pressed stands out, " + setting)
+        check(within(5, lambda: ground(look(window.dialog).part(window.item(KEY_NAME + 2))) != marked), "for a moment")
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
+        check(within(4, lambda: swatches() == lights), "the colours are those of the lights: %s" % swatches())
+        check(within(8, lambda: user32.IsWindowVisible(window.item(PROBLEM))), "a problem is shown")
+        check(within(4, lambda: (lightness(ground(strip())) < 0.1) == (setting == "dark")), "with its scroll bar")
+    check(within(4, lambda: ground(look(window.dialog).part(window.item(PROBLEM))[:1]) == EDGE), "and its own edge")
+    os.remove(os.path.join(app.codex, "hooks.json"))
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+    window.click(OWN_KEYS)
+    check(within(5, lambda: app.assigned() is False), "the keys are given back")
 
     # What was typed, chosen and in use stays.
     pick(3, "Open: An app, file, folder or web page")
