@@ -114,11 +114,13 @@ void KeysPage::fill() {
     // In two columns, each read downwards, and the last under both: it has a list beside it.
     const int last = static_cast<int>(places_.size()) - 1, down = (last + 1) / 2;
     const int lastTop = KEY_CHOICE_TOP + down * KEY_CHOICE_STEP;
+    HWND inForce = nullptr;
     for (int place = 0; place < KEY_CHOICES; place++) {
         const HWND choice = item(IDC_KEYCHOICE + place);
         const Action *offered = place <= last ? places_[static_cast<size_t>(place)] : nullptr;
         const bool chosen = place > last ? false : offered ? offered == &now && !other_ : !listed || other_;
         SendMessageW(choice, BM_SETCHECK, chosen ? BST_CHECKED : BST_UNCHECKED, 0);
+        if (chosen) inForce = choice;
         setText(choice, place > last ? L"" : offered ? offered->name : kElse);
         if (place > last) continue;
         RECT wanted{KEY_CHOICE_LEFT + (offered ? place / down * KEY_CHOICE_ACROSS : 0),
@@ -131,6 +133,16 @@ void KeysPage::fill() {
         if (!EqualRect(&is, &wanted))
             SetWindowPos(choice, nullptr, wanted.left, wanted.top, wanted.right - wanted.left, wanted.bottom - wanted.top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    // The keyboard stays with what is being set. Windows gives the focus back to where it was each time the window
+    // returns to the front, and a choice that gets it, unless it is the one in force, says that it was clicked; a
+    // control of the picture that gets it is the one to set.
+    if (const HWND at = GetFocus(); at && !offering_) {
+        const int id = GetDlgCtrlID(at);
+        const bool choice = GetParent(at) == dialog_ && id >= IDC_KEYCHOICE && id < IDC_KEYCHOICE + KEY_CHOICES;
+        const bool cap = GetParent(at) == item(IDC_PICTURE) && KeypadPicture::controlOf(id) >= 0;
+        const HWND to = choice ? inForce : cap ? picture_.cap(selected_) : at;
+        if (to && to != at) SendMessageW(dialog_, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(to), TRUE);
     }
     moveTo(IDC_KEYOTHER, KEY_OTHER_LEFT, lastTop - 1);
     moveTo(IDC_KEYMORE, KEY_MORE_LEFT, lastTop - 2);

@@ -108,8 +108,9 @@ layout** set up to 0.5.
 - **Accept or send** presses Enter once for each press, and only while an AI app or a terminal is in front. It
   approves what is asked there, so read it first. Holding the key does not repeat it.
 - **Stop or reject** presses Esc, in the same places only.
-- **Switch mode** presses the key that changes mode in the tool in front. Only Claude Code in a terminal has one so
-  far: Shift+Tab. Elsewhere the key does nothing.
+- **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
+  that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
+  does nothing.
 
 The other actions:
 
@@ -216,7 +217,9 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   look for which AI tools or other programs are installed: the list of tools is the same on every PC, and of each
   it reads only the settings file its hooks go in, to see whether it is connected. It asks
   Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
-  which keyboard layouts there are and whether a key it lent is down. The hook passes on event names, tool
+  which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
+  held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
+  name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
   which the link to that session needs.
 

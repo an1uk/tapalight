@@ -53,11 +53,14 @@ Worth knowing:
 ## Privacy
 
 - Tapalight sends nothing off your PC, and logs neither events nor what your keys do.
-- It sees no typing. It asks Windows for the keys F19 to F24 only, which hardly any keyboard has. To know what a
-  key should do, it also asks which program is in front.
+- It sees no typing. From Windows it takes the keys F19 to F24, which hardly any keyboard has, and no others. It
+  also asks Windows which program is in front, whether Ctrl, Shift, Alt or the Windows key is held, whether a key
+  it lent to the keypad is down, and which keyboard layouts there are.
 - From an AI tool it is told event names, tool names and IDs. Never prompts, commands, file paths or replies.
 - It does not look for which programs are installed. Of each AI tool it reads only the settings file its hooks go
-  in, to see whether it is connected.
+  in, to see whether it is connected. To bring an AI app or a terminal to the front it looks through the open
+  windows for one, by the program's name, and before it opens a link it asks Windows whether any app opens such
+  links.
 - Outside its own folder, `%LOCALAPPDATA%\Tapalight`, it changes only the hook entries in Claude's `settings.json`
   and Codex's `hooks.json`, and Windows' start-up entry if you tick **Start with Windows**. A backup of a settings
   file is made before each change, and **Disconnect** or uninstalling removes the entries.

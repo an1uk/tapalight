@@ -406,6 +406,33 @@ class Window:
         user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
         user32.PostMessageW(info.focus, WM_KEYDOWN, key, 1)
 
+    def put_focus(self, control, arrow=0):
+        """Gives a control the focus as Windows itself would, or as it does for an arrow key: there it also clicks
+        a choice that is not marked, the key still being down. 0 as the control takes the focus away."""
+        mine, theirs = kernel32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None)
+        user32.PeekMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0, 0)  # this thread is to have a queue to share
+        if not user32.AttachThreadInput(mine, theirs, True):
+            fail("the test could not share the window's keyboard")
+        try:
+            keys = (ctypes.c_ubyte * 256)()
+            user32.GetKeyboardState(keys)
+            for key in (VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN):
+                keys[key] = 0x80 if key == arrow else 0
+            user32.SetKeyboardState(keys)
+            user32.SetFocus(wintypes.HWND(control))
+            if arrow and not user32.SendMessageW(wintypes.HWND(control), BM_GETCHECK, 0, 0):
+                user32.SendMessageW(wintypes.HWND(control), BM_CLICK, 1, 0)
+            keys[arrow] = 0
+            user32.SetKeyboardState(keys)
+        finally:
+            user32.AttachThreadInput(mine, theirs, False)
+
+    def away_and_back(self):
+        """Another window comes to the front and this one again: Windows keeps the focus for it, and gives it back."""
+        user32.SendMessageW(self.dialog, WM_ACTIVATE, 0, 0)
+        self.put_focus(0)
+        user32.SendMessageW(self.dialog, WM_ACTIVATE, 1, 0)
+
     def text(self, ident):
         return text_of(self.item(ident))
 
@@ -1275,7 +1302,49 @@ def page_tests(app, started):
     window.select(4)
     check(in_force() == ["Scroll"] and not user32.IsWindowEnabled(window.item(KEY_MORE)), "scrolling has none")
 
+    # The focus alone chooses nothing. A choice that gets it says it was clicked, and Windows gives the focus back
+    # to where it was each time the window returns to the front.
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    window.select(0)
+    window.put_focus(window.item(KEY_CHOICE))
+    check(window.focus() == KEY_CHOICE and in_force() == ["Accept or send (Enter)"], "the focus on the choice in force")
+    press(process, MIDDLE)
+    check(within(5, lambda: window.text(KEY_TITLE) == "Middle key") and in_force() == ["Dictate (hold to talk)"],
+          "and a key pressed on the keypad, which is then the one to set")
+    check(within(3, lambda: window.focus() == KEY_CHOICE + 2), "the focus goes to what that one does")
+    window.away_and_back()
+    time.sleep(0.3)
+    check(actions()[:3] == ["ai-accept", "ai-dictate", "ai-stop"] and in_force() == ["Dictate (hold to talk)"],
+          "another window in front and back again changes no key")
+    window.put_focus(window.cap(0))
+    check(within(3, lambda: window.text(KEY_TITLE) == "Left key"), "the focus on a control of the picture")
+    press(process, RIGHT)
+    check(within(5, lambda: window.text(KEY_TITLE) == "Right key" and window.focus() == KEYCAP + 2),
+          "goes with a key pressed on the keypad too")
+    window.away_and_back()
+    time.sleep(0.3)
+    check(window.text(KEY_TITLE) == "Right key", "so that it is still the one to set afterwards")
+    # An arrow key that comes to a choice may be on its way to another.
+    window.select(0)
+    window.put_focus(window.item(KEY_CHOICE))
+    window.put_focus(window.item(KEY_CHOICE + 1), VK_DOWN)
+    time.sleep(0.2)
+    check(actions()[0] == "ai-accept" and in_force() == ["Stop or reject (Esc)"], "a choice reached by an arrow key waits")
+    window.put_focus(window.item(KEY_CHOICE + 3), VK_DOWN)
+    check(within(3, lambda: actions()[0] == "ai-attention"), "and the one the arrows stop at is taken")
+    time.sleep(0.3)
+    check(actions()[0] == "ai-attention" and done() == [], "that one alone, and nothing is pressed for it")
+    window.choose(0, "Accept or send (Enter)")
+    check(within(5, lambda: actions()[0] == "ai-accept"), "a click takes a choice at once")
+    user32.SendMessageW(window.item(KEY_CHOICE + 6), BM_CLICK, 0, 0)
+    check(within(3, lambda: user32.SendMessageW(window.item(KEY_OTHER), 0x157, 0, 0))  # CB_GETDROPPEDSTATE
+          and in_force() == ["Something else"] and window.focus() == KEY_OTHER,
+          '"Something else" opens the list of all the rest')
+    user32.SendMessageW(window.item(KEY_OTHER), CB_SHOWDROPDOWN, 0, 0)  # closed again, nothing taken
+    check(within(3, lambda: in_force() == ["Accept or send (Enter)"]) and actions()[0] == "ai-accept",
+          "and closed with nothing taken from it, the key is as it was")
+    time.sleep(1.2)  # the key that was shown is no longer lit
+
     check(within(5, lambda: press(process, RIGHT) or window.text(KEY_HINT) == "That was the right key."),
           "a key pressed while the page is in front is shown")
     check(window.text(KEY_TITLE) == "Right key" and in_force() == ["Stop or reject (Esc)"],
@@ -1286,10 +1355,12 @@ def page_tests(app, started):
     user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
     check(within(5, lambda: press(process, RIGHT) or done()[:2] == ["down Esc", "up Esc"]),
           "with another app in front it acts")
-    time.sleep(0.3)
+    time.sleep(0.5)
     before = len(done())
-    check(within(5, lambda: press(process, LEFT) or done()[before:before + 2] == ["down Enter", "up Enter"]),
-          "and the left key presses Enter, an AI app being in front")
+    press(process, LEFT)
+    check(within(5, lambda: len(done()) > before) and not time.sleep(0.5)
+          and done()[before:] == ["down Enter", "up Enter"],
+          "and the left key presses Enter once for a press, an AI app being in front")
     app.write("front.txt", "")
     time.sleep(0.5)
     before = len(done())

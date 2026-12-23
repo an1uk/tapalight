@@ -72,8 +72,10 @@ the short list, or none. So the page has no list of favourites of its own, and a
   while it is held, and a held Accept would approve one thing after another. Under the list it says: "Accept
   presses Enter, in an AI app or a terminal only. Read what it approves."
 - **Switch mode**, `ai-mode`. The key is in the tool's own file, for its app and for a terminal, as its dictation
-  key is. Only Claude Code in a terminal has one so far: Shift+Tab, from its documentation. Where the tool in front
-  has none, the key does nothing. In a terminal the tool is the one heard from last, as for dictation **(call)**.
+  key is. Only Claude Code in a terminal has one so far: Shift+Tab, from its documentation. An app
+  that has none gets nothing. In a terminal the tool is the one heard from last of those that have such a key, as
+  for dictation, and with none heard from the first that has one: so far every terminal gets Shift+Tab, whatever
+  runs in it **(call)**.
 - **Stop** is now shown as "Stop or reject (Esc)". Its id stays `ai-stop`.
 - The plain "Keyboard: Enter" stays, with its warning, for those who have chosen it.
 
@@ -135,6 +137,11 @@ Choosing a layout keeps the dictation shortcuts, as the two buttons did.
   changes anything. Neither is the window's default button: Enter in this window presses what has the focus, on
   every page, and a default here would be pressed from the other two.
   Choosing "My keypad's own keys" later does not bring the offer back until the window is opened again **(call)**.
+- The focus stays with what is being set. A radio button that gets the focus without being the one marked tells
+  its window that it was clicked, and Windows gives the focus back to where it was each time the window returns to
+  the front. So when the control being set changes, by a key pressed on the keypad say, the focus goes from a choice
+  to the choice now in force, and from a control of the picture to the one now selected. Found in review: without
+  this, coming back to the window gave a key the action the focus had been left on.
 - The page is 36 dialog units higher than the five rows were. The other pages grow with it, and the list of AI
   tools shows more rows. With the choices one under the other it was 71 higher. As built the window is 947 pixels
   high at 150 %, which a 1080-line screen has room for; at 175 % there it is within a few pixels of fitting, one
