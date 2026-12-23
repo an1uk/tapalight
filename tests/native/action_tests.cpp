@@ -49,7 +49,8 @@ TEST(Action_ids_are_unique_and_every_action_is_whole) {
         CHECK(action->warning);
         CHECK(action->press);
     }
-    for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-open", "ai-new",
+    for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-mode", "ai-open",
+                           "ai-new",
                            "lights-pause", "lights-clear", "shortcut", "copy",
                            "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
                            "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
@@ -96,6 +97,9 @@ TEST(Details_and_warnings) {
 TEST(The_common_actions_say_what_they_press) {
     CHECK(findAction("ai-accept", Kind::Key).name == std::wstring(L"Accept or send (Enter)"));
     CHECK(findAction("ai-stop", Kind::Key).name == std::wstring(L"Stop or reject (Esc)"));
+    // Its key is each tool's own, so the name gives none.
+    CHECK(findAction("ai-mode", Kind::Key).name == std::wstring(L"Switch mode"));
+    CHECK(findAction("ai-mode", Kind::Key).caption == std::wstring(L"Mode"));
 }
 
 namespace {
@@ -114,7 +118,8 @@ std::vector<std::string_view> shortList(Kind kind) {
 }  // namespace
 
 TEST(The_short_list_of_each_kind_is_what_such_keypads_do) {
-    CHECK(shortList(Kind::Key) == std::vector<std::string_view>{"ai-accept", "ai-stop", "ai-dictate", "ai-attention"});
+    CHECK(shortList(Kind::Key) == std::vector<std::string_view>{"ai-accept", "ai-stop", "ai-dictate", "ai-attention",
+                                                                    "ai-mode"});
     CHECK(shortList(Kind::Turn) == std::vector<std::string_view>{"scroll", "sessions", "volume"});
 }
 
@@ -1145,4 +1150,60 @@ TEST(Two_apps_still_listening_are_each_told_to_stop) {
     r.tick(4);
     CHECK(r.world.take() == tapped("F9"));
     CHECK(!r.memory.dictating.owes());
+}
+
+TEST(Switch_mode_sends_the_key_that_the_tool_in_front_has_for_it) {
+    Rig r;
+    CHECK(r.pressed("ai-mode").empty());  // nothing in front that could take it
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode") == tapped("Shift+Tab"));  // Claude Code's, the only tool that has one there
+    for (const Place &app : {at::claude, at::codex}) {  // neither app is known to have one
+        r.world.inFront = app;
+        CHECK(r.pressed("ai-mode").empty());
+    }
+    const Action &mode = findAction("ai-mode", Kind::Key);
+    CHECK(!mode.keys && !mode.sent);  // one for each press: a held key would run through the modes
+}
+
+TEST(Switch_mode_in_an_app_sends_that_apps_own_key) {
+    AiApp app{.name = L"Plain", .programs = kPlainPrograms};
+    app.modeKey = "Alt+M";
+    const Tool plain = toolWith(kPlain, &app);
+    const OtherTools with({&plain, findTool("claude")});
+    Rig r;
+    r.world.inFront = Place("plain");
+    CHECK(r.pressed("ai-mode") == tapped("Alt+M"));
+}
+
+TEST(Switch_mode_in_a_terminal_is_for_the_tool_heard_from_last_that_has_a_key) {
+    Tool first = toolWith(kFirst), second = toolWith(kSecond);
+    const Tool bare = toolWith(kBare);
+    first.modeKey = "Alt+M";
+    second.modeKey = "Shift+Tab";
+    const OtherTools with({&bare, &first, &second});
+    Rig r;
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode") == tapped("Alt+M"));  // none was heard from: the first that has one
+    r.world.all = {{"first", "a", Status::Running, 1}, {"second", "b", Status::Running, 2},
+                   {"bare", "c", Status::Running, 3}};
+    CHECK(r.pressed("ai-mode") == tapped("Shift+Tab"));
+}
+
+TEST(Switch_mode_does_nothing_where_no_tool_has_a_key) {
+    const Tool bare = toolWith(kBare);
+    const OtherTools with({&bare});
+    Rig r;
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode").empty());
+}
+
+TEST(Switch_mode_never_sends_Enter_or_what_it_cannot_read) {
+    for (const char *key : {"Enter", "Ctrl+Enter", "no key at all", ""}) {
+        Tool first = toolWith(kFirst);
+        first.modeKey = key;
+        const OtherTools with({&first});
+        Rig r;
+        r.world.inFront = at::terminal;
+        CHECK(r.pressed("ai-mode").empty());
+    }
 }

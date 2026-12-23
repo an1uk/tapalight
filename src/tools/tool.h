@@ -26,6 +26,7 @@ struct AiApp {
     Listening listening = Listening::Held;
     bool realKeyOnly = false;                      // it ignores that shortcut from a program: the keypad must send it
     const wchar_t *dictationNote = nullptr;        // a sentence: what the user must see to in the app
+    const char *modeKey = nullptr;                 // its shortcut that goes to the next mode, as planning or asking
     // Links to a session that waits for the user, to a new one, and to any one, whose id is added at the end.
     // The last needs the id whole: see HookTool.
     const char *waitingLink = nullptr, *newLink = nullptr, *sessionLink = nullptr;
@@ -45,6 +46,7 @@ struct Tool {
     const AiApp *app = nullptr;
     const char *terminalDictation = nullptr;  // the key it listens to in a terminal, while that is held
     const wchar_t *terminalNote = nullptr;    // as dictationNote
+    const char *modeKey = nullptr;            // the key that goes to its next mode in a terminal
     // A tool whose settings are not a JSON file of hooks replaces these three.
     void (*connect)(const std::filesystem::path &file, const Tool &tool,
                     const std::filesystem::path &hookExe) = connectHooks;

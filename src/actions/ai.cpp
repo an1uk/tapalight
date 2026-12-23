@@ -52,19 +52,20 @@ std::optional<SessionInfo> mostPressing(const std::vector<SessionInfo> &sessions
     return std::nullopt;
 }
 
-// Whose dictation key a terminal is to get: the tool heard from last, of those that have one.
-const Tool *toolInTerminal(const std::vector<SessionInfo> &sessions) {
+// Whose key of that kind a terminal is to get: the tool heard from last, of those that have one.
+const Tool *toolInTerminal(const std::vector<SessionInfo> &sessions,
+                           const char *Tool::*key = &Tool::terminalDictation) {
     const Tool *best = nullptr;
     double seen = 0;
     for (const SessionInfo &session : sessions) {
         const Tool *tool = findTool(session.tool);
-        if (!tool || !tool->terminalDictation || (best && session.seen <= seen)) continue;
+        if (!tool || !(tool->*key) || (best && session.seen <= seen)) continue;
         best = tool;
         seen = session.seen;
     }
     if (best) return best;
     const auto all = allTools();
-    const auto first = std::ranges::find_if(all, [](const Tool *tool) { return tool->terminalDictation != nullptr; });
+    const auto first = std::ranges::find_if(all, [&](const Tool *tool) { return tool->*key != nullptr; });
     return first == all.end() ? nullptr : *first;
 }
 
@@ -133,6 +134,19 @@ void newSession(const Call &call) {  // no text goes with the link
     if (tool && hasNewLink(*tool) && !call.world.openLink(tool->app->newLink)) call.world.bringForward(*tool);
 }
 
+// The key is the tool's own, and one for each press: held, it would run through the modes. Never Enter.
+void mode(const Call &call) {
+    const Front front = call.world.front();
+    const char *key = nullptr;
+    if (front.terminal) {
+        if (const Tool *tool = toolInTerminal(call.world.sessions(), &Tool::modeKey)) key = tool->modeKey;
+    } else if (front.tool && front.tool->app) {
+        key = front.tool->app->modeKey;
+    }
+    const auto chord = parseChord(key ? key : "");
+    if (chord && std::ranges::find(chord->keys, VK_RETURN) == chord->keys.end()) tap(call.world, *chord);
+}
+
 void pauseLights(const Call &call) { call.world.togglePause(); }
 void clearLights(const Call &call) { call.world.clearFinished(); }
 
@@ -169,6 +183,8 @@ constexpr Action kActions[] = {
      .caption = L"Dictate", .common = 3},
     {.id = "ai-attention", .name = L"Go to the session that needs you", .group = kGroup, .kind = Kind::Key,
      .press = attention, .caption = L"Go to session", .common = 4},
+    {.id = "ai-mode", .name = L"Switch mode", .group = kGroup, .kind = Kind::Key, .press = mode, .caption = L"Mode",
+     .common = 5},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,

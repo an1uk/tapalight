@@ -63,6 +63,7 @@ extern const Tool tool{
     .app = &kApp,
     .terminalDictation = "Space",
     .terminalNote = L"In a terminal, turn on /voice in Claude Code.",
+    .modeKey = "Shift+Tab",  // from its documentation, read on 2026-12-23
 };
 
 }  // namespace tl::claude
