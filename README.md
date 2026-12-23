@@ -306,6 +306,7 @@ and [Inno Setup 6](https://jrsoftware.org/isinfo.php). No .NET.
 .\build.ps1              # tests, programs and dist\TapalightSetup.exe
 .\build.ps1 -TestsOnly   # tests and programs into build\; Inno Setup not needed
 python -I tests/e2e.py build\Tapalight.exe   # the real app with a pretend keypad (needs Python)
+python -I tests/e2e.py build\Tapalight.exe sweep   # one group of those tests only; the script lists the names
 ```
 
 `build.ps1` also makes `build\Tapalight-many.exe`, the app with 20 tools, for the last of these. It is not shipped.

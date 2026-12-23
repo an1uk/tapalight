@@ -1,4 +1,5 @@
 """The real app with a pretend keypad, driven through the real hook: python -I tests/e2e.py build/Tapalight.exe
+Names after it run only those groups, as in "... build/Tapalight.exe sweep theme"; main() has the names.
 Beside it must be Tapalight-many.exe, the same with 20 tools (tests/many_tools.cpp).
 
 Safe beside an installed, running Tapalight. Every start of the program goes through App.command(), which
@@ -1633,6 +1634,15 @@ def theme_tests(app, started):
     def same(handle, picture):
         return within(4, lambda: look(handle).differs(picture) < 0.005)
 
+    def settles(handle, picture, setting, how=by_colours):
+        """Whether the window comes to look like that picture: if not, it is told the setting once more, as the
+        real mouse or another window coming to the front can spoil a picture on a PC that is in use."""
+        if same(handle, picture):
+            return True
+        print("--  a picture differed; told \"%s\" again" % setting, flush=True)
+        tell(setting, how)
+        return same(handle, picture)
+
     def pick(row, name):
         box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
         index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
@@ -1695,13 +1705,13 @@ def theme_tests(app, started):
         else:
             check(lightness(titles[1]) < 0.1, "and so is its title bar")
         tell("light")
-        check(same(handle, light[name]), "it is as it was in light once Windows is")
+        check(settles(handle, light[name], "light"), "it is as it was in light once Windows is")
         tell("dark")
         for how in (by_contrast, by_style):
             tell("dark contrast", how)
-            check(same(handle, light[name]), "and in high contrast nothing is of our own")
+            check(settles(handle, light[name], "dark contrast", how), "and in high contrast nothing is of our own")
             tell("dark", how)
-            check(same(handle, dark), "and dark again")
+            check(settles(handle, dark, "dark", how), "and dark again")
 
     # What the box with the problems, the colours and a key just pressed look like in each.
     def strip():
@@ -2017,51 +2027,36 @@ def sweep_tests(app, started):
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy that swept")
 
 
-def main(exe):
+def main(exe, only=()):
     many = os.path.join(os.path.dirname(os.path.abspath(exe)), "Tapalight-many.exe")
     if not os.path.exists(many):
         fail("there is no %s: build.ps1 makes it" % many)
+    # Each group by its name, with the program it runs. Each has a folder of its own and can be run alone.
+    groups = (("first", run_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
+              ("keys", keys_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
+              ("plain", plain_key_tests, exe), ("upgrade", upgrade_tests, exe), ("upgrade3", upgrade_from_0_3_tests, exe),
+              ("page", page_tests, exe), ("list", list_tests, exe), ("twenty", many_tests, many),
+              ("theme", theme_tests, exe), ("twentydark", many_theme_tests, many), ("sweep", sweep_tests, exe))
+    unknown = [name for name in only if name not in [group[0] for group in groups]]
+    if unknown:
+        fail("no group is called %s: there are %s" % (", ".join(unknown), ", ".join(group[0] for group in groups)))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
     with tempfile.TemporaryDirectory(prefix="tapalight-e2e-") as root:
-        app = App(exe, root)
         started = []
-        os.mkdir(os.path.join(root, "window"))
-        os.mkdir(os.path.join(root, "power"))
-        os.mkdir(os.path.join(root, "keys"))
-        os.mkdir(os.path.join(root, "page"))
-        os.mkdir(os.path.join(root, "dictation"))
-        os.mkdir(os.path.join(root, "real"))
-        os.mkdir(os.path.join(root, "plain"))
-        os.mkdir(os.path.join(root, "upgrade"))
-        os.mkdir(os.path.join(root, "upgrade3"))
-        os.mkdir(os.path.join(root, "list"))
-        os.mkdir(os.path.join(root, "twenty"))
-        os.mkdir(os.path.join(root, "theme"))
-        os.mkdir(os.path.join(root, "twentydark"))
-        os.mkdir(os.path.join(root, "sweep"))
         try:
-            run_tests(app, started)
-            window_tests(App(exe, os.path.join(root, "window")), started)
-            power_tests(App(exe, os.path.join(root, "power")), started)
-            keys_tests(App(exe, os.path.join(root, "keys")), started)
-            dictation_tests(App(exe, os.path.join(root, "dictation")), started)
-            real_key_tests(App(exe, os.path.join(root, "real")), started)
-            plain_key_tests(App(exe, os.path.join(root, "plain")), started)
-            upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
-            upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
-            page_tests(App(exe, os.path.join(root, "page")), started)
-            list_tests(App(exe, os.path.join(root, "list")), started)
-            many_tests(App(many, os.path.join(root, "twenty")), started)
-            theme_tests(App(exe, os.path.join(root, "theme")), started)
-            many_theme_tests(App(many, os.path.join(root, "twentydark")), started)
-            sweep_tests(App(exe, os.path.join(root, "sweep")), started)
+            for name, tests, program in groups:
+                if only and name not in only:
+                    continue
+                print("--  " + name, flush=True)
+                os.mkdir(os.path.join(root, name))
+                tests(App(program, os.path.join(root, name)), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:
                     process.kill()
                     process.wait(10)
-    print("e2e passed")
+    print("e2e passed" if not only else "e2e passed for " + ", ".join(only) + " only")
 
 
 def run_tests(app, started):
@@ -2157,6 +2152,6 @@ def run_tests(app, started):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        fail("usage: python -I e2e.py <Tapalight.exe>")
-    main(sys.argv[1])
+    if len(sys.argv) < 2:
+        fail("usage: python -I e2e.py <Tapalight.exe> [group ...]")
+    main(sys.argv[1], sys.argv[2:])
