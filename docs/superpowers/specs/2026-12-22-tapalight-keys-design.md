@@ -191,3 +191,25 @@ GitHub repository and to ko-fi.com/an1uk, the latter also as a button in the REA
 - **About** shows the name, version, what it is in a line, the licence, and the two links. They open in the
   browser. The version is written in one file that the app and the installer both take.
 - A test build with 20 tools, made by exchanging the list of tools, checks all of this. It is never shipped.
+
+## Addition, 0.3.2: the keypad itself sends Claude's dictation key
+Found on 2026-12-23 with the owner at the keypad. "Dictate anywhere" (Claude 19.39161.7: Settings, Desktop app, Quick
+write) ignores every key press that a program makes, so the Right Ctrl of 0.3.1 did nothing. With the middle key
+assigned Right Ctrl on the keypad, unsaved, Claude's log shows it opening its speech connection at each press. The
+owner asked for this: "make the app make the fiio to send the right ctrl keypress instead when configured".
+
+- **A tool's file says that its app hears only a real key.** Claude's does. Nothing else names a tool.
+- **While such an app is in front**, a control that dictates is lent that app's shortcut itself: modifiers and at
+  most one key, in the keypad's own form. Tapalight then sends nothing for it and hears nothing of it. At all other
+  times the control has its neutral key, so that Codex and a terminal are dictated to as before.
+- **Which app is in front** comes from a Windows event (SetWinEventHook, out of context), not from asking often.
+- **Never while the key is down.** The assignment changes only while neither the lent key nor the neutral one is
+  held, or a key could stay down in Windows. If Windows cannot tell, as in front of a program running as
+  administrator, it waits. After a change, a key it had lent that is still down is let go.
+- **Never saved.** Changing apps writes to the keypad's temporary memory only. The owner's own assignments are on
+  file before the first write, and so is each record lent, so that after a crash it is known as ours. Changing apps
+  writes nothing to disk.
+- **Going to Claude first** takes a press of its own: the key pressed elsewhere brings Claude forward, the next one,
+  held, dictates. Tapalight sends no software key that such an app would ignore.
+- A shortcut that the keypad cannot send is refused in the dialog, with the reason.
+- The dialog and the README give the whole path to the setting, and say that the key has to be held while speaking.
