@@ -3,7 +3,7 @@
 #pragma once
 
 #define TL_MAJOR 0
-#define TL_MINOR 4
+#define TL_MINOR 5
 #define TL_PATCH 0
 
 #define TL_AS_TEXT(x) #x

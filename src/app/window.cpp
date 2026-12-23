@@ -24,13 +24,52 @@ constexpr std::pair<Status, Look Looks::*> kRows[] = {{Status::Running, &Looks::
                                                       {Status::Attention, &Looks::attention},
                                                       {Status::Done, &Looks::done},
                                                       {Status::Failed, &Looks::failed}};
-constexpr uint8_t kStatic = 0x00, kPulse = 0x02;
+// The styles of a look, in the order of the list that offers them.
+struct Style {
+    const wchar_t *name;
+    uint8_t mode, sweep;
+};
+constexpr Style kStyles[] = {{L"Solid", kStaticMode, kNoSweep},
+                             {L"Pulse", kPulseMode, kNoSweep},
+                             {L"Sweep", kPulseMode, kSweep},
+                             {L"Sweep there and back", kPulseMode, kSweepBack}};
+// The colours offered by name; any other is chosen in the colour dialog.
+struct Preset {
+    const wchar_t *name;
+    COLORREF colour;
+};
+constexpr Preset kPresets[] = {{L"Red", RGB(0xFF, 0x00, 0x00)},    {L"Orange", RGB(0xFF, 0x80, 0x00)},
+                               {L"Yellow", RGB(0xFF, 0xFF, 0x00)}, {L"Green", RGB(0x00, 0xFF, 0x00)},
+                               {L"Cyan", RGB(0x00, 0xFF, 0xFF)},   {L"Blue", RGB(0x00, 0x00, 0xFF)},
+                               {L"Purple", RGB(0x80, 0x00, 0xFF)}, {L"Pink", RGB(0xFF, 0x00, 0x80)},
+                               {L"White", RGB(0xFF, 0xFF, 0xFF)}};
+constexpr int kPresetSpan = 16;
+static_assert(std::size(kPresets) <= kPresetSpan);
+constexpr int kLightsPage = 0, kKeysPage = 1, kToolsPage = 2;
 constexpr ULONGLONG kLinksOpen = 3000;
 constexpr UINT_PTR kMinutesTimer = 1;
 constexpr UINT kTypingPause = 600;  // milliseconds
 constexpr UINT kFit = WM_APP + 22;  // to itself: its scale has changed
-// In dialog units. With a lower list the page of the keys would not fit.
-constexpr int kLowestList = 43, kLowestProblem = 13, kProblem = 34;
+// In dialog units.
+constexpr int kLowestProblem = 13, kProblem = 34;
+
+// The page a control of the window is on, or nothing for one that every page has.
+std::optional<int> pageOf(int id) {
+    switch (id) {
+        case IDC_KEYPAD:
+        case IDC_STATUS:
+        case IDC_TABS:
+        case IDC_PROBLEM:
+        case IDC_STARTUP:
+        case IDC_ABOUT:
+        case IDCANCEL:
+            return std::nullopt;
+        case IDC_TOOLLIST:
+        case IDC_TOOLSNOTE:
+            return kToolsPage;
+    }
+    return id >= IDC_KEYS && id < IDC_KEYS_END ? kKeysPage : kLightsPage;
+}
 
 int minutesTyped(HWND dialog, int otherwise) {
     BOOL number = FALSE;
@@ -159,7 +198,7 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_NOTIFY:
             if (const auto &note = *reinterpret_cast<const NMHDR *>(lParam);
                 note.idFrom == IDC_TABS && note.code == static_cast<UINT>(TCN_SELCHANGE))
-                showPage(TabCtrl_GetCurSel(note.hwndFrom) == 1);
+                showPage(TabCtrl_GetCurSel(note.hwndFrom));
             break;
         // The first says that this window has come to the front, though another of the app's may have been there
         // before; the second that the whole app has come or gone, so a dialog of this window still counts.
@@ -223,6 +262,9 @@ void SettingsWindow::nameButtons(bool name) {
     for (const auto &[id, text] : KeysPage::buttonNames()) names.emplace_back(item(id), text);
     for (size_t i = 0; i < std::size(kRows); i++)
         names.emplace_back(item(IDC_TRY + static_cast<int>(i)), L"Try " + status_text(kRows[i].first, false));
+    // A list is otherwise called after what stands before it, which here is the colour.
+    for (size_t i = 0; i < std::size(kRows); i++)
+        names.emplace_back(item(IDC_STYLE + static_cast<int>(i)), status_text(kRows[i].first, false) + L" style");
     IAccPropServices *services = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_IAccPropServices,
                                 reinterpret_cast<void **>(&services))))
@@ -248,14 +290,18 @@ void SettingsWindow::build() {
     nameButtons(true);
     const HWND tabs = GetDlgItem(dialog_, IDC_TABS);
     int at = 0;
-    for (const wchar_t *name : {L"Status lights", L"Keys and dial"}) {
+    for (const wchar_t *name : {L"Status lights", L"Keys and dial", L"AI tools"}) {
         TCITEMW tab{};
         tab.mask = TCIF_TEXT;
         tab.pszText = const_cast<wchar_t *>(name);  // which it only reads
         TabCtrl_InsertItem(tabs, at++, &tab);
     }
     keys_.build(dialog_);
-    showPage(false);
+    for (size_t i = 0; i < std::size(kRows); i++)
+        for (const Style &style : kStyles)
+            SendDlgItemMessageW(dialog_, IDC_STYLE + static_cast<int>(i), CB_ADDSTRING, 0,
+                                reinterpret_cast<LPARAM>(style.name));
+    showPage(kLightsPage);
     SendDlgItemMessageW(dialog_, IDC_MINUTES, EM_SETLIMITTEXT, 2, 0);
     fill();
     followTheme(dialog_);
@@ -271,47 +317,53 @@ void SettingsWindow::build() {
                  SWP_NOSIZE | SWP_NOZORDER);
 }
 
-void SettingsWindow::showPage(bool keys) {
-    keysShown_ = keys;
+void SettingsWindow::showPage(int page) {
+    page_ = page;
+    keysShown_ = page == kKeysPage;
     for (HWND child = GetWindow(dialog_, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
         const int id = GetDlgCtrlID(child);
-        const bool onBoth = id == IDC_KEYPAD || id == IDC_STATUS || id == IDC_TABS || id == IDC_PROBLEM ||
-                            id == IDC_STARTUP || id == IDC_ABOUT || id == IDCANCEL;
-        if (!onBoth) ShowWindow(child, (id >= IDC_KEYS && id < IDC_KEYS_END) == keys ? SW_SHOWNA : SW_HIDE);
+        if (const auto on = pageOf(id)) ShowWindow(child, *on == page && shownOnItsPage(id) ? SW_SHOWNA : SW_HIDE);
     }
     watchKeys();
 }
 
+// The note about sweeps is there only while a look sweeps.
+bool SettingsWindow::shownOnItsPage(int id) const {
+    if (id != IDC_SWEEPNOTE) return true;
+    for (const auto &row : kRows)
+        if ((model_.config.looks.*row.second).sweep) return true;
+    return false;
+}
+
 void SettingsWindow::watchKeys() { keys_.watch(dialog_ && keysShown_ && front_ && !IsIconic(dialog_)); }
 
+// The height of the box of problems, and with it of the window: as much as the screen has room for.
 void SettingsWindow::fitHeight() {
     const HWND list = item(IDC_TOOLLIST), problem = item(IDC_PROBLEM);
-    RECT window{}, now{}, box{}, least{0, 0, 0, kLowestList}, boxes{0, kLowestProblem, 0, kProblem};
+    RECT window{}, now{}, box{}, boxes{0, kLowestProblem, 0, kProblem};
     GetWindowRect(dialog_, &window);
     GetWindowRect(list, &now);
     GetWindowRect(problem, &box);
-    MapDialogRect(dialog_, &least);
     MapDialogRect(dialog_, &boxes);
     MONITORINFO monitor{sizeof monitor, {}, {}, 0};
     GetMonitorInfoW(MonitorFromWindow(dialog_, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const int height = window.bottom - window.top, listed = now.bottom - now.top, boxed = box.bottom - box.top;
     const int room = monitor.rcWork.bottom - monitor.rcWork.top - (height - listed - boxed);
-    const Heights heights = shareHeight(room, tools_.wantedHeight(), least.bottom, boxes.bottom, boxes.top);
-    int down = heights.list - listed;
-    const auto resize = [](HWND what, LONG x, LONG y) {
-        SetWindowPos(what, nullptr, 0, 0, x, y, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    };
-    if (down || heights.problem != boxed) {
-        for (HWND child = item(IDC_LIGHTS); child; child = GetWindow(child, GW_HWNDNEXT)) {
+    // The pages are as high as the list, which is as high as the page of the keys needs.
+    const Heights heights = shareHeight(room, listed, listed, boxes.bottom, boxes.top);
+    if (heights.problem != boxed) {
+        int down = 0;
+        for (HWND child = problem; child; child = GetWindow(child, GW_HWNDNEXT)) {
             RECT r{};
             GetWindowRect(child, &r);
             MapWindowPoints(nullptr, dialog_, reinterpret_cast<POINT *>(&r), 2);
             SetWindowPos(child, nullptr, r.left, r.top + down, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            if (child == problem) down += heights.problem - boxed;
+            if (child == problem) down = heights.problem - boxed;
         }
-        resize(dialog_, window.right - window.left, height + down);
-        resize(problem, box.right - box.left, heights.problem);
-        resize(list, now.right - now.left, heights.list);
+        SetWindowPos(dialog_, nullptr, 0, 0, window.right - window.left, height + down,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(problem, nullptr, 0, 0, box.right - box.left, heights.problem,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     tools_.layOut();
 }
@@ -322,11 +374,15 @@ void SettingsWindow::fill() {
     filling_ = true;
     for (size_t i = 0; i < std::size(kRows); i++) {
         const Look &look = model_.config.looks.*kRows[i].second;
-        CheckDlgButton(dialog_, IDC_PULSE + static_cast<int>(i), look.mode == kPulse ? BST_CHECKED : BST_UNCHECKED);
+        int chosen = 0;
+        for (int style = 0; style < static_cast<int>(std::size(kStyles)); style++)
+            if (kStyles[style].mode == look.mode && kStyles[style].sweep == look.sweep) chosen = style;
+        SendDlgItemMessageW(dialog_, IDC_STYLE + static_cast<int>(i), CB_SETCURSEL, static_cast<WPARAM>(chosen), 0);
         InvalidateRect(GetDlgItem(dialog_, IDC_COLOUR + static_cast<int>(i)), nullptr, TRUE);
     }
     SetDlgItemInt(dialog_, IDC_MINUTES, static_cast<UINT>(model_.config.clearMinutes), FALSE);
     CheckDlgButton(dialog_, IDC_STARTUP, model_.connections.startsWithWindows() ? BST_CHECKED : BST_UNCHECKED);
+    if (page_ == kLightsPage) ShowWindow(item(IDC_SWEEPNOTE), shownOnItsPage(IDC_SWEEPNOTE) ? SW_SHOWNA : SW_HIDE);
     filling_ = false;
 }
 
@@ -384,6 +440,17 @@ void SettingsWindow::command(int id, int code) {
         }
         return;
     }
+    if (id >= IDC_STYLE && id < IDC_STYLE + static_cast<int>(std::size(kRows))) {
+        const LRESULT chosen = SendDlgItemMessageW(dialog_, id, CB_GETCURSEL, 0, 0);
+        if (filling_ || code != CBN_SELCHANGE || chosen < 0 || chosen >= static_cast<LRESULT>(std::size(kStyles))) return;
+        Look &look = config.looks.*kRows[id - IDC_STYLE].second;
+        look.mode = kStyles[chosen].mode;
+        look.sweep = kStyles[chosen].sweep;
+        model_.configChanged();
+        fill();  // the note about sweeps comes and goes
+        changedByUser();
+        return;
+    }
     if (keys_.command(id, code) || code != BN_CLICKED) return;
 
     // Enter on a checkbox or a colour arrives as IDOK: press what has the focus.
@@ -411,12 +478,13 @@ void SettingsWindow::command(int id, int code) {
         fill();  // show what Windows now has
         changedByUser();
     } else if (id >= IDC_COLOUR && id < IDC_COLOUR + static_cast<int>(std::size(kRows))) {
-        chooseColour(static_cast<size_t>(id - IDC_COLOUR));
-    } else if (id >= IDC_PULSE && id < IDC_PULSE + static_cast<int>(std::size(kRows))) {
-        (config.looks.*kRows[id - IDC_PULSE].second).mode =
-            IsDlgButtonChecked(dialog_, id) == BST_CHECKED ? kPulse : kStatic;
-        model_.configChanged();
-        changedByUser();
+        colourMenu(static_cast<size_t>(id - IDC_COLOUR));
+    } else if (id >= IDC_PICKCOLOUR && id < IDC_PICKCOLOUR + static_cast<int>(std::size(kRows))) {
+        chooseColour(static_cast<size_t>(id - IDC_PICKCOLOUR));
+    } else if (id >= IDC_PRESET && id < IDC_PRESET + kPresetSpan * static_cast<int>(std::size(kRows))) {
+        const size_t preset = static_cast<size_t>((id - IDC_PRESET) % kPresetSpan);
+        if (preset < std::size(kPresets))
+            setColour(static_cast<size_t>((id - IDC_PRESET) / kPresetSpan), kPresets[preset].colour);
     } else if (id >= IDC_TRY && id < IDC_TRY + static_cast<int>(std::size(kRows))) {
         model_.engine.preview(kRows[id - IDC_TRY].first);
     } else if (id == IDC_ABOUT) {
@@ -444,6 +512,61 @@ void SettingsWindow::toggle(size_t index) {
     // The app may have quit while the box was up: nothing may be done here after it.
 }
 
+void SettingsWindow::colourMenu(size_t index) {
+    const Look &look = model_.config.looks.*kRows[index].second;
+    const COLORREF now = RGB(look.r, look.g, look.b);
+    const HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    // Each colour of the list with a square of it beside its name.
+    const int side = MulDiv(14, static_cast<int>(GetDpiForWindow(dialog_)), 96);
+    const HDC screen = GetDC(nullptr), paint = CreateCompatibleDC(screen);
+    std::vector<HBITMAP> squares;
+    bool listed = false;
+    for (size_t i = 0; i < std::size(kPresets); i++) {
+        const HBITMAP square = CreateCompatibleBitmap(screen, side, side);
+        const HGDIOBJ before = SelectObject(paint, square);
+        const RECT all{0, 0, side, side}, inner{1, 1, side - 1, side - 1};
+        FillRect(paint, &all, static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)));
+        const HBRUSH brush = CreateSolidBrush(kPresets[i].colour);
+        FillRect(paint, &inner, brush);
+        DeleteObject(brush);
+        SelectObject(paint, before);
+        squares.push_back(square);
+        const bool chosen = kPresets[i].colour == now;
+        listed |= chosen;
+        MENUITEMINFOW item{};
+        item.cbSize = sizeof item;
+        item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP | MIIM_STATE;
+        item.wID = static_cast<UINT>(IDC_PRESET + kPresetSpan * static_cast<int>(index) + static_cast<int>(i));
+        item.dwTypeData = const_cast<wchar_t *>(kPresets[i].name);  // which it only reads
+        item.hbmpItem = square;
+        item.fState = chosen ? MFS_CHECKED : 0;
+        InsertMenuItemW(menu, static_cast<UINT>(i), TRUE, &item);
+    }
+    DeleteDC(paint);
+    ReleaseDC(nullptr, screen);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (listed ? 0 : MF_CHECKED), static_cast<UINT_PTR>(IDC_PICKCOLOUR) + index,
+                L"Other colour\u2026");
+    RECT button{};
+    GetWindowRect(item(IDC_COLOUR + static_cast<int>(index)), &button);
+    const int chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, button.left,
+                                      button.bottom, 0, dialog_, nullptr);
+    DestroyMenu(menu);
+    for (const HBITMAP square : squares) DeleteObject(square);
+    if (chosen && dialog_) command(chosen, BN_CLICKED);  // not if it was closed from the tray meanwhile
+}
+
+void SettingsWindow::setColour(size_t index, COLORREF colour) {
+    Look &look = model_.config.looks.*kRows[index].second;
+    look.r = GetRValue(colour);
+    look.g = GetGValue(colour);
+    look.b = GetBValue(colour);
+    model_.configChanged();
+    fill();
+    changedByUser();
+}
+
 void SettingsWindow::chooseColour(size_t index) {
     const Look before = model_.config.looks.*kRows[index].second;
     CHOOSECOLORW choice{};
@@ -454,13 +577,7 @@ void SettingsWindow::chooseColour(size_t index) {
     choice.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ENABLEHOOK;
     choice.lpfnHook = colourDialog;
     if (!ChooseColorW(&choice) || !dialog_) return;  // cancelled, or closed from the tray meanwhile
-    Look &look = model_.config.looks.*kRows[index].second;
-    look.r = GetRValue(choice.rgbResult);
-    look.g = GetGValue(choice.rgbResult);
-    look.b = GetBValue(choice.rgbResult);
-    model_.configChanged();
-    fill();
-    changedByUser();
+    setColour(index, choice.rgbResult);
 }
 
 // A button that is a swatch of the colour; its text, not drawn, names it to screen readers.

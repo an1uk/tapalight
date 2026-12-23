@@ -88,3 +88,11 @@ Windows, About and Close stay on every tab.
 
 The built app's sweeps on the real keypad; a sweep across sleep and replug. Whether unsaved writes wear the
 keypad at all is still not proven; the README says so beside the there-and-back style.
+
+## Added while building (asked for by the owner)
+
+- **Colours by name.** A colour opens a menu of nine named colours (red, orange, yellow, green, cyan, blue, purple,
+  pink, white), the one in use ticked, with "Other colour…" for the colour dialog there was before.
+- **The AI tools page says what it does not do.** The list of tools is the same on every PC; Tapalight does not look
+  for what is installed, and reads only each tool's settings file to see whether it is connected. The page and the
+  readme say so. Tools are therefore not greyed out when absent: that would need the looking the note rules out.

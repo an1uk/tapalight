@@ -17,10 +17,12 @@ task, dictate to it or stop it.
 These are the default colours; you can change them. When several tasks run at once, the one that needs
 you wins.
 
-## Status: early (0.4)
+## Status: early (0.5)
 
-0.4 adds dark windows. 0.3 added [actions for the keys and dial](#keys-and-dial); none is on until you choose it. **0.4
-has been tried with a pretend keypad only; 0.3.2 has been tried by
+0.5 adds lights that sweep across the keypad, and gives the AI tools a page of their own. 0.4 added dark windows. 0.3
+added [actions for the keys and dial](#keys-and-dial); none is on until you choose it. **0.5 and 0.4
+have been tried with a pretend keypad only** (the sweeps were worked out on a real keypad with a trial script, not
+with the app); **0.3.2 has been tried by
 hand on one real keypad only**: holding a key dictated in Claude, a press elsewhere brought an AI app forward,
 changing apps while holding the key left no Ctrl down, the dial kept its volume and mute, and quitting brought the
 owner's keys back. Lighting the keys and restoring them was confirmed on the same keypad with 0.2, whose installer
@@ -62,15 +64,24 @@ install can put them back.
 ## Settings window
 
 Double-click the tray icon, or right-click it and choose **Settings**. The tray menu also has the status,
-**Pause** and **Quit**. The window has two pages, **Status lights** and **Keys and dial**.
+**Pause** and **Quit**. The window has three pages, **Status lights**, **Keys and dial** and **AI tools**.
 
 - **Keypad and status:** whether the keypad is found, and what is being shown.
-- **AI tools:** connect or disconnect each one, and see when it was last heard from. What a tool cannot report is
-  said under it: Codex cannot report "Failed". The tools connected when the window opens come first, then the
-  others by name. The list shows up to five and scrolls if there are more. Tab, the arrow keys, Page Up, Page
-  Down, Home and End go through it.
-- **Lights:** a colour and pulse on or off for each status. **Try** shows that look for 3 seconds.
+- **Status lights:** a colour and a style for each status. A colour opens a short list (red, orange, yellow, green,
+  cyan, blue, purple, pink, white), with **Other colour…** for any other. **Try** shows that look for 3 seconds, a sweep for 8.
   **Clear "Finished" after** takes 1 to 60 minutes and applies to "Failed" too. **Defaults** puts them back.
+  The styles are:
+  - **Solid** and **Pulse**, on all four lights at once.
+  - **Sweep:** each light pulses in turn, from the left key to the dial, and then again. Tapalight starts the four
+    lights a moment apart and the keypad keeps them going by itself, so nothing more is sent to it.
+  - **Sweep there and back:** the pulse goes to the dial and returns. The keypad cannot do this by itself, so
+    Tapalight sends it two or three commands a second for as long as it shows. Like every other look, none of
+    them is saved to the keypad.
+- **AI tools:** every tool Tapalight works with, now Claude Code and Codex, whether or not you have it. Tapalight
+  does not look for what is installed. Connect or disconnect each one, and see when it was last heard from. What a tool cannot report is
+  said under it: Codex cannot report "Failed". The tools connected when the window opens come first, then the
+  others by name. The list scrolls if there are more than fit. Tab, the arrow keys, Page Up, Page Down, Home and
+  End go through it.
 - **Start with Windows.**
 - **About:** the version, and links to this page and to Ko-fi, which open in your browser.
 
@@ -193,7 +204,9 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   *Disconnect* or uninstalling removes the entries.
 - **Its own files:** your choices (with any shortcut, file or address you gave an action), connections and a copy
   of your lighting and keys, in `%LOCALAPPDATA%\Tapalight`.
-- **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It asks
+- **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It does not
+  look for which AI tools or other programs are installed: the list of tools is the same on every PC, and of each
+  it reads only the settings file its hooks go in, to see whether it is connected. It asks
   Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
   which keyboard layouts there are and whether a key it lent is down. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
@@ -267,6 +280,8 @@ Keys and dial, new in 0.3:
   the dialogs that choose a file or folder, and a message with Windows' larger text size. The tests tell a test copy
   that the setting has changed, and look at pictures of all its other windows in light and dark, at 125 %. At 100 and
   150 % they look only at the first page of the settings window, with 20 tools, in the dark.
+- Sweeps as the app shows them: on a real keypad they were tried with a trial script only. Whether a sweep stays in
+  step over hours, and how it looks after sleep or replugging, has not been seen.
 - The two links in **About**, which the tests only record. With more AI tools than the two there are, the window has
   been tried only in a test build with 20, 18 of them invented.
 
