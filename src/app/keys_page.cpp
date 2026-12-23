@@ -24,10 +24,16 @@ constexpr Row kRows[] = {{&Keys::left, Kind::Key, L"Left key"},
                          {&Keys::press, Kind::Key, L"Dial press"},
                          {&Keys::turn, Kind::Turn, L"Dial turn"}};
 
-// What a control is to do. Asked here alone: a reference taken where it is used, through the pointer, is one that
-// CodeQL holds to be unset.
-Binding &bound(Keys &keys, int control) { return keys.*kRows[control].binding; }
-const Binding &bound(const Keys &keys, int control) { return keys.*kRows[control].binding; }
+// What a control is to do. Asked here alone, and by way of the row: CodeQL cannot read a member that is reached
+// through a pointer taken from the table in the same expression, and holds what comes of it to be unset.
+Binding &bound(Keys &keys, int control) {
+    const Row &row = kRows[control];
+    return keys.*row.binding;
+}
+const Binding &bound(const Keys &keys, int control) {
+    const Row &row = kRows[control];
+    return keys.*row.binding;
+}
 
 constexpr int kCount = static_cast<int>(std::size(kRows));
 static_assert(kCount == KeypadPicture::kControls);
