@@ -1,0 +1,52 @@
+// The words the window and the tray show. No windows here, so that the tests can reach them.
+#pragma once
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "actions/action.h"
+#include "app/hid_port.h"
+#include "core/settings.h"
+#include "core/status.h"
+
+namespace tl {
+
+// A problem string (UTF-8) as Windows shows it. Never throws for what the string holds.
+std::wstring shown_text(std::string_view text);
+std::wstring status_text(Status status, bool paused);
+// The order to list things in that have these names: those that are connected first, then by name.
+std::vector<size_t> listed_order(const std::vector<std::pair<bool, std::wstring>> &connectedAndName);
+std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard);
+// Nothing for keypad means it has not been asked yet.
+std::wstring keypad_line_text(std::optional<Keypad> keypad, bool restoreOwed);
+// Cut to what a tray tooltip holds.
+std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<std::string> &problem);
+// Everything that is wrong now, for the window: what was just tried, what is wrong with the lights and keys, then
+// each tool's problem after its name. A message is listed once.
+std::wstring window_problem_text(const std::string &action, const std::vector<std::string> &problems,
+                                 const std::vector<std::pair<std::wstring, std::string>> &tools);
+// A problem as one line of a menu: shortened in the middle, and with no & taken for a mnemonic.
+std::wstring menu_text(std::string_view problem);
+
+// A tool's app as it is listed, with the tool's own name after it if another tool has an app of that name.
+std::wstring app_name(const Tool &tool);
+// An action as it is listed: its group first, as a drop-down list has no headings.
+std::wstring action_text(const Action &action);
+// The same for one that was chosen, with the app it is for if it is for one.
+std::wstring chosen_text(const Action &action, const Binding &binding);
+// Which control was pressed, 0 to 5 in the keypad's own order.
+std::wstring pressed_text(int key);
+// Why a typed or recorded shortcut cannot be used; empty if it can.
+std::wstring shortcut_problem(std::string_view text, bool forDictation);
+// The same for an app that hears no key a program sends: why the keypad cannot send it by itself, in that layout.
+std::wstring real_key_problem(std::string_view text, const ScanCodes &layout);
+// What to know about one that can.
+std::wstring shortcut_warning(std::string_view text);
+// What was typed to be opened, without the quotes that Windows puts around a copied path.
+std::string typed_target(std::wstring_view text);
+// Why it cannot be opened; empty if it can. It need not be there now.
+std::wstring target_problem(std::string_view target);
+
+}  // namespace tl

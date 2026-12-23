@@ -1,0 +1,252 @@
+// HookProgramTests of 0.1.0, ported one for one, and what the native version adds. The built
+// tapalight-hook.exe is run with TAPALIGHT_PORT naming a socket of the test's own.
+#include <winsock2.h>
+#include <windows.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "check.h"
+#include "core/json.h"
+#include "core/text.h"
+#include "hook/message.h"
+#include "recorder.h"
+#include "tools/list.h"
+#include "tools/tool.h"
+
+using namespace tl;
+
+namespace {
+
+// A UDP socket on a free loopback port, which TAPALIGHT_PORT names while this lives.
+struct Listener {
+    SOCKET socket_ = INVALID_SOCKET;
+    wchar_t before[16] = {};
+    DWORD had = 0;
+
+    Listener() {
+        WSADATA wsa;
+        REQUIRE(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+        socket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        REQUIRE(socket_ != INVALID_SOCKET);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // port 0: any free one
+        int length = sizeof address;
+        REQUIRE(bind(socket_, reinterpret_cast<sockaddr *>(&address), sizeof address) == 0);
+        REQUIRE(getsockname(socket_, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+        had = GetEnvironmentVariableW(L"TAPALIGHT_PORT", before, 16);
+        // Without this the hook would send to the port of the owner's running app.
+        REQUIRE(SetEnvironmentVariableW(L"TAPALIGHT_PORT", std::to_wstring(ntohs(address.sin_port)).c_str()));
+    }
+    ~Listener() {
+        SetEnvironmentVariableW(L"TAPALIGHT_PORT", had > 0 && had < 16 ? before : nullptr);
+        closesocket(socket_);
+        WSACleanup();
+    }
+
+    std::optional<std::string> receive() {
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(socket_, &ready);
+        timeval wait{0, 300000};
+        if (select(0, &ready, nullptr, nullptr, &wait) != 1) return std::nullopt;
+        std::string data(65536, '\0');
+        const int got = recv(socket_, data.data(), static_cast<int>(data.size()), 0);
+        REQUIRE(got >= 0);
+        data.resize(static_cast<size_t>(got));
+        return data;
+    }
+};
+
+struct Result {
+    DWORD exit = 1;
+    std::string output;  // standard output and error together
+};
+
+// Runs the built hook with the arguments, the text on its standard input.
+Result runHook(std::wstring_view arguments, std::string_view input) {
+    wchar_t path[32768];
+    const DWORD length = GetModuleFileNameW(nullptr, path, 32768);
+    REQUIRE(length > 0 && length < 32768);
+    std::wstring line(path, length);
+    line = L"\"" + line.substr(0, line.find_last_of(L'\\')) + L"\\tapalight-hook.exe\"";
+    if (!arguments.empty()) line.append(L" ").append(arguments);
+
+    SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+    HANDLE inRead = nullptr, inWrite = nullptr, outRead = nullptr, outWrite = nullptr;
+    REQUIRE(CreatePipe(&inRead, &inWrite, &inherit, 0));
+    REQUIRE(CreatePipe(&outRead, &outWrite, &inherit, 0));
+    SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW start{};
+    start.cb = sizeof start;
+    start.dwFlags = STARTF_USESTDHANDLES;
+    start.hStdInput = inRead;
+    start.hStdOutput = outWrite;
+    start.hStdError = outWrite;
+    PROCESS_INFORMATION process{};
+    const BOOL started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        nullptr, &start, &process);
+    CloseHandle(inRead);
+    CloseHandle(outWrite);
+    DWORD written = 0;
+    if (started) WriteFile(inWrite, input.data(), static_cast<DWORD>(input.size()), &written, nullptr);
+    CloseHandle(inWrite);
+
+    Result result;
+    char buffer[4096];
+    DWORD n = 0;
+    while (ReadFile(outRead, buffer, sizeof buffer, &n, nullptr) && n > 0) result.output.append(buffer, n);
+    CloseHandle(outRead);
+    REQUIRE(started);
+    REQUIRE(WaitForSingleObject(process.hProcess, 20000) == WAIT_OBJECT_0);
+    GetExitCodeProcess(process.hProcess, &result.exit);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    CHECK(written == input.size());  // the tool must never meet a broken pipe
+    return result;
+}
+
+// What one quiet, successful run sends.
+std::optional<std::string> sentBy(std::string_view input, std::wstring_view arguments = L"claude") {
+    Listener listener;
+    const Result result = runHook(arguments, input);
+    CHECK(result.exit == 0);
+    CHECK(result.output.empty());
+    return listener.receive();
+}
+
+Json parsed(const std::optional<std::string> &message) {
+    REQUIRE(message);
+    auto json = parseJson(*message);
+    REQUIRE(json);
+    return std::move(*json);
+}
+
+std::string textAt(Json &object, std::string_view name) {
+    const Json *value = object.find(name);
+    REQUIRE(value && value->kind == Json::Kind::String);
+    return value->text;
+}
+
+// The member of a message that is still a temporary.
+std::string textIn(Json object, std::string_view name) { return textAt(object, name); }
+
+void garbage(std::string_view input) { CHECK(!sentBy(input)); }
+
+}  // namespace
+
+TEST(Sends_only_allowed_fields_with_the_last_eight_of_each_id) {
+    const auto sent = sentBy(R"({"hook_event_name":"PreToolUse","session_id":"0123456789abcdef","tool_use_id":"toolu_AAAABBBBCCCC","tool_name":"Bash",
+ "cwd":"C:\\SECRET","prompt":"SECRET","tool_input":{"command":"SECRET","session_id":"SECRET"},
+ "background_tasks":[{"type":"subagent","command":"SECRET"}],"source":"has spaces SECRET"})");
+    Json root = parsed(sent);
+    CHECK(sent->find("SECRET") == std::string::npos);
+    CHECK(textAt(root, "app") == "claude");
+    CHECK(textAt(root, "session_id") == "89abcdef");
+    CHECK(textAt(root, "tool_use_id") == "BBBBCCCC");
+    CHECK(textAt(root, "tool_name") == "Bash");
+    const Json *tasks = root.find("background_tasks");
+    REQUIRE(tasks && tasks->kind == Json::Kind::Array && tasks->items.size() == 1);
+    CHECK(tasks->items[0].text == "subagent");
+    CHECK(!root.find("source"));
+}
+
+TEST(Forwards_a_very_large_payload) {
+    const auto sent = sentBy("{\"tool_response\":\"" + std::string(5'000'000, 'x') +
+                                 "\",\"hook_event_name\":\"PostToolUse\",\"session_id\":\"s\"}",
+                             L"codex");
+    REQUIRE(sent);
+    CHECK(sent->find("\"PostToolUse\"") != std::string::npos);
+    CHECK(sent->find("\"codex\"") != std::string::npos);
+}
+
+TEST(Lookalike_text_inside_strings_and_nested_objects_is_not_read) {
+    Json root = parsed(sentBy(R"({"note":"\"session_id\":\"fake\" } ]","tool_input":{"hook_event_name":"Fake","a":[1,{"b":"}"}]},
+ "n":-1.5e3,"t":true,"z":null,"hook_event_name":"Stop","session_id":"real"})"));
+    CHECK(textAt(root, "hook_event_name") == "Stop");
+    CHECK(textAt(root, "session_id") == "real");
+}
+
+TEST(Garbage_exits_zero_and_says_nothing_unclosed) { garbage(R"({"hook_event_name":"Stop","session_id":"s")"); }
+TEST(Garbage_exits_zero_and_says_nothing_trailing) { garbage(R"({"hook_event_name":"Stop"} trailing)"); }
+TEST(Garbage_exits_zero_and_says_nothing_empty) { garbage(""); }
+TEST(Garbage_exits_zero_and_says_nothing_not_json) { garbage("not json"); }
+TEST(Garbage_exits_zero_and_says_nothing_array) { garbage("[1,2]"); }
+
+TEST(hook_survives_hostile_input) {
+    using namespace std::string_literals;
+    garbage(R"({"session_id":"\)");
+    garbage("{\"session_id\":\"s\"}\0"s);
+    garbage("\xFF\xFE{\0}\0"s);
+    garbage("{\"a\":" + std::string(1'000'000, '['));
+    garbage("{\"background_tasks\":[" + std::string(1'000'000, '{'));
+    CHECK(sentBy("\xEF\xBB\xBF{\"hook_event_name\":\"Stop\"}"));
+}
+
+TEST(hook_with_an_overlong_port_is_quiet) {
+    Listener listener;
+    REQUIRE(SetEnvironmentVariableW(L"TAPALIGHT_PORT", L"999999999999"));
+    const Result result = runHook(L"claude", R"({"hook_event_name":"Stop","session_id":"s"})");
+    CHECK(result.exit == 0);
+    CHECK(result.output.empty());
+}
+
+TEST(unknown_or_missing_argument_is_claude) {
+    for (const wchar_t *arguments : {L"", L"claude", L"gemini", L"CODEX", L"codex extra", L"\"\""})
+        CHECK(textIn(parsed(sentBy(R"({"hook_event_name":"Stop","session_id":"s"})", arguments)), "app") == "claude");
+}
+
+TEST(hook_takes_every_listed_tool_as_its_argument) {
+    for (const HookTool &tool : kHookTools)
+        CHECK(textIn(parsed(sentBy(R"({"hook_event_name":"Stop","session_id":"s"})", wide(tool.id))), "app") == tool.id);
+}
+
+TEST(an_ordinary_run_never_forwards_prompt_command_path_or_reply) {
+    for (const HookTool &tool : kHookTools) {
+        const auto sent = sentBy(R"({"hook_event_name":"Stop","session_id":"0123456789abcdef","turn_id":"turn-1",
+ "prompt":"SECRETPROMPT","command":"SECRETCOMMAND","cwd":"C:\\SECRETPATH","transcript_path":"SECRETPATH",
+ "agent_transcript_path":"SECRETPATH","tool_input":{"command":"SECRETCOMMAND","file_path":"SECRETPATH"},
+ "tool_response":"SECRETREPLY","last_assistant_message":"SECRETREPLY","message":"SECRETREPLY",
+ "stop_hook_active":false,"background_tasks":[{"type":"shell","command":"SECRETCOMMAND","description":"SECRETPROMPT"}]})",
+                                 wide(tool.id));
+        Json root = parsed(sent);
+        CHECK(sent->find("SECRET") == std::string::npos);
+        CHECK(root.members.size() == 5);  // app, hook_event_name, session_id, turn_id, background_tasks
+    }
+}
+
+TEST(hook_forwards_a_tools_extra_names_and_ids) {
+    static constexpr std::string_view names[] = {"model"}, ids[] = {"thread_id"};
+    constexpr HookTool tool{"other", names, ids};
+    constexpr std::string_view input =
+        R"({"model":"m-1","thread_id":"0123456789abcdef","prompt":"SECRET","session_id":"s"})";
+    CHECK(hook::message(input, tool) ==
+          R"({"app":"other","model":"m-1","session_id":"s","thread_id":"89abcdef"})");
+    CHECK(hook::message(input, kHookTools[0]) == R"({"app":"claude","session_id":"s"})");
+    // Extras obey the same rule as every other value.
+    CHECK(hook::message(R"({"model":"two words","thread_id":{"a":1}})", tool) == R"({"app":"other"})");
+}
+
+TEST(a_codex_session_is_sent_whole_so_that_its_link_finds_it) {
+    const std::string id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+    const std::string input = R"({"hook_event_name":"PermissionRequest","tool_name":"Bash","turn_id":"0123456789abcdef","session_id":")" +
+                              id + "\"}";
+    const auto sent = sentBy(input, L"codex");
+    Json root = parsed(sent);
+    CHECK(textAt(root, "session_id") == id);
+    CHECK(textAt(root, "turn_id") == "89abcdef");
+    CHECK(textIn(parsed(sentBy(input)), "session_id") == "2a035a53");  // Claude has no such link
+
+    const auto event = readEvent(*sent);
+    REQUIRE(event);
+    StatusBoard board;
+    board.handle(*event, 1);
+    Recorder world;
+    world.all = board.sessions(1);
+    Memory memory;
+    findAction("ai-attention", Kind::Key).press({world, {}, {}, false, 1, memory});
+    CHECK(world.take() == Log{"link codex://threads/" + id});
+}

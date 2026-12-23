@@ -1,0 +1,283 @@
+#include "app/hands.h"
+
+#include <objbase.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <vector>
+
+namespace tl {
+namespace {
+
+constexpr const wchar_t *kClass = L"Tapalight.Keys";
+constexpr UINT kUpdate = WM_APP, kRelease = WM_APP + 1, kEnd = WM_APP + 2;
+constexpr UINT_PTR kPoll = 1;
+constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
+constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered
+constexpr UINT kPatience = 1000;
+constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
+
+double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
+
+}  // namespace
+
+void Bindings::set(const Keys &keys, unsigned taken) {
+    if (keys != keys_ || taken != taken_) {
+        releaseAll();
+        memory_.problem.reset();  // it may be about what has just been changed
+    }
+    keys_ = keys;
+    taken_ = taken;
+    for (int key = 0; key < kKeys; key++) {
+        const unsigned bit = 1u << key;
+        if (!(taken & bit) || actionOf(keys, key).id == "own") {
+            if (grabbed_ & bit) grabber_.letGo(key);
+            grabbed_ &= ~bit;
+            refused_ &= ~bit;
+        } else if (!(grabbed_ & bit)) {
+            const bool ours = grabber_.grab(key);
+            grabbed_ = ours ? grabbed_ | bit : grabbed_;
+            refused_ = ours ? refused_ & ~bit : refused_ | bit;
+        }
+    }
+}
+
+void Bindings::pressed(int key, double now) {
+    // One we do not have was on its way when it was let go, or is no press at all.
+    if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
+    if (seen_) return seen_(key);
+    if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
+    memory_.problem.reset();
+    const Action &action = actionOf(keys_, key);
+    if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
+        releaseAll();
+        world_.letGoOfLent();
+    }
+    if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
+    tellHeld();
+    action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,
+                  memory_});
+    if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
+    tellHeld();
+}
+
+void Bindings::tick(double now) {
+    // The release first, or dictation could begin just after the key was let go.
+    if (held_ && !grabber_.held(held_->key)) releaseAll();
+    if (memory_.dictating.active() || memory_.dictating.owes()) memory_.dictating.tick(world_, now);
+    if (!memory_.dictating.active()) held_.reset();
+    tellHeld();
+}
+
+void Bindings::releaseAll() {
+    if (!held_) return;
+    const Held held = *std::exchange(held_, std::nullopt);
+    held.action->release({world_, held.binding, held.dictation, false, 0, memory_});
+    tellHeld();
+}
+
+std::optional<std::string> Bindings::problem() const {
+    if (!refused_) return memory_.problem;
+    std::string which;
+    for (int key = 0; key < kKeys; key++)
+        if (refused_ & 1u << key)
+            which += (which.empty() ? "F" : ", F") + std::to_string(19 + key) + " (" + kControlNames[key] + ")";
+    return "Another program is using what Tapalight needs: " + which + ".";
+}
+
+void Bindings::setObserver(std::function<void(int)> seen) {
+    if (seen) releaseAll();
+    seen_ = std::move(seen);
+}
+
+void Bindings::tellHeld() {
+    const int key = held_ ? held_->key : -1;
+    if (std::exchange(told_, key) != key) world_.holding(key);
+}
+
+struct Hands::State {
+    // That thread's alone.
+    std::shared_ptr<World> world;
+    std::function<std::unique_ptr<Grabber>(HWND)> makeGrabber;
+    std::unique_ptr<Grabber> grabber;
+    std::optional<Bindings> bindings;
+    bool working = false;
+    UINT polling = 0;  // how often, or 0
+    std::vector<UINT> later;
+
+    std::promise<void> ready, ended;
+    std::atomic<HWND> window = nullptr;
+
+    // Shared, under the mutex.
+    std::mutex mutex;
+    Keys keys;
+    unsigned taken = 0;
+    std::function<void(int)> seen;
+    bool seenChanged = false;
+    std::optional<std::string> problem;
+
+    void one(HWND at, UINT message, WPARAM wParam) {
+        if (!window) return;  // it has ended
+        switch (message) {
+            case WM_HOTKEY:
+                if (wParam < static_cast<WPARAM>(kKeys * kModifiers))
+                    bindings->pressed(static_cast<int>(wParam % kKeys), seconds());
+                break;
+            case WM_TIMER:
+                bindings->tick(seconds());
+                break;
+            case kRelease:
+                bindings->releaseAll();
+                break;
+            case kUpdate: {
+                std::unique_lock lock(mutex);
+                const Keys chosen = keys;
+                const unsigned bits = taken;
+                const bool observe = std::exchange(seenChanged, false);
+                std::function<void(int)> observer = seen;
+                lock.unlock();
+                if (observe) bindings->setObserver(std::move(observer));
+                bindings->set(chosen, bits);
+                break;
+            }
+            case kEnd:
+                bindings->releaseAll();
+                bindings->set({}, 0);
+                // Nobody is left to try later, so for a moment here. The one who waits gives up after kPatience.
+                for (int tries = 0; tries < 10 && bindings->mayBeDown(); tries++) {
+                    Sleep(50);
+                    bindings->tick(seconds());
+                }
+                window = nullptr;
+                DestroyWindow(at);
+                PostQuitMessage(0);
+                return;
+        }
+    }
+
+    // One thing at a time: the shell may run a message loop of its own while it opens something. A key that is
+    // pressed meanwhile is ignored, and the rest waits.
+    void handle(HWND at, UINT message, WPARAM wParam) {
+        if (working) {
+            if (message != WM_HOTKEY && message != WM_TIMER && std::ranges::find(later, message) == later.end())
+                later.push_back(message);
+            return;
+        }
+        working = true;
+        const auto attempt = [&](UINT what, WPARAM with) {
+            try {
+                one(at, what, with);
+            } catch (const std::exception &) {
+                // out of memory: this one is lost, but what is held must still be let go
+            }
+        };
+        attempt(message, wParam);
+        while (!later.empty()) {
+            const UINT next = later.front();
+            later.erase(later.begin());
+            attempt(next, 0);
+        }
+        working = false;
+        if (!window) return;
+        if (const UINT every = bindings->busy() ? kPollEvery : bindings->owing() ? kOwedEvery : 0; every != polling) {
+            polling = every;
+            if (polling) SetTimer(at, kPoll, polling, nullptr);
+            else KillTimer(at, kPoll);
+        }
+        const std::lock_guard lock(mutex);
+        problem = bindings->problem();
+    }
+};
+
+LRESULT CALLBACK Hands::proc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto *state = reinterpret_cast<State *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state || (message != WM_HOTKEY && message != WM_TIMER && (message < kUpdate || message > kEnd)))
+        return DefWindowProcW(window, message, wParam, lParam);
+    try {
+        state->handle(window, message, wParam);
+    } catch (const std::exception &) {
+        // out of memory for the text of a problem
+    }
+    return 0;
+}
+
+void Hands::run(const std::shared_ptr<State> &state) {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell opens things through it
+    WNDCLASSW kind{};
+    kind.lpfnWndProc = proc;
+    kind.hInstance = GetModuleHandleW(nullptr);
+    kind.lpszClassName = kClass;
+    RegisterClassW(&kind);
+    const HWND window =
+        CreateWindowExW(0, kClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
+    if (window) {
+        state->grabber = state->makeGrabber(window);
+        state->later.reserve(3);  // one of each at most, so that putting one off cannot fail
+        state->bindings.emplace(*state->world, *state->grabber);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state.get()));
+        state->window = window;
+    } else {
+        const std::lock_guard lock(state->mutex);
+        state->problem = "Windows did not let Tapalight listen for the keypad's keys.";
+    }
+    state->ready.set_value();
+    MSG message;
+    while (window && GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
+    state->bindings.reset();
+    state->grabber.reset();
+    state->world.reset();
+    if (SUCCEEDED(com)) CoUninitialize();
+    state->ended.set_value();
+}
+
+Hands::Hands(std::shared_ptr<World> world, std::function<std::unique_ptr<Grabber>(HWND)> makeGrabber)
+    : state_(std::make_shared<State>()) {
+    state_->world = std::move(world);
+    state_->makeGrabber = std::move(makeGrabber);
+    ended_ = state_->ended.get_future();
+    auto ready = state_->ready.get_future();
+    thread_ = std::thread([state = state_] { run(state); });
+    ready.wait();
+}
+
+void Hands::set(const Keys &keys, unsigned taken) {
+    {
+        const std::lock_guard lock(state_->mutex);
+        // With a problem it is worth another try: the other program may have ended.
+        if (keys == state_->keys && taken == state_->taken && !state_->problem) return;
+        state_->keys = keys;
+        state_->taken = taken;
+    }
+    if (const HWND window = state_->window) PostMessageW(window, kUpdate, 0, 0);
+}
+
+void Hands::releaseAll() {
+    DWORD_PTR ignored = 0;
+    if (const HWND window = state_->window)
+        SendMessageTimeoutW(window, kRelease, 0, 0, SMTO_NORMAL, kPatience, &ignored);
+}
+
+void Hands::stop() {
+    if (!thread_.joinable()) return;
+    if (const HWND window = state_->window) PostMessageW(window, kEnd, 0, 0);
+    if (ended_.wait_for(std::chrono::milliseconds(kPatience)) == std::future_status::ready) thread_.join();
+    else thread_.detach();
+}
+
+std::optional<std::string> Hands::problem() {
+    const std::lock_guard lock(state_->mutex);
+    return state_->problem;
+}
+
+void Hands::setObserver(std::function<void(int)> seen) {
+    {
+        const std::lock_guard lock(state_->mutex);
+        state_->seen = std::move(seen);
+        state_->seenChanged = true;
+    }
+    if (const HWND window = state_->window) PostMessageW(window, kUpdate, 0, 0);
+}
+
+}  // namespace tl

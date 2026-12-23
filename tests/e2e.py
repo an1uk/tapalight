@@ -1,0 +1,1515 @@
+"""The real app with a pretend keypad, driven through the real hook: python -I tests/e2e.py build/Tapalight.exe
+Beside it must be Tapalight-many.exe, the same with 20 tools (tests/many_tools.cpp).
+
+Safe beside an installed, running Tapalight. Every start of the program goes through App.command(), which
+refuses to run it without --simulate and temporary folders, and nothing that reaches the control pipe is
+sent until the test copy has been seen to serve a pipe of its own.
+"""
+import ctypes
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from ctypes import wintypes
+
+PORT = 47693  # never 47652, the installed app's
+RUNNING, ATTENTION, DONE = (0x00, "0000FF"), (0x02, "FF8000"), (0x00, "00FF00")
+
+
+def fail(why):
+    raise SystemExit("e2e FAILED: " + why)
+
+
+def check(holds, what):
+    if not holds:
+        fail(what)
+    print("ok  " + what)
+
+
+def within(seconds, holds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if holds():
+            return True
+        time.sleep(0.02)
+    return holds()
+
+
+def pipes():
+    """The Tapalight pipes there are now. Listing them sends nothing to anyone."""
+    return {name for name in os.listdir("\\\\.\\pipe\\") if name.startswith("Tapalight-")}
+
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateMutexW.restype = kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
+kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateNamedPipeW.argtypes = [wintypes.LPCWSTR] + [wintypes.DWORD] * 6 + [wintypes.LPVOID]
+kernel32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+kernel32.ReadFile.argtypes = kernel32.WriteFile.argtypes = [
+    wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+kernel32.FlushFileBuffers.argtypes = kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def impostor(pipe, reply):
+    """Answers one asker on the test copy's pipe name, as an app that never ends would."""
+    server = kernel32.CreateNamedPipeW("\\\\.\\pipe\\" + pipe, 3, 0, 1, 256, 256, 0, None)
+    if server == wintypes.HANDLE(-1).value:
+        fail("the pretended pipe could not be made")
+
+    def serve():
+        kernel32.ConnectNamedPipe(server, None)
+        buffer, count = ctypes.create_string_buffer(64), wintypes.DWORD()
+        kernel32.ReadFile(server, buffer, 64, ctypes.byref(count), None)
+        kernel32.WriteFile(server, reply, len(reply), ctypes.byref(count), None)
+        kernel32.FlushFileBuffers(server)
+        kernel32.CloseHandle(server)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
+class App:
+    def __init__(self, exe, root):
+        self.exe = os.path.abspath(exe)
+        self.hook = os.path.join(os.path.dirname(self.exe), "tapalight-hook.exe")
+        self.root = os.path.realpath(root)
+        self.data, self.claude, self.codex, self.many = (
+            os.path.join(self.root, n) for n in ("data", "claude", "codex", "many"))
+        for folder in (self.claude, self.codex, self.many):
+            os.mkdir(folder)
+        self.env = dict(os.environ, TAPALIGHT_DATA=self.data, CLAUDE_CONFIG_DIR=self.claude,
+                        CODEX_HOME=self.codex, TAPALIGHT_MANY=self.many, TAPALIGHT_PORT=str(PORT))
+
+    def command(self, *options):
+        temporary = os.path.realpath(tempfile.gettempdir()) + os.sep
+        for name in ("TAPALIGHT_DATA", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "TAPALIGHT_MANY"):
+            if not os.path.realpath(self.env.get(name) or ".").startswith(temporary):
+                fail("refusing to start the app: %s is not a temporary folder" % name)
+        if self.env.get("TAPALIGHT_PORT") != str(PORT) or PORT == 47652:
+            fail("refusing to start the app: TAPALIGHT_PORT is not the test's")
+        return [self.exe, "--simulate", "--port", str(PORT), *options]
+
+    def start(self):
+        return subprocess.Popen(self.command(), env=self.env)
+
+    def run(self, *options):
+        try:
+            return subprocess.run(self.command(*options), env=self.env, timeout=30).returncode
+        except subprocess.TimeoutExpired:
+            fail("%s did not end" % " ".join(options or ["a second copy"]))
+
+    def send(self, event, **fields):
+        message = dict(hook_event_name=event, session_id="e2e", **fields)
+        subprocess.run([self.hook, "claude"], input=json.dumps(message).encode(), env=self.env,
+                       timeout=10, check=True)
+
+    def lighting(self):
+        try:
+            with open(os.path.join(self.data, "lighting2.json"), "rb") as f:
+                return json.load(f)
+        except (OSError, ValueError):  # not there yet, or being replaced
+            return None
+
+    def painted(self):
+        state = self.lighting()
+        return None if state is None else state["Painted"]
+
+    def wrote(self, look):
+        """Whether that colour has been written to the first key since the last restore."""
+        state = self.lighting() or {}
+        records = [bytes.fromhex(r) for r in (state.get("Written") or [[]])[0]]
+        return any(r[0x10] == look[0] and r[0x14:0x17].hex().upper() == look[1] for r in records)
+
+    def write(self, name, text):
+        """As a whole, so that the app never finds half of it."""
+        file = os.path.join(self.data, name)
+        with open(file + ".new", "w", encoding="utf-8") as f:
+            f.write(text)
+
+        def replaced():
+            try:
+                os.replace(file + ".new", file)
+                return True
+            except PermissionError:  # the app is reading the old one
+                return False
+
+        if not within(2, replaced):
+            fail("cannot write " + name)
+
+    def remove(self, name):
+        file = os.path.join(self.data, name)
+
+        def removed():
+            try:
+                os.remove(file)
+                return True
+            except FileNotFoundError:
+                return True
+            except PermissionError:
+                return False
+
+        if not within(2, removed):
+            fail("cannot remove " + name)
+
+    def keys(self):
+        try:
+            with open(os.path.join(self.data, "keys.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):  # not there yet, or being replaced
+            return {}
+
+    def assigned(self):
+        """Whether keys are said to be lent; None if they never were."""
+        return self.keys().get("Assigned")
+
+    def lines(self, name):
+        try:
+            with open(os.path.join(self.data, name), encoding="utf-8") as f:
+                return f.read().split("\n")[:-1]
+        except OSError:
+            return []
+
+    def done(self):
+        """What the pressed keys would have done."""
+        return self.lines("actions.txt")
+
+    def sends(self, key):
+        """The first layer last written to that key of the pretend keypad."""
+        written = [line.split() for line in self.lines("keypad.txt") if line.startswith("write %d " % key)]
+        return written[-1][2] if written else None
+
+
+# The settings window, driven only by messages to the test copy's own windows, found by its process id.
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # so that sizes are those the app has, on every screen
+user32.SendMessageW.restype = ctypes.c_ssize_t
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.GetDlgItem.restype = wintypes.HWND
+user32.FindWindowExW.restype = wintypes.HWND
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+WM_QUERYENDSESSION, WM_POWERBROADCAST, SUSPEND, RESUME = 0x11, 0x218, 0x4, 0x12
+WM_HOTKEY, WM_DEVICECHANGE, DEVNODES_CHANGED = 0x312, 0x219, 0x7
+RIGHT, MIDDLE, LEFT = 0, 1, 2  # the keypad's own numbers
+user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.IsWindowVisible.argtypes = user32.IsWindowEnabled.argtypes = [wintypes.HWND]
+WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
+STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
+    102, 106, 109, 108, 140, 201, 202, 206
+STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
+    110, 111, 165, 170, 175, 176, 178, 179
+SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
+ABOUT_ICON = 320
+TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
+FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
+WM_VSCROLL, WM_MOUSEWHEEL, WM_NEXTDLGCTL, SB_TOP, SB_BOTTOM = 0x115, 0x20A, 0x28, 6, 7
+VK_TAB, VK_RETURN, VK_PRIOR, VK_NEXT, VK_END, VK_HOME, VK_UP, VK_DOWN = 0x09, 0x0D, 0x21, 0x22, 0x23, 0x24, 0x26, 0x28
+WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
+TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
+CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = \
+    0x146, 0x147, 0x14E, 0x14F, 0x158, 1
+CB_GETLBTEXT, STM_GETICON = 0x148, 0x171
+
+
+def windows(pid, name):
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(window, _):
+        owner, kind = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        user32.GetClassNameW(window, kind, 64)
+        if owner.value == pid and kind.value == name:
+            found.append(window)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+class GuiThreadInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
+                ("focus", wintypes.HWND), ("capture", wintypes.HWND), ("menu", wintypes.HWND),
+                ("moving", wintypes.HWND), ("caret", wintypes.HWND), ("place", wintypes.RECT)]
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("whole", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+user32.GetIconInfo.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+
+
+def work_area(monitor):
+    info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+    user32.GetMonitorInfoW(monitor, ctypes.byref(info))
+    return info.work
+
+
+def monitors():
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    def each(monitor, *_):
+        found.append(monitor)
+        return True
+
+    user32.EnumDisplayMonitors(None, None, each, 0)
+    return found
+
+
+def dpi_of(window):
+    return user32.GetDpiForWindow(wintypes.HWND(window))
+
+
+def move(window, left, top):
+    user32.SetWindowPos(window, None, left, top, 0, 0, 0x15)  # its size, order and activation stay
+    time.sleep(0.5)
+
+
+def other_scales(window):
+    """Moves the window to a monitor of each other scale there is, and back at the end."""
+    before, seen = rect(window), {dpi_of(window)}
+    for monitor in monitors():
+        area = work_area(monitor)
+        move(window, area.left + 20, area.top)
+        if dpi_of(window) not in seen:
+            seen.add(dpi_of(window))
+            yield dpi_of(window) * 100 // 96
+    move(window, before.left, before.top)
+    if len(seen) == 1:
+        print("--  not checked: moving to another scale, as every monitor has the same")
+
+
+def fits(window):
+    r, area = rect(window), work_area(user32.MonitorFromWindow(wintypes.HWND(window), 2))
+    return r.bottom - r.top <= area.bottom - area.top
+
+
+def rect(window):
+    r = wintypes.RECT()
+    user32.GetWindowRect(wintypes.HWND(window), ctypes.byref(r))
+    return r
+
+
+def text_of(window):
+    buffer = ctypes.create_unicode_buffer(8192)
+    user32.SendMessageW(window, WM_GETTEXT, 8192, ctypes.addressof(buffer))
+    return buffer.value
+
+
+class Window:
+    def __init__(self, process):
+        self.pid = process.pid
+        check(within(10, lambda: windows(self.pid, "Tapalight.Events")), "a copy for the window runs")
+        time.sleep(0.5)
+
+    def dialogs(self):
+        """The settings window (it has the status line) and any message box."""
+        found = [w for w in windows(self.pid, "#32770") if user32.IsWindowVisible(w)]
+        ours = [w for w in found if user32.GetDlgItem(w, STATUS)]
+        return ours, [w for w in found if w not in ours]
+
+    def open(self):
+        user32.PostMessageW(windows(self.pid, "Tapalight.Events")[0], TRAY, 0, 0x203 | 1 << 16)  # double-click
+        check(within(5, lambda: self.dialogs()[0]), "the settings window opens")
+        self.dialog = self.dialogs()[0][0]
+        time.sleep(0.3)
+
+    def close(self):
+        user32.PostMessageW(self.dialog, WM_CLOSE, 0, 0)
+        check(within(5, lambda: not self.dialogs()[0]), "the settings window closes")
+
+    def item(self, ident):
+        """A control of the window, or of the list of tools in it."""
+        return user32.GetDlgItem(self.dialog, ident) or user32.GetDlgItem(self.list(), ident)
+
+    def list(self):
+        return user32.GetDlgItem(self.dialog, TOOL_LIST)
+
+    def tools(self):
+        """The names of the tools and their first ids, from the top row down."""
+        rows = [(rect(self.item(ident)).top, text_of(self.item(ident)), ident)
+                for ident in range(FIRST_TOOL, 300, TOOL_SPAN) if self.item(ident)]
+        return [(name, ident) for _, name, ident in sorted(rows)]
+
+    def seen(self, ident):
+        """Whether all of that control in the list is within what the list shows."""
+        control, whole = rect(self.item(ident)), rect(self.list())
+        return whole.top <= control.top and control.bottom <= whole.bottom
+
+    def focus(self):
+        """The id of the control with the focus."""
+        info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+        user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
+        return user32.GetDlgCtrlID(wintypes.HWND(info.focus))
+
+    def key(self, key):
+        """Says to the control with the focus that a key was pressed."""
+        info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+        user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
+        user32.PostMessageW(info.focus, WM_KEYDOWN, key, 1)
+
+    def text(self, ident):
+        return text_of(self.item(ident))
+
+    def type(self, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(self.item(ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def click(self, ident):
+        user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+    def ask(self, what):
+        """The dialog that is up now."""
+        check(within(5, lambda: self.dialogs()[1]), what)
+        time.sleep(0.2)
+        return Dialog(self, self.dialogs()[1][0])
+
+
+class Dialog:
+    """A dialog or message box in front of the window."""
+    def __init__(self, window, handle):
+        self.window, self.handle = window, handle
+
+    def item(self, ident):
+        return user32.GetDlgItem(self.handle, ident)
+
+    def text(self, ident):
+        return text_of(self.item(ident))
+
+    def put(self, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(self.item(ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def push(self, ident):
+        user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+    def choices(self, ident):
+        """What a drop-down list offers."""
+        texts = []
+        for index in range(user32.SendMessageW(self.item(ident), CB_GETCOUNT, 0, 0)):
+            buffer = ctypes.create_unicode_buffer(256)
+            user32.SendMessageW(self.item(ident), CB_GETLBTEXT, index, ctypes.addressof(buffer))
+            texts.append(buffer.value)
+        return texts
+
+    def choose(self, ident, name):
+        user32.SendMessageW(self.item(ident), CB_SETCURSEL, self.choices(ident).index(name), 0)
+        user32.SendMessageW(self.handle, WM_COMMAND, CBN_SELCHANGE << 16 | ident, self.item(ident))
+
+    def shows(self, ident):
+        return bool(user32.IsWindowVisible(self.item(ident)))
+
+    def close(self):
+        user32.PostMessageW(self.handle, WM_CLOSE, 0, 0)
+
+    def gone(self):
+        return within(5, lambda: not self.window.dialogs()[1])
+
+
+def config_of(app):
+    try:
+        with open(os.path.join(app.data, "config.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def minutes(app):
+    return config_of(app).get("ClearMinutes")
+
+
+def window_tests(app, started):
+    # An action that no version knows, so nothing is done with it.
+    chosen = {"Action": "e2e-unknown", "Value": "kept", "Value2": ""}
+    os.mkdir(app.data)
+    with open(os.path.join(app.data, "config.json"), "w", encoding="utf-8") as f:
+        json.dump({"Keys": {"Left": chosen}}, f)
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+
+    # A message box runs a loop of its own; the window must still be kept up to date afterwards.
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: window.text(STATUS) == "Status: Working"), "the window shows Working")
+    window.click(CLAUDE_BUTTON)
+    check(within(5, lambda: window.dialogs()[1]), "connecting shows the note")
+    time.sleep(2.5)
+    user32.PostMessageW(window.dialogs()[1][0], WM_CLOSE, 0, 0)
+    check(within(5, lambda: not window.dialogs()[1]), "the note closes")
+    app.send("Stop")
+    check(within(5, lambda: window.text(STATUS) == "Status: Finished"),
+          "after a note that stayed up, the window still follows: Finished")
+
+    # Typed minutes are stored after a pause, not at each key, and on closing.
+    window.type(MINUTES, "1")
+    time.sleep(0.2)
+    window.type(MINUTES, "15")
+    time.sleep(0.2)
+    check(minutes(app) is None, "minutes are not stored while they are being typed")
+    check(within(3, lambda: minutes(app) == 15), "and are stored after a pause")
+    window.type(MINUTES, "7")
+    window.close()
+    check(within(3, lambda: minutes(app) == 7), "closing stores what was just typed")
+
+    # The Defaults button is about the lights: what the user chose for the keys stays.
+    window.open()
+    window.click(DEFAULTS)
+    check(within(3, lambda: minutes(app) == 2), "Defaults brings the lights' own settings back")
+    check(config_of(app)["Keys"]["Left"] == chosen, "and leaves the keys as the user set them")
+    window.close()
+
+    # What the user just tried and could not do is shown until the window closes.
+    config = os.path.join(app.data, "config.json")
+    os.remove(config)
+    os.mkdir(config)  # it cannot be written over now
+    window.open()
+    window.click(PULSE)
+    check(within(8, lambda: "could not be saved" in window.text(PROBLEM)), "a setting that cannot be saved is reported")
+    window.close()
+    window.open()
+    check("could not be saved" not in window.text(PROBLEM), "and the report is gone once the window was closed")
+    window.close()
+    os.rmdir(config)
+
+    # Every tool's problem can be read in full, named.
+    for folder, name in ((app.claude, "settings.json"), (app.codex, "hooks.json")):
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write("not json tapalight-hook")
+    window.open()
+    shown = window.text(PROBLEM)
+    check("Claude Code: " in shown and "Codex: " in shown and shown.count("strict JSON") == 2
+          and "settings.json" in shown and "hooks.json" in shown, "both tools' problems are listed, each named")
+    window.click(CODEX_BUTTON)
+    time.sleep(0.5)
+    check(window.text(PROBLEM).count("hooks.json") == 1 and not window.dialogs()[1],
+          "a connect that fails lists the same problem once")
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the window")
+
+
+def power_tests(app, started):
+    """Sleep, wake and sign-out, as Windows would say them, to the test copy's own hidden window only."""
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: windows(process.pid, "Tapalight.Events")), "a copy for sleep and sign-out runs")
+    events = windows(process.pid, "Tapalight.Events")[0]
+    time.sleep(0.5)
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted before sleep")
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)  # returns once the app has handled it
+    check(app.painted() is False, "suspend restores the lighting before it returns")
+    app.send("PermissionRequest", tool_name="Bash")
+    time.sleep(1.5)
+    check(app.painted() is False, "and nothing is painted while asleep")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: app.painted() is True), "resume paints again")
+    user32.SendMessageW(events, WM_QUERYENDSESSION, 0, 0)
+    check(app.painted() is False, "sign-out restores the lighting before it returns")
+    app.send("UserPromptSubmit")
+    time.sleep(1.5)
+    check(app.painted() is False, "and stays quiet afterwards")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for sleep and sign-out")
+
+
+def keys_window(pid):
+    """The test copy's window for the keys. No real hotkey reports to it, as it runs with --simulate."""
+    window = None
+    while True:
+        window = user32.FindWindowExW(wintypes.HWND(-3), window, "Tapalight.Keys", None)  # HWND_MESSAGE
+        if not window:
+            return None
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        if owner.value == pid:
+            return window
+
+
+def press(process, key):
+    """Says that a key of the keypad was pressed. Returns once the test copy has handled it."""
+    user32.SendMessageW(keys_window(process.pid), WM_HOTKEY, key, 0)
+
+
+def keys_tests(app, started):
+    """Keys that are said to be pressed, by messages to the test copy only. What it would do is in actions.txt."""
+    write, assigned, done = app.write, app.assigned, app.done
+    os.mkdir(app.data)
+    write("config.json", json.dumps({"Keys": {"Left": {"Action": "copy"}, "Middle": {"Action": "ai-dictate"},
+                                              "Right": {"Action": "ai-stop"}}}))
+    write("front.txt", "codex")
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: assigned() is True and keys_window(process.pid)), "chosen actions lend keys")
+    events = windows(process.pid, "Tapalight.Events")[0]
+    check(within(5, lambda: press(process, RIGHT) or done()), "a pressed key does its action")
+    check(done()[:2] == ["down Esc", "up Esc"], "which is the one chosen")
+    count = len(done())
+    press(process, LEFT)
+    time.sleep(0.3)
+    check(app.sends(LEFT) == layer(1, 0x06) and len(done()) == count, "a plain key is the keypad's to send, not ours")
+    user32.SendMessageW(events, WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
+
+    tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
+    write("held.txt", "")
+    before = len(done())
+    press(process, MIDDLE)
+    time.sleep(0.5)
+    check(done()[before:] == tap, "dictation is on while the keypad's key is held")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[before:] == tap * 2), "and ends with it")
+
+    write("held.txt", "")
+    before = len(done())
+    press(process, MIDDLE)
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)
+    check(done()[before:] == tap * 2 and assigned() is False,
+          "suspend ends it and gives the keys back before it returns")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: assigned() is True), "resume lends them again")
+    time.sleep(0.5)
+    before = len(done())
+    press(process, MIDDLE)
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit while a key is held ends the app")
+    check(done()[before:] == tap * 2 and assigned() is False, "and ends dictation and gives the keys back")
+
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: assigned() is True), "keys lent by another copy")
+    killed.kill()
+    killed.wait(10)
+    check(app.run("--quit") == 0 and assigned() is False, "--quit gives them back after a copy that was killed")
+
+
+def dictation_tests(app, started):
+    """Dictation in each app, and the ways it can be cut short: sign-out, and a copy that is killed."""
+    done = app.done
+
+    def hold(front):
+        """Presses the middle key with that app in front. Returns how much had been done before."""
+        app.write("front.txt", front)
+        app.write("held.txt", "")
+        before = len(done())
+        press(process, MIDDLE)
+        return before
+
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-attention"}, "Middle": {"Action": "ai-dictate"},
+                                                  "Dictation": {"Where": "claude"}}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy for dictation lends its key")
+    check(within(5, lambda: hold("terminal") < len(done())), "and does its action")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[-1] == "up Space"), "and lets go")
+
+    thread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+    asks = dict(hook_event_name="PermissionRequest", session_id=thread, tool_name="Bash")
+    subprocess.run([app.hook, "codex"], input=json.dumps(asks).encode(), env=app.env, timeout=10, check=True)
+    check(within(5, lambda: press(process, LEFT) or done()[-1] == "link codex://threads/" + thread),
+          "a Codex session that asks is opened by its whole id")
+
+    tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
+    before = hold("codex")
+    time.sleep(0.3)
+    check(done()[before:] == tap, "Codex: one tap starts dictation")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[before:] == tap * 2), "and another ends it when the key is let go")
+
+    before = hold("terminal")
+    time.sleep(0.5)
+    said = done()[before:]
+    check(len(said) > 1 and set(said) == {"down Space"}, "a terminal: Space is held, with a keyboard's repeats")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[-1] == "up Space"), "and let go")
+    time.sleep(0.2)
+    check(done()[before:].count("up Space") == 1 and done()[-1] == "up Space", "once, with no repeat after it")
+
+    before = hold("")
+    time.sleep(0.3)
+    check(done()[before:] == ["forward claude"], "no AI app in front: the chosen one is brought there first")
+    app.write("front.txt", "claude")
+    time.sleep(0.5)
+    app.remove("held.txt")
+    time.sleep(0.2)
+    check(done()[before:] == ["forward claude"], "and is sent no key, as Claude would not hear it")
+
+    before = hold("terminal")
+    app.write("front.txt", "codex")
+    time.sleep(0.2)
+    app.remove("held.txt")
+    check(within(2, lambda: done()[-1] == "up Space") and set(done()[before:]) == {"down Space", "up Space"},
+          "the release goes where the press went")
+
+    before = hold("codex")
+    app.write("front.txt", "")
+    app.remove("held.txt")
+    time.sleep(0.6)
+    check(done()[before:] == tap, "Codex left while the key is held: nothing is sent to another app")
+    app.write("front.txt", "codex")
+    check(within(2, lambda: done()[before:] == tap * 2), "and it is stopped once it is in front again")
+
+    before = hold("")
+    app.remove("held.txt")
+    time.sleep(0.3)
+    app.write("front.txt", "claude")
+    time.sleep(0.5)
+    check(done()[before:] == ["forward claude"], "a key let go before the app is there dictates nothing")
+
+    before = hold("codex")
+    user32.SendMessageW(windows(process.pid, "Tapalight.Events")[0], WM_QUERYENDSESSION, 0, 0)
+    check(done()[before:] == tap * 2 and app.assigned() is False,
+          "sign-out gives the keys back before it returns, and ends dictation")
+    press(process, MIDDLE)
+    time.sleep(1.5)
+    check(len(done()) == before + 4 and app.assigned() is False, "and nothing is lent or done afterwards")
+    app.remove("held.txt")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for dictation")
+
+    # Its own first layer for each control: media keys, in the keypad's own order. Never the lent F19 to F24.
+    def own(state):
+        records = [bytes.fromhex(r) for r in state.get("Records", [])]
+        return [(r[0x10], r[0x14]) for r in records] == [(3, code) for code in (15, 12, 14, 8, 11, 10)]
+
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: app.assigned() is True), "keys lent again")
+    lent = app.keys()
+    check(own(lent), "what is kept on disk is the user's own")
+    killed.kill()
+    killed.wait(10)
+    check(app.keys() == lent, "a copy that is killed leaves them lent")
+    again = app.start()
+    started.append(again)
+    check(within(10, lambda: keys_window(again.pid)), "another copy starts")
+    check(within(5, lambda: press(again, MIDDLE) or len(done()) > before + 4), "and takes them over")
+    check(app.keys() == lent, "and still knows the user's own")
+    check(app.run("--quit") == 0 and again.wait(10) == 0, "--quit ends it")
+    check(app.assigned() is False and own(app.keys()), "and the user's own keys are back")
+
+
+def layer(modifiers, code=0):
+    """The first layer of a key that is a keyboard's, as App.sends() has it."""
+    return bytes([1, 0, 0, 0, modifiers, code, 0, 0]).hex().upper()
+
+
+def real_key_tests(app, started):
+    """The keypad sends the key by itself where one is held to dictate. What is written to it is in keypad.txt."""
+    real, neutral, own = layer(0x10), layer(0, 0x6F), "030000000C000000"
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-attention"}, "Middle": {"Action": "ai-dictate"},
+                                                  "Dictation": {"Where": "claude"}}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and app.sends(MIDDLE) == neutral),
+          "with no AI app in front the keypad sends its neutral key")
+    check("011000" in app.keys()["Lent"][MIDDLE], "what it will send is known on disk")
+    stamp = os.stat(os.path.join(app.data, "keys.json")).st_mtime_ns
+
+    def traffic():
+        return len(app.lines("keypad.txt"))
+
+    def go(front, wanted):
+        """Milliseconds from that app in front to its key on the keypad."""
+        began = time.perf_counter()
+        app.write("front.txt", front)
+        if not within(5, lambda: app.sends(MIDDLE) == wanted):
+            fail("the keypad does not send %s in %s" % (wanted, front or "any other app"))
+        return (time.perf_counter() - began) * 1000
+
+    time.sleep(0.5)
+    before = traffic()
+    slowest = max(max(go("claude", real), go("codex", neutral), go("terminal", layer(0, 0x2C)), go("", neutral))
+                  for _ in range(10))
+    check(slowest <= 150, "each change of apps is on the keypad within 150 ms (at most %.0f)" % slowest)
+    time.sleep(0.3)
+    said = app.lines("keypad.txt")[before:]
+    check(len(said) == 160 and not [line for line in said if line.split()[1] != str(MIDDLE)],
+          "with three reads and a write of that key alone")
+    check(os.stat(os.path.join(app.data, "keys.json")).st_mtime_ns == stamp, "and nothing written to disk")
+    before = traffic()
+    for front in ("codex", "", "codex", ""):
+        app.write("front.txt", front)
+        time.sleep(0.1)
+    check(traffic() == before, "a change that alters nothing leaves the keypad alone")
+
+    go("claude", real)
+    count = len(app.done())
+    for _ in range(3):
+        press(process, MIDDLE)
+    time.sleep(0.3)
+    check(len(app.done()) == count, "Tapalight sends nothing to Claude itself")
+    app.write("down.txt", "011000")
+    before = traffic()
+    app.write("front.txt", "")
+    time.sleep(0.5)
+    check(traffic() == before, "Alt+Tab while the key is held: it is left alone")
+    app.write("front.txt", "claude")
+    time.sleep(0.2)
+    app.write("front.txt", "")
+    time.sleep(0.2)
+    app.remove("down.txt")
+    check(within(0.5, lambda: app.sends(MIDDLE) == neutral), "until it is up")
+    check(len(app.done()) == count, "and nobody needs to let go of it")
+    go("claude", real)
+    app.write("down.txt", "011000")
+    count = len(app.done())
+    press(process, LEFT)
+    check(app.done()[count:] == ["let go 011000"], "another action lets go of the key that the keypad holds")
+    app.write("down.txt", "011000")
+    count = len(app.done())
+    waited = go("", neutral)
+    check(1500 < waited < 2700, "a key that seems to stay down holds it up for 2 s (%.0f ms)" % waited)
+    check(within(1, lambda: app.done()[count:] == ["let go 011000"]), "and is let go of once")
+
+    events = windows(process.pid, "Tapalight.Events")[0]
+    go("claude", real)
+    app.write("down.txt", "011000")
+    count = len(app.done())
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)
+    check(app.sends(MIDDLE) == own and app.assigned() is False and app.done()[count:] == ["let go 011000"],
+          "suspend gives the user's own key back at once, and leaves none down")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: app.sends(MIDDLE) == real), "resume lends the real key again")
+    app.write("down.txt", "011000")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.sends(MIDDLE) == own and app.assigned() is False,
+          "and so does --quit")
+    check(app.done()[count:] == ["let go 011000"] * 2, "with none left down")
+
+    app.remove("keypad.txt")
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: app.sends(MIDDLE) == real), "a copy started with Claude in front lends the real key")
+    killed.kill()
+    killed.wait(10)
+    check(app.assigned() is True and "011000" in app.keys()["Lent"][MIDDLE], "one that is killed leaves word of it")
+    check(app.run("--quit") == 0 and app.assigned() is False, "and --quit clears up after it")
+
+
+def plain_key_tests(app, started):
+    """The keypad sends every action that is a plain key, by the layout in use; Tapalight only what it cannot."""
+    def use(**keys):
+        app.write("config.json", json.dumps({"Keys": keys}))
+        process = app.start()
+        started.append(process)
+        check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy with plain keys runs")
+        return process
+
+    def end(process):
+        check(app.run("--quit") == 0 and process.wait(10) == 0 and app.assigned() is False, "--quit ends it")
+
+    os.mkdir(app.data)
+    # As 0.3.1 stored them.
+    process = use(Left={"Action": "undo"}, Middle={"Action": "media-play"}, Right={"Action": "media-mute"},
+                  Turn={"Action": "undo-redo"})
+    check(within(5, lambda: app.sends(5) == layer(1, 0x1C)), "the dial turned right: Ctrl+Y")
+    check(app.sends(4) == app.sends(LEFT) == layer(1, 0x1D), "turned left, and the left key: Ctrl+Z")
+    check(app.sends(RIGHT) == "0300000008000000", "mute is a media key")
+    check(app.sends(MIDDLE) is None, "and the key that plays by itself is left as it is")
+    time.sleep(0.5)
+    before = len(app.lines("keypad.txt"))
+    for front in ("claude", "terminal", ""):
+        app.write("front.txt", front)
+        time.sleep(0.1)
+    check(len(app.lines("keypad.txt")) == before, "another app in front changes none of them")
+    app.write("layout.txt", "french")
+    check(within(2, lambda: app.sends(LEFT) == app.sends(4) == layer(1, 0x1A)), "a French keyboard has its Z elsewhere")
+    app.remove("layout.txt")
+    check(within(2, lambda: app.sends(LEFT) == app.sends(4) == layer(1, 0x1D)), "and it is put back with the layout")
+    for key in range(6):
+        press(process, key)
+    time.sleep(0.3)
+    check(app.done() == [], "Tapalight sends none of them as well")
+    end(process)
+    check(app.sends(LEFT) == "030000000E000000", "and the user's own key is back")
+
+    process = use(Left={"Action": "shortcut", "Value": "Ctrl+A+B"}, Right={"Action": "shortcut", "Value": "Ctrl+A"})
+    check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70) and app.sends(RIGHT) == layer(1, 0x04)),
+          "two keys at once are more than the keypad can send")
+    check(within(5, lambda: press(process, LEFT) or app.done()), "so Tapalight sends them")
+    time.sleep(0.3)
+    check(app.done() == ["down Ctrl+A+B", "up Ctrl+A+B"], "once")
+    end(process)
+
+
+def upgrade_tests(app, started):
+    """The data folder that 0.2.0 left: its lights are kept, and no key is lent until the user chooses an action."""
+    look = {"Colour": "123456", "Pulse": False}
+    old = {"ClearMinutes": 5, "Looks": {name: look for name in ("Running", "Attention", "Done", "Failed")}}
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps(old, indent=2))
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True and app.wrote((0x00, "123456"))), "0.2.0's colours are used")
+    for key in range(6):
+        press(process, key)
+    user32.SendMessageW(windows(process.pid, "Tapalight.Events")[0], WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
+    time.sleep(1)
+    window.open()
+    check(window.text(MINUTES) == "5", "and its minutes")
+    check(all(window.text(KEY_ACTION + row) == "Keep its own function" for row in range(5)),
+          "every control keeps its own function")
+    window.close()
+    check(not os.path.exists(os.path.join(app.data, "keys.json")) and app.done() == [],
+          "no key is lent and none does anything")
+    check(config_of(app) == old, "and the settings file is as it was")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the upgrade")
+    check(not os.path.exists(os.path.join(app.data, "keys.json")), "still with nothing about keys on disk")
+
+
+def upgrade_from_0_3_tests(app, started):
+    """What 0.3.0 stored for the keys still does the same, and is stored in today's way with the next change."""
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {
+        "Left": {"Action": "ai-codex", "Value": "", "Value2": ""},
+        "Middle": {"Action": "ai-dictate", "Value": "", "Value2": ""},
+        "Right": {"Action": "ai-new-claude", "Value": "", "Value2": ""},
+        "Dictation": {"Claude": "F9", "Codex": "Ctrl+Shift+D", "Terminal": "Ctrl+Space", "Where": "codex"}}}))
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "0.3.0's actions lend their keys")
+    check(within(5, lambda: press(process, LEFT) or app.done()), "one of them does something")
+    check(app.done()[0] == "forward codex", "which is to open the same app")
+    press(process, RIGHT)
+    check(app.done()[-1] == "link claude://code/new", "and a new session is one of the same tool")
+    app.write("front.txt", "claude")
+    check(within(2, lambda: app.sends(MIDDLE) == layer(0, 0x42)), "dictation in Claude keeps its shortcut, F9")
+    app.write("front.txt", "terminal")
+    check(within(2, lambda: app.sends(MIDDLE) == layer(1, 0x2C)), "and in a terminal, Ctrl+Space")
+    press(process, MIDDLE)
+    check(within(2, lambda: app.done()[-1] == "up Ctrl+Space"), "a press just before that is Tapalight's to send")
+    window.open()
+    window.click(PULSE)
+    check(within(5, lambda: "Apps" in config_of(app)["Keys"]["Dictation"]), "a change stores the settings anew")
+    keys = config_of(app)["Keys"]
+    check([(keys[row]["Action"], keys[row]["Value"]) for row in ("Left", "Middle", "Right")] ==
+          [("ai-open", "codex"), ("ai-dictate", ""), ("ai-new", "claude")], "with the same actions")
+    check(keys["Dictation"] == {"Apps": {"claude": "F9"}, "Terminals": {"claude": "Ctrl+Space"}, "Where": "codex"},
+          "and the same dictation")
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for 0.3.0's settings")
+
+
+def page_tests(app, started):
+    """The "Keys and dial" page and its dialogs. Keys and focus are only said to be, by messages to the test copy."""
+    assigned, done = app.assigned, app.done
+
+    def shows(ident):
+        return bool(user32.IsWindowVisible(window.item(ident)))
+
+    def turn_to(page):
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, page, 0)
+
+    def chosen(row):
+        within(2, lambda: "Keys" in config_of(app))  # it may be being replaced
+        return config_of(app).get("Keys", {}).get(row, {"Action": None})
+
+    def selected(row):
+        return user32.SendMessageW(window.item(KEY_ACTION + row), CB_GETCURSEL, 0, 0)
+
+    def choose(row, name):
+        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        if index < 0:
+            fail("there is no action called " + name)
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
+        return index
+
+    def details(what):
+        check(within(5, lambda: window.dialogs()[1]), what)
+        time.sleep(0.2)
+        return window.dialogs()[1][0]
+
+    def put(dialog, ident, text):
+        buffer = ctypes.create_unicode_buffer(text)
+        user32.SendMessageW(user32.GetDlgItem(dialog, ident), WM_SETTEXT, 0, ctypes.addressof(buffer))
+
+    def read(dialog, ident):
+        buffer = ctypes.create_unicode_buffer(1024)
+        user32.SendMessageW(user32.GetDlgItem(dialog, ident), WM_GETTEXT, 1024, ctypes.addressof(buffer))
+        return buffer.value
+
+    def push(dialog, ident):
+        user32.PostMessageW(user32.GetDlgItem(dialog, ident), BM_CLICK, 0, 0)
+
+    def gone():
+        return within(5, lambda: not window.dialogs()[1])
+
+    os.mkdir(app.data)
+    app.write("front.txt", "claude")
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    check(user32.SendMessageW(window.item(TABS), TCM_GETITEMCOUNT, 0, 0) == 2 and shows(PULSE)
+          and not shows(SUGGESTED), "the window opens on the first of two pages")
+    turn_to(1)
+    check(shows(SUGGESTED) and shows(KEY_ACTION) and not shows(PULSE) and not shows(CLAUDE_BUTTON)
+          and shows(STATUS) and shows(STARTUP), "the keys page takes the place of the lights page")
+    check(not user32.IsWindowEnabled(window.item(KEY_MORE)) and assigned() is None, "every control is its own at first")
+
+    window.click(SUGGESTED)
+    check(within(5, lambda: config_of(app).get("Keys")), "the suggested layout is stored")
+    check([chosen(row)["Action"] for row in ("Left", "Middle", "Right", "Press", "Turn")] ==
+          ["ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"], "as the design has it")
+    check(within(5, lambda: assigned() is True), "and its keys are lent")
+    check(user32.IsWindowEnabled(window.item(KEY_MORE + 1)), "dictation has details to give")
+
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    check(within(5, lambda: press(process, RIGHT) or window.text(KEY_HINT) == "That was the right key."),
+          "a key pressed while the page is in front is shown")
+    check(done() == [], "and its action is not done")
+    check(within(5, lambda: window.text(KEY_HINT).startswith("Press a key")), "it is shown for a moment only")
+    user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
+    check(within(5, lambda: press(process, RIGHT) or done()[:2] == ["down Esc", "up Esc"]),
+          "with another app in front it acts")
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    time.sleep(0.3)
+    before = len(done())
+    press(process, RIGHT)
+    time.sleep(0.3)
+    check(len(done()) == before, "and not once the page is in front again")
+    turn_to(0)
+    check(within(5, lambda: press(process, RIGHT) or len(done()) > before), "it acts while the lights page is in front")
+    turn_to(1)
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    window.close()
+    before = len(done())
+    check(within(5, lambda: press(process, RIGHT) or len(done()) > before), "and once the window is closed")
+
+    window.open()
+    turn_to(1)
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list is stored")
+    user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70)),
+          "the keypad sends no plain key while the page is in front")
+    check(within(5, lambda: press(process, LEFT) or window.text(KEY_HINT) == "That was the left key."),
+          "so that one too is shown")
+    user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
+    check(within(5, lambda: app.sends(LEFT) == layer(1, 0x06)), "and sends it again with another app in front")
+    # As the arrow keys, Enter and Esc do in the open list.
+    box = window.item(KEY_ACTION)
+    for key, action, what in ((0x1B, "copy", "leaving the open list with Esc changes nothing"),
+                              (0x0D, "paste", "Enter takes what is marked in it")):
+        user32.SendMessageW(box, CB_SHOWDROPDOWN, 1, 0)
+        user32.SendMessageW(box, WM_KEYDOWN, 0x28, 1)
+        time.sleep(0.8)
+        check(chosen("Left")["Action"] == "copy", "moving in the open list chooses nothing yet")
+        user32.SendMessageW(box, WM_KEYDOWN, key, 1)
+        check(within(3, lambda: chosen("Left")["Action"] == action), what)
+        time.sleep(0.3)
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "and it can be chosen back")
+    choose(3, "Keyboard: Enter")
+    check(within(5, lambda: "have not read" in window.text(KEY_WARNING)), "Enter comes with its warning")
+    old = selected(0)
+    choose(0, "Keyboard: A shortcut of your own")
+    dialog = details("an action that needs a shortcut asks for it")
+    push(dialog, IDCANCEL)
+    check(gone() and within(5, lambda: selected(0) == old) and chosen("Left")["Action"] == "copy",
+          "cancelling puts the old choice back")
+    choose(0, "Keyboard: A shortcut of your own")
+    dialog = details("it asks again")
+    box = user32.GetDlgItem(dialog, SHORTCUT)
+    user32.SendMessageW(box, WM_KEYDOWN, 0x11, 0x1D << 16 | 1)
+    user32.SendMessageW(box, WM_KEYDOWN, ord("K"), 0x25 << 16 | 1)
+    check(read(dialog, SHORTCUT) == "Ctrl+K", "what is pressed in the box is shown")
+    put(dialog, SHORTCUT, "no such key")
+    push(dialog, IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "not a shortcut" in read(dialog, DETAIL_PROBLEM), "what is no shortcut is refused")
+    put(dialog, SHORTCUT, "ctrl + esc")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Left") == {"Action": "shortcut", "Value": "Ctrl+Esc", "Value2": ""}),
+          "a shortcut that was typed is stored")
+
+    choose(0, "AI: Open an AI app")
+    dialog = details("an action for one AI app asks which")
+    names = user32.GetDlgItem(dialog, TOOL_CHOICE)
+    check(user32.SendMessageW(names, CB_GETCOUNT, 0, 0) == 2 and read(dialog, TOOL_CHOICE) == "Claude",
+          "of all there are, with the first marked")
+    user32.SendMessageW(names, CB_SETCURSEL, 1, 0)
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Left") == {"Action": "ai-open", "Value": "codex", "Value2": ""}),
+          "and the one chosen is stored")
+    check(within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Codex"), "and shown on the page")
+    window.click(KEY_MORE)
+    dialog = details("its details can be opened again")
+    check(read(dialog, TOOL_CHOICE) == "Codex", "and show that one")
+    user32.SendMessageW(user32.GetDlgItem(dialog, TOOL_CHOICE), CB_SETCURSEL, 0, 0)
+    push(dialog, IDOK)
+    check(gone() and within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Claude"),
+          "the page follows a change there")
+    choose(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "another action takes its place")
+    choose(0, "AI: Open an AI app")
+    details("whose name in the list is the plain one again")
+    push(window.dialogs()[1][0], IDCANCEL)
+    check(gone(), "and closed")
+
+    choose(4, "Keyboard: Two shortcuts of your own")
+    dialog = details("the dial's own shortcuts are asked for")
+    put(dialog, SHORTCUT, "Ctrl+Minus")
+    put(dialog, SHORTCUT + 1, "Ctrl+Plus")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Turn") ==
+                            {"Action": "shortcuts", "Value": "Ctrl+Minus", "Value2": "Ctrl+Plus"}), "both are stored")
+
+    choose(3, "Open: An app, file, folder or web page")
+    dialog = details("something to open is asked for")
+    put(dialog, TARGET, "javascript:x")
+    push(dialog, IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "https://" in read(dialog, DETAIL_PROBLEM), "another kind of address is refused")
+    put(dialog, TARGET, "https://example.com/")
+    push(dialog, IDOK)
+    check(gone() and within(5, lambda: chosen("Press")["Value"] == "https://example.com/"), "a web page is stored")
+
+    window.click(KEY_MORE + 1)
+    dialog = details("the details of dictation open")
+    asked = Dialog(window, dialog)
+    check(asked.choices(TOOL_CHOICE) == ["Claude Code", "Codex"] and asked.text(TOOL_CHOICE) == "Claude Code"
+          and [asked.text(SHORTCUT + i) for i in range(2)] == ["RightCtrl", "Space"],
+          "with the tools there are, and the shortcuts of the first: in its app and in a terminal")
+    check("Dictate anywhere" in asked.text(DICTATION_NOTE) and "/voice" in asked.text(DICTATION_NOTE),
+          "and what to turn on in it")
+    asked.choose(TOOL_CHOICE, "Codex")
+    check(asked.text(SHORTCUT) == "Ctrl+Shift+D" and not asked.shows(SHORTCUT + 1)
+          and "Dictate anywhere" not in asked.text(DICTATION_NOTE),
+          "another tool shows its own, without the box it lacks")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    asked.put(SHORTCUT, "Ctrl+A+B")
+    asked.push(IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "only one key" in asked.text(DETAIL_PROBLEM),
+          "Claude is refused what the keypad cannot send")
+    asked.put(SHORTCUT, "RightCtrl")
+    asked.choose(TOOL_CHOICE, "Codex")
+    asked.put(SHORTCUT, "Enter")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    asked.put(SHORTCUT + 1, "F9")
+    asked.push(IDOK)
+    time.sleep(0.3)
+    check(window.dialogs()[1] and "Enter" in asked.text(DETAIL_PROBLEM), "dictation refuses Enter")
+    check(asked.text(TOOL_CHOICE) == "Codex" and asked.text(SHORTCUT) == "Enter", "and shows whose shortcut that is")
+    asked.push(IDCANCEL)
+    check(gone() and "F9" not in json.dumps(config_of(app)), "cancelling drops what was typed for every tool")
+
+    window.click(KEY_MORE + 1)
+    asked = window.ask("they open again")
+    check([asked.text(SHORTCUT + i) for i in range(2)] == ["RightCtrl", "Space"], "as they were")
+    asked.put(SHORTCUT + 1, "F9")
+    asked.choose(TOOL_CHOICE, "Codex")
+    asked.put(SHORTCUT, "Ctrl+Shift+M")
+    asked.choose(TOOL_CHOICE, "Claude Code")
+    check(asked.text(SHORTCUT + 1) == "F9", "what was typed for a tool is still there after looking at another")
+    check(asked.choices(WHERE)[2:] == ["Go to Claude", "Go to Codex"], "either app can be gone to")
+    asked.choose(WHERE, "Go to Claude")
+    asked.push(IDOK)
+    changed = {"Apps": {"codex": "Ctrl+Shift+M"}, "Terminals": {"claude": "F9"}, "Where": "claude"}
+    check(gone() and within(5, lambda: chosen("Dictation") == changed), "OK stores what was changed for both")
+
+    window.click(SUGGESTED)
+    check(within(5, lambda: chosen("Left")["Action"] == "ai-attention") and chosen("Dictation") == changed,
+          "the suggested layout keeps the dictation settings")
+    window.click(OWN_KEYS)
+    check(within(5, lambda: all(chosen(row)["Action"] == "own" for row in ("Left", "Middle", "Right", "Press", "Turn")))
+          and within(5, lambda: assigned() is False), "the user's own keys are brought back")
+    check(chosen("Dictation") == changed, "which keeps the dictation settings too")
+
+    keys = os.path.join(app.data, "keys.json")
+    os.remove(keys)
+    os.mkdir(keys)  # it can be neither read nor written now
+    window.click(SUGGESTED)
+    check(within(8, lambda: "keys.json" in window.text(PROBLEM)), "a problem with the keys is shown in the window")
+    window.click(OWN_KEYS)
+    os.rmdir(keys)
+    choose(0, "Keyboard: A shortcut of your own")
+    details("a question that is left open")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+    check(chosen("Left")["Action"] == "own", "and nothing was chosen")
+
+
+def list_tests(app, started):
+    """The list of tools as it is with the two there are, and the About box."""
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the tools are listed by name")
+    check(all(window.seen(ident + BUTTON) for _, ident in window.tools()) and not scrolls(window),
+          "all of the list is seen, with no scroll bar")
+    check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
+    window.click(CODEX_BUTTON)
+    window.ask("connecting shows its note").close()
+    check(within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and the button now disconnects")
+    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
+    window.close()
+    window.open()
+    check([name for name, _ in window.tools()] == ["Codex", "Claude Code"], "a connected tool is first the next time")
+    with open(os.path.join(app.codex, "hooks.json"), encoding="utf-8") as f:
+        check("tapalight-hook" in f.read(), "it is the right one that was connected")
+    window.click(CODEX_BUTTON)
+    check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "and it can be disconnected")
+
+    about_tests(app, window)
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+    check(user32.IsWindowVisible(window.item(ABOUT)) and not user32.IsWindowVisible(window.list()),
+          "About is on both pages, the list on one")
+    window.click(ABOUT)
+    window.ask("a box that is left open")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+
+
+def about_tests(app, window):
+    before = len(app.done())
+    window.click(ABOUT)
+    about = window.ask("About opens")
+    version = file_version(app.exe)
+    check(version and about.text(ABOUT_NAME) == "Tapalight " + version,
+          "with the version of the program's file: %s" % version)
+    links = ((SOURCE_LINK, "https://github.com/an1uk/tapalight"), (SUPPORT_LINK, "https://ko-fi.com/an1uk"))
+    for ident, address in links:
+        user32.SendMessageW(about.handle, WM_NEXTDLGCTL, about.item(ident), 1)
+        window.key(VK_RETURN)
+        check(within(3, lambda: app.done()[before:] == ["open " + address]), "Enter on a link opens " + address)
+        before += 1
+    check(window.dialogs()[1] == [about.handle], "and leaves the box open")
+
+    def icon_fits():
+        picture = rect(about.item(ABOUT_ICON))
+        icon = user32.SendMessageW(about.item(ABOUT_ICON), STM_GETICON, 0, 0)
+        return icon_height(icon) == picture.bottom - picture.top
+
+    check(icon_fits(), "its icon is as high as its place")
+    for scale in other_scales(about.handle):
+        check(icon_fits(), "and at %d %% too" % scale)
+    user32.SendMessageW(about.handle, WM_NEXTDLGCTL, about.item(SOURCE_LINK), 1)
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == SUPPORT_LINK), "Tab goes from one link to the other")
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == IDCANCEL), "and on to Close")
+    window.key(VK_RETURN)
+    check(about.gone(), "which closes it")
+
+
+def icon_height(icon):
+    class IconInfo(ctypes.Structure):
+        _fields_ = [("icon", wintypes.BOOL), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+                    ("mask", wintypes.HANDLE), ("colour", wintypes.HANDLE)]
+
+    gdi32, info, sizes = ctypes.WinDLL("gdi32"), IconInfo(), (ctypes.c_long * 8)()
+    if not user32.GetIconInfo(icon, ctypes.byref(info)):
+        return None
+    gdi32.GetObjectW(wintypes.HANDLE(info.colour), 32, sizes)
+    for bitmap in (info.mask, info.colour):
+        gdi32.DeleteObject(wintypes.HANDLE(bitmap))
+    return sizes[2]
+
+
+def file_version(path):
+    """The product version in a program's own properties."""
+    version = ctypes.WinDLL("version")
+    size = version.GetFileVersionInfoSizeW(path, None)
+    data, value, length = ctypes.create_string_buffer(size or 1), ctypes.c_wchar_p(), wintypes.UINT()
+    if not size or not version.GetFileVersionInfoW(path, 0, size, data) or not version.VerQueryValueW(
+            data, "\\StringFileInfo\\080904B0\\ProductVersion", ctypes.byref(value), ctypes.byref(length)):
+        return None
+    return value.value
+
+
+def scrolls(window):
+    return bool(user32.GetWindowLongW(wintypes.HWND(window.list()), -16) & 0x00200000)  # WS_VSCROLL
+
+
+def many_tests(app, started):
+    """The window and its dialogs with 20 tools."""
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    names = [name for name, _ in window.tools()]
+    check(len(names) == 20 and names == sorted(names, key=str.lower), "20 tools are listed by name")
+    whole, height = rect(window.dialog), rect(window.list()).bottom - rect(window.list()).top
+    row = rect(window.item(window.tools()[1][1])).top - rect(window.item(window.tools()[0][1])).top
+    check(scrolls(window) and 0 < height <= 5 * row * 26 / 17 + 1,
+          "the list has a scroll bar and is 5 rows high at most")
+    scale = user32.GetDpiForWindow(wintypes.HWND(window.dialog)) / 96
+    check(whole.bottom - whole.top <= 1080 * min(scale, 1), "the window fits a screen 1080 pixels high (at %d %%: %d)"
+          % (scale * 100, whole.bottom - whole.top))
+
+    # By keyboard: each button in turn, seen when it has the focus, and out at the end.
+    order = [ident + BUTTON for _, ident in window.tools()]
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[0]), 1)
+    for key, idents in ((VK_TAB, order), (VK_UP, order[::-1]), (VK_DOWN, order)):
+        for ident in idents:
+            if not within(3, lambda: window.focus() == ident and window.seen(ident)):
+                fail("key %d did not bring the focus to %s, seen" % (key, window.text(ident - BUTTON)))
+            if ident != idents[-1]:
+                window.key(key)
+    check(True, "Tab and the arrow keys reach every row, which is then seen")
+    for key, ident, what in ((VK_HOME, order[0], "Home"), (VK_NEXT, order[4], "Page Down"), (VK_END, order[-1], "End"),
+                             (VK_PRIOR, order[-5], "Page Up"), (VK_END, order[-1], "End again")):
+        window.key(key)
+        check(within(3, lambda: window.focus() == ident and window.seen(ident)), what + " goes where it says")
+    window.key(VK_TAB)
+    check(within(3, lambda: 130 <= window.focus() < 160), "and Tab leaves the list at its end")
+
+    first, last = order[0], order[-1]
+    scale_tests(window, order)
+    user32.SendMessageW(window.list(), WM_VSCROLL, SB_TOP, 0)
+    check(window.seen(first) and not window.seen(last), "the scroll bar goes to the top")
+    for _ in range(40):
+        user32.SendMessageW(window.item(last), WM_MOUSEWHEEL, ctypes.c_size_t(-120 << 16).value, 0)
+    check(window.seen(last) and not window.seen(first), "and the wheel to the end")
+
+    # The last one, while scrolled.
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(last), 1)
+    place = rect(window.item(last)).top
+    window.key(VK_RETURN)
+    window.ask("Enter on the last of 20 connects it").close()
+    check(within(5, lambda: window.text(last) == "Disconnect" and not window.dialogs()[1]), "and says so")
+    check(within(3, lambda: window.focus() == last), "the focus stays")
+    check(rect(window.item(last)).top == place and [n for n, _ in window.tools()] == names,
+          "and so do its place and the order")
+    check(sorted(os.listdir(app.many)) == ["rowan.json"], "only its own settings were touched")
+    window.click(first)
+    window.ask("the first can be connected too").close()
+    check(within(5, lambda: window.text(first) == "Disconnect"), "though it is out of sight")
+    window.close()
+    window.open()
+    check([name for name, _ in window.tools()][:3] == ["Aspen", "Rowan", "Birch CLI"],
+          "both come first the next time, then the others by name")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(last), 1)
+    window.key(VK_RETURN)
+    check(within(5, lambda: window.text(last) == "Connect") and not window.dialogs()[1], "it can be disconnected")
+    about_tests(app, window)
+
+    with open(os.path.join(app.many, "quince.json"), "w", encoding="utf-8") as f:
+        f.write("not json tapalight-hook")
+    check(within(8, lambda: "Quince: " in window.text(PROBLEM)), "a problem of one of many is listed by its name")
+    many_dialog_tests(app, window)
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy with 20 tools")
+
+
+def scale_tests(window, order):
+    """The list and the height of the window as it goes to a monitor of another scale and back."""
+    def top_row():
+        return next(ident for ident in order if rect(window.item(ident)).bottom > rect(window.list()).top)
+
+    height = rect(window.dialog).bottom - rect(window.dialog).top
+    check(fits(window.dialog), "the window fits above the taskbar")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[-1]), 1)
+    for scale in other_scales(window.dialog):
+        check(window.focus() == order[-1] and window.seen(order[-1]), "at %d %% the row with the focus is still seen" % scale)
+        check(fits(window.dialog), "and the window fits there")
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(order[9]), 1)
+    row = top_row()
+    for scale in other_scales(window.dialog):
+        check(top_row() == row and window.seen(order[9]), "at %d %% the list shows the same rows" % scale)
+    check(top_row() == row and rect(window.dialog).bottom - rect(window.dialog).top == height,
+          "and all is as it was once it is back")
+
+
+def many_dialog_tests(app, window):
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+
+    def pick(row, name):
+        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
+
+    dogwood = "Dogwood Assistant for Very Large Projects"
+    pick(0, "AI: Open an AI app")
+    asked = window.ask("which AI app to open is asked")
+    check(asked.choices(TOOL_CHOICE) == ["Aspen", "Claude", "Codex", dogwood, "Elder", "Ivy", "Kauri", "Larch", "Rowan",
+                                         "Studio (Gorse for Studio)", "Studio (Hazel for Studio)"],
+          "of the tools that have one, those that share one told apart")
+    asked.choose(TOOL_CHOICE, "Studio (Hazel for Studio)")
+    asked.push(IDOK)
+    check(asked.gone() and within(5, lambda: config_of(app).get("Keys")), "it can be chosen")
+    check(config_of(app)["Keys"]["Left"] == {"Action": "ai-open", "Value": "hazel", "Value2": ""}, "and is stored")
+    pick(2, "AI: New AI session")
+    asked = window.ask("which tool is to have a new session is asked")
+    check("Elder" not in asked.choices(TOOL_CHOICE) and "Kauri" not in asked.choices(TOOL_CHOICE)
+          and "Ivy" in asked.choices(TOOL_CHOICE), "of those that have a link for it")
+    asked.push(IDCANCEL)
+    check(asked.gone(), "it can be cancelled")
+
+    pick(1, "AI: Dictate (hold to talk)")
+    asked = window.ask("dictation asks for its shortcuts")
+    check(asked.choices(TOOL_CHOICE) == ["Aspen", "Cedar Code", "Claude Code", "Codex", dogwood, "Gorse for Studio",
+                                         "Hazel for Studio", "Kauri", "Nutmeg", "Rowan"],
+          "of the tools that can listen")
+    asked.choose(TOOL_CHOICE, "Hazel for Studio")
+    asked.put(SHORTCUT, "F6")
+    asked.choose(TOOL_CHOICE, "Gorse for Studio")
+    check(asked.text(SHORTCUT) == "F6", "two tools of one app have one shortcut for it")
+    asked.choose(TOOL_CHOICE, "Cedar Code")
+    check(asked.text(SHORTCUT) == "Ctrl+Space" and not asked.shows(SHORTCUT + 1),
+          "one with a terminal only has one box")
+    asked.put(SHORTCUT, "F9")
+    asked.choose(TOOL_CHOICE, "Rowan")
+    check([asked.text(SHORTCUT + i) for i in range(2)] == ["F7", "Ctrl+R"] and asked.shows(SHORTCUT + 1)
+          and not asked.text(DICTATION_NOTE), "one with both has two, and no notes if it has none")
+    asked.put(SHORTCUT, "F10")
+    check("Go to Cedar Code" not in asked.choices(WHERE) and "Go to Rowan" in asked.choices(WHERE),
+          "only an app can be gone to")
+    asked.choose(WHERE, "Go to Rowan")
+    asked.push(IDOK)
+    check(asked.gone() and within(5, lambda: config_of(app)["Keys"]["Dictation"] ==
+                                  {"Apps": {"gorse": "F6", "rowan": "F10"}, "Terminals": {"cedar": "F9"}, "Where": "rowan"}),
+          "OK stores what was changed for each")
+
+
+def main(exe):
+    many = os.path.join(os.path.dirname(os.path.abspath(exe)), "Tapalight-many.exe")
+    if not os.path.exists(many):
+        fail("there is no %s: build.ps1 makes it" % many)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+        free.bind(("127.0.0.1", PORT))  # fails if something has the port already
+    with tempfile.TemporaryDirectory(prefix="tapalight-e2e-") as root:
+        app = App(exe, root)
+        started = []
+        os.mkdir(os.path.join(root, "window"))
+        os.mkdir(os.path.join(root, "power"))
+        os.mkdir(os.path.join(root, "keys"))
+        os.mkdir(os.path.join(root, "page"))
+        os.mkdir(os.path.join(root, "dictation"))
+        os.mkdir(os.path.join(root, "real"))
+        os.mkdir(os.path.join(root, "plain"))
+        os.mkdir(os.path.join(root, "upgrade"))
+        os.mkdir(os.path.join(root, "upgrade3"))
+        os.mkdir(os.path.join(root, "list"))
+        os.mkdir(os.path.join(root, "twenty"))
+        try:
+            run_tests(app, started)
+            window_tests(App(exe, os.path.join(root, "window")), started)
+            power_tests(App(exe, os.path.join(root, "power")), started)
+            keys_tests(App(exe, os.path.join(root, "keys")), started)
+            dictation_tests(App(exe, os.path.join(root, "dictation")), started)
+            real_key_tests(App(exe, os.path.join(root, "real")), started)
+            plain_key_tests(App(exe, os.path.join(root, "plain")), started)
+            upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
+            upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
+            page_tests(App(exe, os.path.join(root, "page")), started)
+            list_tests(App(exe, os.path.join(root, "list")), started)
+            many_tests(App(many, os.path.join(root, "twenty")), started)
+        finally:
+            for process in started:  # only ones started here
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(10)
+    print("e2e passed")
+
+
+def run_tests(app, started):
+    ours = re.compile(r"Tapalight-.*-[0-9a-f]{16}$")
+    before = pipes()
+    first = app.start()
+    started.append(first)
+    served = within(10, lambda: any(ours.match(p) for p in pipes() - before))
+    check(served and first.poll() is None, "the test copy runs and serves a pipe of its own")
+
+    for event, fields, look in (
+            ("UserPromptSubmit", {}, RUNNING),
+            ("PreToolUse", {"tool_name": "Bash", "tool_use_id": "t1"}, RUNNING),
+            ("PermissionRequest", {"tool_name": "Bash"}, ATTENTION),
+            ("PostToolUse", {"tool_name": "Bash", "tool_use_id": "t1"}, RUNNING),
+            ("Stop", {}, DONE)):
+        app.send(event, **fields)
+        check(within(5, lambda: app.painted() is True and app.wrote(look)), "%s: painted" % event)
+    app.send("SessionEnd")
+    check(within(5, lambda: app.painted() is False), "SessionEnd: the user's own lighting is back")
+
+    check(app.run() == 0 and first.poll() is None, "a second copy exits 0 and leaves the first running")
+
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted again")
+    check(app.run("--quit") == 0, "--quit exits 0")
+    check(first.wait(10) == 0, "the app ends")
+    check(app.painted() is False, "--quit restored the lighting")
+    check(app.run("--quit") == 0, "--quit with nothing running exits 0")
+
+    # An app that is killed leaves its colour; --quit then restores it by itself.
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a new copy runs")
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted by the new copy")
+    killed.kill()
+    killed.wait(10)
+    check(app.run("--quit") == 0 and app.painted() is False, "--quit restores after a copy that was killed")
+
+    # A silent asker holds the pipe of a running app: --quit must keep trying, not restore beside it.
+    live = app.start()
+    started.append(live)
+    check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a third copy runs")
+    pipe = next(p for p in pipes() - before if ours.match(p))
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted by the third copy")
+    silent = open("\\\\.\\pipe\\" + pipe, "r+b", buffering=0)
+    code = app.run("--quit")
+    silent.close()
+    check(code == 0 and within(5, lambda: live.poll() is not None), "--quit gets past a silent asker and the app ends")
+    check(app.painted() is False, "and the lighting is restored")
+    live.kill()
+    live.wait(10)
+
+    # An app that is there (its mutex) but never answers: the keypad is left to it.
+    mute = app.start()
+    started.append(mute)
+    check(within(10, lambda: any(ours.match(p) for p in pipes() - before)), "a fourth copy runs")
+    app.send("UserPromptSubmit")
+    check(within(5, lambda: app.painted() is True), "painted by the fourth copy")
+    mute.kill()
+    mute.wait(10)
+    suffix = pipe.rsplit("-", 1)[1]
+    mutex = kernel32.CreateMutexW(None, False, "Local\\Tapalight-" + suffix)
+    began = time.monotonic()
+    code = app.run("--quit")
+    took = time.monotonic() - began
+    check(code == 2 and 18 < took < 28, "--quit exits 2 after about 20 s of no answer (%s, %.0f s)" % (code, took))
+    check(app.painted() is True, "and leaves the lighting alone")
+    kernel32.CloseHandle(mutex)
+    check(app.run("--quit") == 0 and app.painted() is False, "once the mutex is gone --quit restores")
+
+    impostor(pipe, b"restored %d\r\n" % os.getpid())  # names a process that does not end
+    check(app.run("--quit") == 2, "--quit exits 2 if the app does not end in 10 s")
+
+    listing = sorted(os.listdir(app.data))
+    check(app.run("--disconnect-all") == 0, "--disconnect-all exits 0")
+    check(not os.listdir(app.claude) and not os.listdir(app.codex) and sorted(os.listdir(app.data)) == listing,
+          "--disconnect-all with nothing connected creates nothing")
+
+    settings = os.path.join(app.claude, "settings.json")
+    with open(settings, "w", encoding="utf-8") as f:
+        f.write("not json tapalight-hook")
+    check(app.run("--disconnect-all") == 1, "--disconnect-all exits 1 for a file it cannot change")
+    with open(os.path.join(app.data, "last-error.txt"), encoding="utf-8") as f:
+        check("settings.json" in f.read(), "and leaves the reason in last-error.txt")
+
+    check(app.run("--probe") == 0, "--probe of the pretend keypad exits 0")
+    with open(os.path.join(app.data, "probe.txt"), encoding="utf-8") as f:
+        check(f.read().count("LED ") == 4, "and records its four LEDs")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        fail("usage: python -I e2e.py <Tapalight.exe>")
+    main(sys.argv[1])

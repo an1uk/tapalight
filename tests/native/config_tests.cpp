@@ -1,0 +1,276 @@
+// config.json: what the window saves, and what a hand edit can do to it.
+#include <string>
+
+#include "check.h"
+#include "core/config.h"
+#include "core/files.h"
+#include "temp.h"
+#include "tools/tool.h"
+
+using namespace tl;
+
+namespace {
+
+bool same(const Config &a, const Config &b) {
+    return a.clearMinutes == b.clearMinutes && a.looks.running == b.looks.running &&
+           a.looks.attention == b.looks.attention && a.looks.done == b.looks.done && a.looks.failed == b.looks.failed &&
+           a.keys == b.keys;
+}
+
+Config load(const std::string &text) {
+    TempDir dir;
+    put(dir.path / L"config.json", text);
+    return loadConfig(dir.path);
+}
+
+}  // namespace
+
+TEST(round_trip) {
+    TempDir dir;
+    Config config;
+    config.clearMinutes = 45;
+    config.looks = {{2, 1, 2, 3}, {0, 4, 5, 6}, {2, 0xAB, 0xCD, 0xEF}, {0, 0, 0, 0}};
+    saveConfig(dir.path / L"new", config);  // the folder need not exist yet
+    CHECK(same(loadConfig(dir.path / L"new"), config));
+
+    saveConfig(dir.path, Config{});
+    const std::string text = get(dir.path / L"config.json");
+    CHECK(text.find("\"ClearMinutes\": 2,") != std::string::npos);
+    CHECK(text.find("\"Running\": {\n      \"Colour\": \"0000FF\",\n      \"Pulse\": false\n    }") != std::string::npos);
+    CHECK(text.find("\"Attention\": {\n      \"Colour\": \"FF8000\",\n      \"Pulse\": true\n    }") != std::string::npos);
+    CHECK(text.find("\"Done\"") < text.find("\"Failed\""));
+}
+
+TEST(keys_round_trip_and_nothing_is_assigned_by_default) {
+    TempDir dir;
+    saveConfig(dir.path, Config{});
+    CHECK(loadConfig(dir.path).keys == Keys{});
+    for (const Binding &binding : {Keys{}.left, Keys{}.middle, Keys{}.right, Keys{}.press, Keys{}.turn})
+        CHECK(binding == Binding{"own", "", ""});
+
+    Config config;
+    config.keys.left = {"open", "C:\\Users\\Zo\xC3\xAB\\\xE6\x9B\xB8\xE9\xA1\x9E \xF0\x9F\x8E\xB5\\\"notes\".txt", ""};
+    config.keys.middle = {"ai-dictate", "", ""};
+    config.keys.right = {"shortcut", "Ctrl+Shift+D", ""};
+    config.keys.press = {"from-a-later-version", "kept", "too"};  // an id this version does not know
+    config.keys.turn = {"shortcuts", "Ctrl+Left", "Ctrl+Right"};
+    config.keys.dictation = {{{"claude", "F9"}, {"from-a-later-version", "F8"}}, {{"claude", "Ctrl+Space"}}, "last"};
+    saveConfig(dir.path, config);
+    CHECK(same(loadConfig(dir.path), config));
+
+    const std::string text = get(dir.path / L"config.json");
+    CHECK(text.find("\"Middle\": {\n      \"Action\": \"ai-dictate\",\n      \"Value\": \"\",\n      \"Value2\": \"\"\n    }") !=
+          std::string::npos);
+    CHECK(text.find("\"Dictation\": {\n      \"Apps\": {\n        \"claude\": \"F9\",\n"
+                    "        \"from-a-later-version\": \"F8\"\n      },\n      \"Terminals\": {\n"
+                    "        \"claude\": \"Ctrl+Space\"\n      },\n      \"Where\": \"last\"\n    }") != std::string::npos);
+}
+
+TEST(a_config_file_of_0_2_0_leaves_every_control_its_own_function) {
+    const Config config = load("{\"ClearMinutes\":9,\"Looks\":{\"Running\":{\"Colour\":\"010203\",\"Pulse\":true}}}");
+    CHECK(config.clearMinutes == 9);
+    CHECK(config.looks.running == Look{2, 1, 2, 3});
+    CHECK(config.keys == Keys{});
+    CHECK(config.keys.dictation == Dictation{{}, {}, "attention"});
+}
+
+TEST(a_config_file_of_0_3_0_keeps_every_choice) {
+    const auto key = [](const std::string &action) {
+        return "{\"Action\":\"" + action + "\",\"Value\":\"\",\"Value2\":\"\"}";
+    };
+    const Keys keys = load("{\"Keys\":{\"Left\":" + key("ai-claude") + ",\"Middle\":" + key("ai-codex") + ",\"Right\":" +
+                           key("ai-new-claude") + ",\"Press\":" + key("ai-new-codex") + ",\"Turn\":" + key("sessions") +
+                           ",\"Dictation\":{\"Claude\":\"F9\",\"Codex\":\"Ctrl+Alt+M\",\"Terminal\":\"Ctrl+Space\"," +
+                           "\"Where\":\"codex\"}}}").keys;
+    CHECK(keys.left == Binding{"ai-open", "claude", ""});
+    CHECK(keys.middle == Binding{"ai-open", "codex", ""});
+    CHECK(keys.right == Binding{"ai-new", "claude", ""});
+    CHECK(keys.press == Binding{"ai-new", "codex", ""});
+    CHECK(keys.turn == Binding{"sessions", "", ""});
+    CHECK(keys.dictation == Dictation{{{"claude", "F9"}, {"codex", "Ctrl+Alt+M"}}, {{"claude", "Ctrl+Space"}}, "codex"});
+    TempDir dir;
+    Config config;
+    config.keys = keys;
+    saveConfig(dir.path, config);
+    CHECK(loadConfig(dir.path).keys == keys);
+
+    // What was not changed there is not kept as if it had been. What cannot be used stays so.
+    CHECK(load("{\"Keys\":{\"Dictation\":{\"Claude\":\"RightCtrl\",\"Codex\":\"Ctrl+Shift+D\",\"Terminal\":\"Space\","
+               "\"Where\":\"attention\"}}}").keys == Keys{});
+    CHECK(load("{\"Keys\":{\"Dictation\":{\"Codex\":\"\"}}}").keys.dictation.apps.at("codex").empty());
+}
+
+TEST(shortcuts_of_the_tools) {
+    const Tool &claude = *findTool("claude"), &codex = *findTool("codex");
+    Dictation dictation;
+    CHECK(shortcutOf(dictation, claude, false) == "RightCtrl");
+    CHECK(shortcutOf(dictation, codex, false) == "Ctrl+Shift+D");
+    CHECK(shortcutOf(dictation, claude, true) == "Space");
+    CHECK(shortcutOf(dictation, codex, true).empty());
+    setShortcut(dictation, "claude", false, "F9");
+    CHECK(shortcutOf(dictation, claude, false) == "F9");
+    CHECK(shortcutOf(dictation, claude, true) == "Space");
+    setShortcut(dictation, "claude", false, "RightCtrl");  // its own again
+    CHECK(dictation == Dictation{});
+}
+
+TEST(shortcuts_equal_to_the_tools_own_or_of_a_wrong_kind_are_not_kept) {
+    const Dictation dictation = load("{\"Keys\":{\"Dictation\":{\"Apps\":{\"claude\":\"RightCtrl\",\"codex\":7,\"other\":\"F9\"},"
+                                     "\"Terminals\":[\"Space\"],\"Where\":\"last\"}}}").keys.dictation;
+    CHECK(dictation == Dictation{{{"other", "F9"}}, {}, "last"});
+}
+
+TEST(a_bad_member_of_the_keys_takes_its_default_alone) {
+    for (const char *keys : {"[]", "null", "\"own\"", "7", "{}"})
+        CHECK(load(std::string("{\"Keys\":") + keys + "}").keys == Keys{});
+
+    for (const char *bad : {"5", "null", "true", "[\"open\"]", "{\"Action\":\"open\"}"}) {
+        const std::string b = bad;
+        const Keys keys = load("{\"Keys\":{\"Left\":{\"Action\":" + b + ",\"Value\":\"v\",\"Value2\":\"w\"}," +
+                               "\"Middle\":{\"Action\":\"open\",\"Value\":" + b + ",\"Value2\":\"w\"}," +
+                               "\"Right\":{\"Action\":\"open\",\"Value\":\"v\",\"Value2\":" + b + "}," +
+                               "\"Turn\":{\"Action\":\"scroll\"}," +
+                               "\"Dictation\":{\"Claude\":" + b + ",\"Codex\":\"F9\",\"Terminal\":" + b +
+                               ",\"Where\":" + b + "}}}").keys;
+        CHECK(keys.left == Binding{"own", "v", "w"});
+        CHECK(keys.middle == Binding{"open", "", "w"});
+        CHECK(keys.right == Binding{"open", "v", ""});
+        CHECK(keys.press == Binding{});  // not there at all
+        CHECK(keys.turn == Binding{"scroll", "", ""});
+        CHECK(keys.dictation == Dictation{{{"codex", "F9"}}, {}, "attention"});
+    }
+    const Keys keys = load("{\"Keys\":{\"Left\":\"open\",\"Right\":{\"Action\":\"open\"},\"Dictation\":[]}}").keys;
+    CHECK(keys.left == Binding{});
+    CHECK(keys.right.action == "open");
+    CHECK(keys.dictation == Dictation{});
+}
+
+TEST(where_to_dictate_is_kept_even_if_this_version_does_not_know_it) {
+    const auto where = [](const std::string &value) {
+        return load("{\"Keys\":{\"Dictation\":{\"Where\":\"" + value + "\"}}}").keys.dictation.where;
+    };
+    for (const char *value : {"attention", "last", "claude", "codex", "from-a-later-version"}) CHECK(where(value) == value);
+    TempDir dir;
+    Config config;
+    config.keys.dictation.where = "from-a-later-version";
+    saveConfig(dir.path, config);
+    CHECK(same(loadConfig(dir.path), config));
+}
+
+TEST(a_string_of_the_keys_longer_than_2000_bytes_reads_as_absent) {
+    const std::string most(2000, 'x'), over(2001, 'x');
+    const auto keys = [](const std::string &text) {
+        return load("{\"Keys\":{\"Left\":{\"Action\":\"" + text + "\",\"Value\":\"" + text + "\",\"Value2\":\"" + text +
+                    "\"},\"Dictation\":{\"Codex\":\"" + text + "\"}}}").keys;
+    };
+    CHECK(keys(most).left == Binding{most, most, most});
+    CHECK(keys(most).dictation.apps.at("codex") == most);
+    CHECK(keys(over) == Keys{});
+}
+
+TEST(the_suggested_layout) {
+    const Keys keys = suggestedKeys();
+    CHECK(keys.left == Binding{"ai-attention", "", ""});
+    CHECK(keys.middle == Binding{"ai-dictate", "", ""});
+    CHECK(keys.right == Binding{"ai-stop", "", ""});
+    CHECK(keys.press == Binding{"media-mute", "", ""});
+    CHECK(keys.turn == Binding{"volume", "", ""});
+    CHECK(keys.dictation == Dictation{});
+}
+
+TEST(missing_file_gives_defaults) {
+    TempDir dir;
+    CHECK(same(loadConfig(dir.path), Config{}));
+    CHECK(same(loadConfig(dir.path / L"absent"), Config{}));
+    CHECK(fs::is_empty(dir.path));
+}
+
+TEST(bad_colour_and_minutes_are_defaulted_or_clamped) {
+    const auto minutes = [](const char *value) { return load(std::string("{\"ClearMinutes\":") + value + "}").clearMinutes; };
+    CHECK(minutes("0") == 1);
+    CHECK(minutes("-7") == 1);
+    CHECK(minutes("9999") == 60);
+    CHECK(minutes("99999999999999999999") == 60);
+    CHECK(minutes("-99999999999999999999") == 1);
+    CHECK(minutes("60") == 60);
+    CHECK(minutes("2.5") == 2);
+    CHECK(minutes("\"5\"") == 2);
+    CHECK(minutes("null") == 2);
+
+    for (const char *colour : {"\"\"", "\"12345\"", "\"1234567\"", "\"GG0000\"", "\"#00FF0\"", "\"-1FFFF\"", "255", "null"}) {
+        const Config config = load(std::string("{\"Looks\":{\"Running\":{\"Colour\":") + colour + ",\"Pulse\":true}}}");
+        CHECK(config.looks.running == Look{2, 0, 0, 255});  // the good field beside it is kept
+    }
+    const Config config = load(
+        "{\"ClearMinutes\":5,\"Looks\":{\"Running\":{\"Colour\":\"a0b1c2\",\"Pulse\":1},\"Attention\":{\"Pulse\":\"no\"},"
+        "\"Done\":7}}");
+    CHECK(config.clearMinutes == 5);
+    CHECK(config.looks.running == Look{0, 0xA0, 0xB1, 0xC2});
+    CHECK(config.looks.attention == Looks{}.attention);
+    CHECK(config.looks.done == Looks{}.done);
+    CHECK(config.looks.failed == Looks{}.failed);
+    CHECK(load("{\"Looks\":[]}").looks.running == Looks{}.running);
+}
+
+TEST(damaged_file_is_kept_aside) {
+    for (const char *damaged : {"", "not json", "{\"ClearMinutes\":5,}", "[1]", "{\"ClearMinutes\":1,\"ClearMinutes\":2}"}) {
+        TempDir dir;
+        put(dir.path / L"config.damaged.json", "an older one");
+        put(dir.path / L"config.json", damaged);
+        CHECK(same(loadConfig(dir.path), Config{}));
+        CHECK(!fs::exists(dir.path / L"config.json"));
+        CHECK(get(dir.path / L"config.damaged.json") == damaged);
+    }
+}
+
+TEST(a_byte_order_mark_from_an_editor_is_not_damage) {
+    CHECK(load("\xEF\xBB\xBF{\"ClearMinutes\":9}").clearMinutes == 9);
+}
+
+TEST(an_unread_config_file_is_reported_and_never_overwritten) {
+    TempDir dir;
+    put(dir.path / L"config.json", "{\"ClearMinutes\":9}");
+    HANDLE held = CreateFileW((dir.path / L"config.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    std::string problem;
+    loadConfig(dir.path, &problem);
+    CloseHandle(held);
+    CHECK(problem.find("config.json") != std::string::npos);
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+    CHECK(get(dir.path / L"config.json") == "{\"ClearMinutes\":9}");
+    // Reading it later does not lift the refusal: the defaults may still be in use.
+    loadConfig(dir.path);
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+}
+
+TEST(a_damaged_config_file_that_cannot_be_set_aside_is_reported_and_kept) {
+    TempDir dir;
+    fs::create_directories(dir.path / L"config.damaged.json" / L"in the way");
+    put(dir.path / L"config.json", "not json");
+    std::string problem;
+    CHECK(same(loadConfig(dir.path, &problem), Config{}));
+    CHECK(!problem.empty());
+    CHECK_THROWS(saveConfig(dir.path, Config{}), FileError);
+    CHECK(get(dir.path / L"config.json") == "not json");
+}
+
+TEST(a_readable_or_set_aside_config_file_reports_nothing) {
+    for (const char *text : {"{}", "not json"}) {
+        TempDir dir;
+        put(dir.path / L"config.json", text);
+        std::string problem;
+        loadConfig(dir.path, &problem);
+        CHECK(problem.empty());
+        saveConfig(dir.path, Config{});
+    }
+}
+
+TEST(a_config_file_that_cannot_be_read_is_left_alone) {
+    TempDir dir;
+    put(dir.path / L"config.json", "{\"ClearMinutes\":9}");
+    HANDLE held = CreateFileW((dir.path / L"config.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    CHECK(same(loadConfig(dir.path), Config{}));
+    CloseHandle(held);
+    CHECK(get(dir.path / L"config.json") == "{\"ClearMinutes\":9}");
+}

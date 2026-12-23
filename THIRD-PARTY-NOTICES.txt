@@ -1,6 +1,14 @@
 Tapalight's installer includes the following. Their full licence texts are installed in the
 "licenses" folder next to Tapalight.
 
-- .NET runtime and Windows Forms, (c) .NET Foundation and contributors (MIT).
-- tapalight-hook.exe is statically linked with LLVM's libc++ and compiler-rt (Apache 2.0 with LLVM
-  exceptions) and the mingw-w64 runtime (see COPYING.MinGW-w64-runtime.txt).
+Tapalight.exe and tapalight-hook.exe are statically linked with:
+
+- LLVM's libc++, libunwind and compiler-rt (Apache 2.0 with LLVM exceptions; llvm-LICENSE.txt).
+- The mingw-w64 runtime (COPYING.MinGW-w64-runtime.txt).
+
+Both come with the LLVM-MinGW toolchain, https://github.com/mstorsjo/llvm-mingw
+
+No code of the following is included, but Tapalight builds on what it found out:
+
+- fiio-kb1k-config by paulboony (MIT), https://github.com/paulboony/fiio-kb1k-config, for how the KB1 describes what
+  its keys and dial send.
