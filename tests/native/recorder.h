@@ -39,6 +39,7 @@ struct Recorder : World {
     bool delivers = true;                                       // whether Windows takes the release of a key
     std::set<std::string> open{"claude", "codex", "terminal"};  // what can be brought forward
     std::vector<SessionInfo> all;
+    int held = -1;  // the control last said to be held
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
     bool up(const tl::Chord &chord) override {
@@ -69,6 +70,7 @@ struct Recorder : World {
     std::vector<SessionInfo> sessions() override { return all; }
     void togglePause() override { log.push_back("pause"); }
     void clearFinished() override { log.push_back("clear"); }
+    void holding(int key) override { held = key; }
 
     Log take() { return std::exchange(log, {}); }
 

@@ -2,14 +2,18 @@
 #include <winsock2.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "actions/action.h"
 #include "app/engine.h"
 #include "check.h"
 #include "temp.h"
+#include "tools/tool.h"
 
 using namespace tl;
 
@@ -22,6 +26,8 @@ struct Pad {
     std::atomic<bool> lightsFail = false, keysFail = false;
     std::atomic<int> connects = 0, keyReads = 0, keyWrites = 0;
     std::atomic<int> checks = 0, slow = 0;  // slow: milliseconds each read takes
+    std::atomic<int> slowKeys = 0;          // the same for those of a key
+    std::mutex mutex;                       // for the keys, where a test looks at them without waiting
 };
 
 struct Wrapper : LedPort {
@@ -35,17 +41,58 @@ struct Wrapper : LedPort {
     void write(int led, const Record &record, const Record &original) override { pad->port.write(led, record, original); }
     Record readKey(int key) override {
         ++pad->keyReads;
+        if (pad->slowKeys) Sleep(pad->slowKeys);
         if (pad->gone || pad->keysFail) throw PortError("No FiiO KB1 found.");
+        const std::lock_guard lock(pad->mutex);
         return pad->port.readKey(key);
     }
-    void writeKey(int key, const Record &record, const Record &original) override {
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
         ++pad->keyWrites;
-        pad->port.writeKey(key, record, original);
+        const std::lock_guard lock(pad->mutex);
+        pad->port.writeKey(key, record, original, lent);
+    }
+};
+
+// What is in front and which keys Windows shows as down, for the test to set. Used by the engine thread too.
+struct Around : Desk {
+    std::mutex mutex;
+    std::string inFront;
+    bool french = false;
+    std::vector<KeypadKey> held, letGone;
+
+    Front front() override {
+        const std::lock_guard lock(mutex);
+        const Tool *tool = findTool(inFront);
+        return {tool, inFront == "terminal", tool ? std::wstring(tool->app->programs.front()) : L""};
+    }
+    std::vector<ScanCodes> layouts() override {
+        const std::lock_guard lock(mutex);
+        const auto layout = [](bool other) { return [other](uint16_t key) { return simulatedScanCode(other, key); }; };
+        return {layout(french), layout(!french)};
+    }
+    bool down(const KeypadKey &key) override {
+        const std::lock_guard lock(mutex);
+        return std::ranges::find(held, key) != held.end();
+    }
+    void letGo(const KeypadKey &key) override {
+        const std::lock_guard lock(mutex);
+        std::erase(held, key);
+        letGone.push_back(key);
+    }
+    void hold(std::vector<KeypadKey> keys) {
+        const std::lock_guard lock(mutex);
+        held = std::move(keys);
+    }
+    std::vector<KeypadKey> wasLetGo() {
+        const std::lock_guard lock(mutex);
+        return letGone;
     }
 };
 
 // Port 0 takes any free port.
-std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &data, int port = 0) {
+std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &data, int port = 0,
+                               std::shared_ptr<Desk> desk = std::make_shared<Around>()) {
     auto made = std::make_unique<Engine>(
         port, data,
         [pad] {
@@ -53,6 +100,7 @@ std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &
             if (pad->gone) throw PortError("No FiiO KB1 found.");
             return std::make_unique<Wrapper>(pad);
         },
+        std::move(desk),
         [pad] {
             ++pad->checks;
             return Keypad::Connected;
@@ -529,4 +577,237 @@ TEST(engine_lists_the_sessions_and_clears_the_finished) {
     e->clearFinished();
     CHECK(shown(*e, Status::Idle));
     CHECK(e->snapshot().sessions.empty());
+}
+
+// What the keypad sends by itself depends on the app in front.
+
+namespace {
+
+constexpr int kMiddle = static_cast<int>(Control::Middle);
+constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10}, kSpace{kKeyboardMode, 0, 0x2C};
+
+struct Room {
+    TempDir dir;
+    std::shared_ptr<Pad> pad = std::make_shared<Pad>();
+    std::shared_ptr<Around> around = std::make_shared<Around>();
+    const std::array<Record, kKeys> own = pad->port.keys;
+    std::unique_ptr<Engine> e;
+
+    explicit Room(const char *front = "") {
+        around->inFront = front;
+        e = engine(pad, dir.path, 0, around);
+        e->setConfig(suggested());
+        REQUIRE(taken(*e, kThree));
+    }
+    void go(const char *front) {
+        {
+            const std::lock_guard lock(around->mutex);
+            around->inFront = front;
+        }
+        e->frontChanged();
+    }
+    Record middle() const {
+        const std::lock_guard lock(pad->mutex);
+        return pad->port.keys[kMiddle];
+    }
+    bool gives(const KeypadKey &key, double seconds = 0.15) const {
+        return within(seconds, [&] { return sends(middle(), key); });
+    }
+};
+
+}  // namespace
+
+TEST(engine_lends_the_real_key_as_soon_as_its_app_is_in_front) {
+    Room r;
+    CHECK(sends(r.middle(), neutralKey(kMiddle)));
+    for (int i = 0; i < 3; i++) {
+        Sleep(50);  // what was written last is read once more
+        const int reads = r.pad->keyReads, writes = r.pad->keyWrites;
+        r.go("claude");
+        CHECK(r.gives(kRightCtrl));
+        Sleep(50);
+        CHECK(r.pad->keyWrites == writes + 1 && r.pad->keyReads == reads + 3);  // the middle key alone
+        r.go(i ? "codex" : "");
+        CHECK(r.gives(neutralKey(kMiddle)));
+        r.go("terminal");
+        CHECK(r.gives(kSpace));
+        r.go("");
+        CHECK(r.gives(neutralKey(kMiddle)));
+    }
+    CHECK(r.e->snapshot().keysTaken == kThree);
+    r.go("claude");
+    REQUIRE(r.gives(kRightCtrl));
+    CHECK(r.e->stop());
+    CHECK(r.pad->port.keys == r.own);
+}
+
+TEST(engine_lends_it_to_each_control_that_dictates_the_dial_as_well) {
+    Room r;
+    const int press = static_cast<int>(Control::Press);
+    Config config = suggested();
+    config.keys.press.action = "ai-dictate";
+    r.e->setConfig(config);
+    REQUIRE(within(2, [&] { return r.e->snapshot().keysTaken == (kThree | 1u << press); }));
+    const auto both = [&](const KeypadKey &middle, const KeypadKey &dial) {
+        return within(0.15, [&] {
+            const std::lock_guard lock(r.pad->mutex);
+            return sends(r.pad->port.keys[kMiddle], middle) && sends(r.pad->port.keys[press], dial);
+        });
+    };
+    r.go("claude");
+    CHECK(both(kRightCtrl, kRightCtrl));
+    r.go("");
+    CHECK(both(neutralKey(kMiddle), neutralKey(press)));
+    CHECK(r.e->stop());
+    CHECK(r.pad->port.keys == r.own);
+}
+
+TEST(engine_starts_with_the_app_that_is_in_front) {
+    Room r("claude");
+    CHECK(sends(r.middle(), kRightCtrl));
+}
+
+TEST(engine_does_nothing_for_a_change_that_alters_nothing) {
+    Room r;
+    Sleep(50);
+    const int reads = r.pad->keyReads, writes = r.pad->keyWrites;
+    for (const char *front : {"codex", "", "codex", ""}) {
+        r.go(front);
+        Sleep(50);
+    }
+    CHECK(r.pad->keyReads == reads && r.pad->keyWrites == writes);
+}
+
+TEST(engine_ends_with_the_app_that_came_last) {
+    Room r;
+    r.pad->slowKeys = 20;  // so that changes come during a write
+    for (int i = 0; i < 10; i++) {
+        r.go(i % 2 ? "claude" : "terminal");
+        Sleep(15);
+    }
+    CHECK(r.gives(kRightCtrl, 1));
+    Sleep(300);
+    CHECK(sends(r.middle(), kRightCtrl));
+    r.go("claude");
+    r.go("");
+    CHECK(r.gives(neutralKey(kMiddle), 1));
+}
+
+TEST(engine_finds_a_change_of_apps_that_nobody_told_of) {
+    Room r;
+    {
+        const std::lock_guard lock(r.around->mutex);
+        r.around->inFront = "claude";
+    }
+    CHECK(r.gives(kRightCtrl, 2));
+}
+
+TEST(engine_waits_for_a_key_that_is_down_but_two_seconds_at_most) {
+    Room r("claude");
+    r.around->hold({kRightCtrl});
+    r.go("");
+    Sleep(300);
+    CHECK(sends(r.middle(), kRightCtrl));
+    r.around->hold({});
+    CHECK(r.gives(neutralKey(kMiddle)));
+    CHECK(r.around->wasLetGo().empty());
+
+    r.around->hold({neutralKey(kMiddle)});  // the press that brings the app forward
+    r.go("claude");
+    Sleep(300);
+    CHECK(sends(r.middle(), neutralKey(kMiddle)));
+    r.around->hold({});
+    CHECK(r.gives(kRightCtrl));
+
+    r.around->hold({kRightCtrl});  // and one that never comes up
+    const ULONGLONG from = GetTickCount64();
+    r.go("");
+    CHECK(r.gives(neutralKey(kMiddle), 3));
+    const ULONGLONG took = GetTickCount64() - from;
+    CHECK(took > 1800 && took < 2500);
+    CHECK(within(1, [&] { return r.around->wasLetGo() == std::vector{kRightCtrl}; }));
+}
+
+// A program lets go of it 0.4 s into the hold, so Windows shows nothing of the rest.
+TEST(engine_takes_no_key_that_is_up_for_one_let_go) {
+    Room r("claude");
+    r.around->hold({});  // though the user still holds it
+    r.go("codex");
+    CHECK(r.gives(neutralKey(kMiddle)));
+    r.go("claude");
+    CHECK(r.gives(kRightCtrl));
+    CHECK(r.around->wasLetGo().empty());
+    CHECK(r.e->snapshot().keysTaken == kThree && !r.e->snapshot().keysProblem);
+}
+
+TEST(engine_leaves_no_lent_key_down_when_it_stops_sleeps_or_loses_the_keypad) {
+    for (const char *how : {"stop", "sleep", "sign-out", "unplug"}) {
+        Room r("claude");
+        r.around->hold({kRightCtrl});
+        const std::string way = how;
+        if (way == "stop") CHECK(r.e->stop());
+        if (way == "sleep") r.e->sleep();
+        if (way == "sign-out") r.e->endingSession();
+        if (way == "unplug") {
+            r.pad->gone = true;
+            r.e->deviceChanged();
+            CHECK(within(2, [&] { return !r.around->wasLetGo().empty(); }));
+        } else {
+            CHECK(r.pad->port.keys == r.own);
+            CHECK(!assigned(r.dir.path));
+        }
+        CHECK(r.around->wasLetGo() == std::vector{kRightCtrl});
+    }
+}
+
+TEST(engine_lends_nothing_for_an_app_in_front_while_it_sleeps) {
+    Room r;
+    r.e->sleep();
+    r.go("claude");
+    Sleep(200);
+    CHECK(r.pad->port.keys == r.own);
+    r.e->wake();
+    CHECK(r.gives(kRightCtrl, 2));
+}
+
+TEST(engine_gives_back_a_shortcut_that_a_killed_one_had_lent) {
+    TempDir dir;
+    auto pad = std::make_shared<Pad>();
+    const auto own = pad->port.keys;
+    KeyWishes wishes{};
+    wishes[kMiddle] = {{neutralKey(kMiddle), kRightCtrl}, kRightCtrl, true, {}};
+    KeypadKeys(dir.path).apply(pad->port, wishes);
+    REQUIRE(pad->port.keys != own);
+    auto e = engine(pad, dir.path);
+    CHECK(within(2, [&] { return !assigned(dir.path); }));
+    CHECK(e->stop());
+    CHECK(pad->port.keys == own);
+}
+
+TEST(engine_leaves_the_neutral_key_to_a_dictation_that_is_under_way) {
+    Room r;
+    r.around->hold({neutralKey(kMiddle)});
+    r.e->setHolding(kMiddle);
+    r.go("terminal");
+    CHECK(!r.gives(kSpace, 2.5));
+    r.around->hold({});
+    r.e->setHolding(-1);
+    CHECK(r.gives(kSpace));
+}
+
+TEST(engine_never_overwrites_a_key_set_by_someone_while_one_is_lent) {
+    Room r("claude");
+    Record theirs = r.own[kMiddle];
+    theirs[0x14] = 8;
+    {
+        const std::lock_guard lock(r.pad->mutex);
+        r.pad->port.keys[kMiddle] = theirs;
+    }
+    r.go("codex");
+    CHECK(within(1, [&] { return r.e->snapshot().keysProblem.has_value(); }));
+    r.go("claude");
+    Sleep(200);
+    CHECK(r.middle() == theirs);
+    CHECK(r.e->stop());
+    CHECK(r.pad->port.keys[kMiddle] == theirs);
 }

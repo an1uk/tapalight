@@ -24,6 +24,7 @@ struct AiApp {
     const wchar_t *startId = nullptr;              // its name in shell:AppsFolder
     const char *dictation = nullptr;               // its shortcut for that, unless the user has changed it there
     Listening listening = Listening::Held;
+    bool realKeyOnly = false;                      // it ignores that shortcut from a program: the keypad must send it
     const wchar_t *dictationNote = nullptr;        // a sentence: what the user must see to in the app
     // Links to a session that waits for the user, to a new one, and to any one, whose id is added at the end.
     // The last needs the id whole: see HookTool.

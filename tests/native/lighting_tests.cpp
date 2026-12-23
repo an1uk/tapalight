@@ -55,7 +55,9 @@ struct FakePort : LedPort {
 
     // The lights have no business with the keys.
     Record readKey(int) override { throw PortError("a key was read"); }
-    void writeKey(int, const Record &, const Record &) override { throw PortError("a key was written"); }
+    void writeKey(int, const Record &, const Record &, const std::optional<KeypadKey> &) override {
+        throw PortError("a key was written");
+    }
 };
 
 const Look kRunning = Looks{}.running, kAttention = Looks{}.attention, kDone = Looks{}.done, kFailed = Looks{}.failed;

@@ -53,9 +53,11 @@ void Bindings::pressed(int key, double now) {
     const Action &action = actionOf(keys_, key);
     if (action.id != "none") releaseAll();  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
     if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
+    tellHeld();
     action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,
                   memory_});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
+    tellHeld();
 }
 
 void Bindings::tick(double now) {
@@ -63,12 +65,14 @@ void Bindings::tick(double now) {
     if (held_ && !grabber_.held(held_->key)) releaseAll();
     if (memory_.dictating.active() || memory_.dictating.owes()) memory_.dictating.tick(world_, now);
     if (!memory_.dictating.active()) held_.reset();
+    tellHeld();
 }
 
 void Bindings::releaseAll() {
     if (!held_) return;
     const Held held = *std::exchange(held_, std::nullopt);
     held.action->release({world_, held.binding, held.dictation, false, 0, memory_});
+    tellHeld();
 }
 
 std::optional<std::string> Bindings::problem() const {
@@ -83,6 +87,11 @@ std::optional<std::string> Bindings::problem() const {
 void Bindings::setObserver(std::function<void(int)> seen) {
     if (seen) releaseAll();
     seen_ = std::move(seen);
+}
+
+void Bindings::tellHeld() {
+    const int key = held_ ? held_->key : -1;
+    if (std::exchange(told_, key) != key) world_.holding(key);
 }
 
 struct Hands::State {

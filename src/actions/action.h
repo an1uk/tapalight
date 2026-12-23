@@ -45,6 +45,8 @@ struct World {
     virtual std::vector<SessionInfo> sessions() = 0;
     virtual void togglePause() = 0;
     virtual void clearFinished() = 0;
+    // The control whose key is held for an action that is under way, or -1: it is to keep its neutral key meanwhile.
+    virtual void holding(int key) = 0;
 };
 
 // Dictation from the press to the release. If nothing that listens is in front it goes to an app and waits for it. The
@@ -107,6 +109,20 @@ struct Call {
     Memory &memory;
 };
 
+// What the keypad's keys depend on.
+struct Scene {
+    Front front;
+    std::vector<SessionInfo> sessions;
+    std::vector<ScanCodes> layouts;  // the keyboard layouts there are, the one in use first
+};
+
+// What a control is to send by itself.
+struct Sent {
+    std::optional<Chord> now;     // nothing: its neutral key, for Tapalight to hear
+    bool realOnly = false;        // what is in front hears nothing else
+    std::vector<Chord> all = {};  // what it may be as another app comes to the front
+};
+
 struct Action {
     std::string_view id;  // unique among those of its kind; kept in config.json
     const wchar_t *name, *group;
@@ -117,6 +133,7 @@ struct Action {
     void (*press)(const Call &);           // for a turn, once for each notch
     void (*release)(const Call &) = nullptr;  // nullptr if it has nothing to let go
     const wchar_t *warning = L"";
+    Sent (*sent)(const tl::Dictation &, const Scene &) = nullptr;  // if its key depends on the app in front
 };
 
 std::span<const Action *const> allActions();  // in the order shown, those of a group together
@@ -125,7 +142,7 @@ const Action &findAction(std::string_view id, Kind kind);
 // What the user chose for that control, 0 to 5 in the keypad's own order.
 const Binding &bindingOf(const Keys &keys, int key);
 const Action &actionOf(const Keys &keys, int key);
-KeyWishes wishesFor(const Keys &keys);
+KeyWishes wishesFor(const Keys &keys, const Scene &scene = {});
 bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _
 // Whether it may be opened: a whole path, or an http or https address. Never a bare name, which Windows would
 // look for in several places, nor any other kind of address.

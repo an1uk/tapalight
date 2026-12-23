@@ -55,6 +55,9 @@ private:
     Memory memory_;
     std::optional<Held> held_;  // one at most: only dictation holds anything
     std::function<void(int)> seen_;
+    int told_ = -1;  // what World::holding() was last told
+
+    void tellHeld();
 };
 
 // The thread that owns the hotkeys and does the actions: opening something may take a while. Its window, of

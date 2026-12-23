@@ -9,6 +9,7 @@
 
 #include "app/hands.h"
 #include "check.h"
+#include "other_tools.h"
 #include "recorder.h"
 
 namespace {
@@ -38,11 +39,12 @@ Keys chosen() {
     return keys;
 }
 
-struct Desk {
+struct Rig {
+    ClaudeHearsPrograms with;
     Recorder world;
     Hotkeys hotkeys;
     Bindings bindings{world, hotkeys};
-    Desk() {
+    Rig() {
         world.inFront = at::claude;
         bindings.set(chosen(), kAll);
     }
@@ -55,7 +57,7 @@ struct Desk {
 }  // namespace
 
 TEST(Bindings_take_the_keys_that_have_an_action) {
-    Desk d;
+    Rig d;
     CHECK(d.hotkeys.grabbed == std::set{kLeft, kMiddle, kRight, kTurnLeft, kTurnRight});  // the press is its own
     d.bindings.set(chosen(), 1u << kLeft);
     CHECK(d.hotkeys.grabbed == std::set{kLeft});
@@ -70,7 +72,7 @@ TEST(Bindings_take_the_keys_that_have_an_action) {
 }
 
 TEST(Bindings_do_the_action_of_the_control) {
-    Desk d;
+    Rig d;
     d.bindings.pressed(kLeft, 0);
     CHECK(d.world.take() == tapped("Ctrl+C"));
     d.bindings.pressed(kRight, 0);
@@ -87,7 +89,7 @@ TEST(Bindings_do_the_action_of_the_control) {
 }
 
 TEST(Bindings_find_the_release) {
-    Desk d;
+    Rig d;
     d.dictate(1);
     CHECK(d.bindings.busy());
     d.bindings.tick(1.1);
@@ -101,7 +103,7 @@ TEST(Bindings_find_the_release) {
 }
 
 TEST(Bindings_do_not_begin_to_dictate_once_the_key_is_let_go) {
-    Desk d;
+    Rig d;
     d.world.inFront = at::none;
     d.dictate(1);
     CHECK(d.world.take() == Log{"forward claude"});
@@ -113,8 +115,39 @@ TEST(Bindings_do_not_begin_to_dictate_once_the_key_is_let_go) {
     CHECK(!d.bindings.busy());
 }
 
+// So that the keypad does not take the key away in the middle.
+TEST(Bindings_tell_which_control_is_held_for_dictation) {
+    Rig d;
+    d.dictate(1);
+    CHECK(d.world.held == kMiddle);
+    d.hotkeys.down.clear();
+    d.bindings.tick(2);
+    CHECK(d.world.held == -1);
+    d.world.inFront = at::none;
+    d.dictate(3);
+    CHECK(d.world.held == kMiddle);  // while it waits for the app too
+    d.bindings.releaseAll();
+    CHECK(d.world.held == -1);
+    d.world.open.clear();
+    d.dictate(4);
+    CHECK(d.world.held == -1);  // it did not begin
+    d.bindings.pressed(kLeft, 5);
+    CHECK(d.world.held == -1);
+}
+
+TEST(Bindings_do_nothing_for_a_press_that_came_just_before_the_real_key) {
+    Rig d;
+    d.with.app.realKeyOnly = true;
+    d.dictate(1);
+    CHECK(!d.bindings.busy() && !d.bindings.owing() && d.world.held == -1);
+    d.bindings.tick(2);
+    d.hotkeys.down.clear();
+    d.bindings.tick(3);
+    CHECK(d.world.take().empty());
+}
+
 TEST(Bindings_end_what_has_run_too_long) {
-    Desk d;
+    Rig d;
     d.dictate(1);
     d.world.take();
     d.bindings.tick(302);
@@ -123,7 +156,7 @@ TEST(Bindings_end_what_has_run_too_long) {
 }
 
 TEST(Bindings_are_not_busy_if_dictation_could_not_begin) {
-    Desk d;
+    Rig d;
     d.world.inFront = at::none;
     d.world.open.clear();
     d.dictate();
@@ -131,24 +164,24 @@ TEST(Bindings_are_not_busy_if_dictation_could_not_begin) {
 }
 
 TEST(Bindings_let_go_of_what_is_held) {
-    const std::function<void(Desk &)> ways[] = {
-        [](Desk &d) { d.bindings.releaseAll(); },
-        [](Desk &d) { d.bindings.set(chosen(), 0); },           // the keypad has gone, or its keys are back
-        [](Desk &d) { d.bindings.set(chosen(), kAll & ~1u); },
-        [](Desk &d) {
+    const std::function<void(Rig &)> ways[] = {
+        [](Rig &d) { d.bindings.releaseAll(); },
+        [](Rig &d) { d.bindings.set(chosen(), 0); },           // the keypad has gone, or its keys are back
+        [](Rig &d) { d.bindings.set(chosen(), kAll & ~1u); },
+        [](Rig &d) {
             Keys keys = chosen();
             keys.middle.action = "paste";
             d.bindings.set(keys, kAll);
         },
-        [](Desk &d) {
+        [](Rig &d) {
             Keys keys = chosen();
             keys.dictation.apps["claude"] = "F9";
             d.bindings.set(keys, kAll);
         },
-        [](Desk &d) { d.bindings.setObserver([](int) {}); },
+        [](Rig &d) { d.bindings.setObserver([](int) {}); },
     };
     for (const auto &way : ways) {
-        Desk d;
+        Rig d;
         d.dictate();
         CHECK(d.world.take() == Log{"down RightCtrl"});
         way(d);
@@ -158,7 +191,7 @@ TEST(Bindings_let_go_of_what_is_held) {
         d.bindings.releaseAll();
         CHECK(d.world.take().empty());
     }
-    Desk same;
+    Rig same;
     same.dictate();
     same.world.take();
     same.bindings.set(chosen(), kAll);  // nothing has changed
@@ -167,7 +200,7 @@ TEST(Bindings_let_go_of_what_is_held) {
 }
 
 TEST(Bindings_let_one_dictation_end_before_the_next) {
-    Desk d;
+    Rig d;
     Keys keys = chosen();
     keys.left.action = "ai-dictate";
     d.bindings.set(keys, kAll);
@@ -184,7 +217,7 @@ TEST(Bindings_let_one_dictation_end_before_the_next) {
 }
 
 TEST(Bindings_let_go_before_another_action) {
-    Desk d;
+    Rig d;
     d.dictate();
     d.bindings.pressed(kRight, 1);
     CHECK(d.world.take() == Log{"down RightCtrl", "up RightCtrl", "down Esc", "up Esc"});  // not Ctrl+Esc
@@ -202,7 +235,7 @@ TEST(Bindings_let_go_before_another_action) {
 }
 
 TEST(Bindings_try_a_release_again_until_Windows_takes_it) {
-    Desk d;
+    Rig d;
     d.dictate(1);
     d.world.delivers = false;
     d.hotkeys.down.clear();
@@ -217,7 +250,7 @@ TEST(Bindings_try_a_release_again_until_Windows_takes_it) {
 }
 
 TEST(Bindings_report_a_key_another_program_has) {
-    Desk d;
+    Rig d;
     d.hotkeys.elsewhere = {kLeft};
     d.bindings.set(chosen(), 0);
     d.bindings.set(chosen(), kAll);
@@ -239,7 +272,7 @@ TEST(Bindings_report_a_key_another_program_has) {
 }
 
 TEST(Bindings_report_what_could_not_be_opened_until_the_next_press) {
-    Desk d;
+    Rig d;
     Keys keys = chosen();
     keys.left = {"open", "C:\\secret.txt", ""};
     d.bindings.set(keys, kAll);
@@ -263,7 +296,7 @@ TEST(Bindings_report_what_could_not_be_opened_until_the_next_press) {
 }
 
 TEST(Bindings_only_show_presses_to_an_observer) {
-    Desk d;
+    Rig d;
     std::vector<int> seen;
     d.bindings.setObserver([&](int key) { seen.push_back(key); });
     d.bindings.pressed(kLeft, 0);
@@ -281,6 +314,7 @@ TEST(Bindings_only_show_presses_to_an_observer) {
 namespace {
 
 struct Bench {
+    ClaudeHearsPrograms with;
     std::shared_ptr<Recorder> world = std::make_shared<Recorder>();
     std::shared_ptr<std::atomic<bool>> down = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<int>> grabbed = std::make_shared<std::atomic<int>>(0);

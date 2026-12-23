@@ -24,7 +24,9 @@ struct LedPort {
     virtual void write(int led, const Record &record, const Record &original) = 0;
     // The same for what a key or the dial sends.
     virtual Record readKey(int key) = 0;
-    virtual void writeKey(int key, const Record &record, const Record &original) = 0;
+    // lent is the key it is to send in place of the user's own, if it is not the neutral one.
+    virtual void writeKey(int key, const Record &record, const Record &original,
+                          const std::optional<KeypadKey> &lent) = 0;
 };
 
 // A keypad that exists only in memory, for tests and --simulate.
@@ -67,8 +69,9 @@ public:
         return keys.at(key);
     }
 
-    void writeKey(int key, const Record &record, const Record &original) override {
-        (void)writeKeyPacket(key, record, original);
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
+        (void)writeKeyPacket(key, record, original, lent);
         keys.at(key) = record;
     }
 

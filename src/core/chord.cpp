@@ -77,6 +77,57 @@ uint16_t modifier(uint16_t key) {
     }
 }
 
+// In the order of the bits in a USB keyboard's report.
+constexpr uint16_t kModifiers[] = {VK_LCONTROL, VK_LSHIFT, VK_LMENU, VK_LWIN,
+                                   VK_RCONTROL, VK_RSHIFT, VK_RMENU, VK_RWIN};
+
+uint16_t sided(uint16_t key) {
+    return key == VK_CONTROL ? VK_LCONTROL : key == VK_SHIFT ? VK_LSHIFT : key == VK_MENU ? VK_LMENU : key;
+}
+
+struct Code {
+    uint16_t key;  // the virtual key
+    uint8_t code;  // USB's
+};
+// The keys that are the same in every layout. F13 to F18 are left out: the keypad is never to send them.
+constexpr Code kCodes[] = {
+    {VK_RETURN, 0x28}, {VK_ESCAPE, 0x29}, {VK_BACK, 0x2A}, {VK_TAB, 0x2B}, {VK_SPACE, 0x2C}, {VK_CAPITAL, 0x39},
+    {VK_F1, 0x3A}, {VK_F2, 0x3B}, {VK_F3, 0x3C}, {VK_F4, 0x3D}, {VK_F5, 0x3E}, {VK_F6, 0x3F}, {VK_F7, 0x40},
+    {VK_F8, 0x41}, {VK_F9, 0x42}, {VK_F10, 0x43}, {VK_F11, 0x44}, {VK_F12, 0x45},
+    {VK_SNAPSHOT, 0x46}, {VK_SCROLL, 0x47}, {VK_PAUSE, 0x48}, {VK_INSERT, 0x49}, {VK_HOME, 0x4A}, {VK_PRIOR, 0x4B},
+    {VK_DELETE, 0x4C}, {VK_END, 0x4D}, {VK_NEXT, 0x4E}, {VK_RIGHT, 0x4F}, {VK_LEFT, 0x50}, {VK_DOWN, 0x51},
+    {VK_UP, 0x52}, {VK_NUMLOCK, 0x53}, {VK_DIVIDE, 0x54}, {VK_MULTIPLY, 0x55}, {VK_SUBTRACT, 0x56}, {VK_ADD, 0x57},
+    {VK_NUMPAD1, 0x59}, {VK_NUMPAD2, 0x5A}, {VK_NUMPAD3, 0x5B}, {VK_NUMPAD4, 0x5C}, {VK_NUMPAD5, 0x5D},
+    {VK_NUMPAD6, 0x5E}, {VK_NUMPAD7, 0x5F}, {VK_NUMPAD8, 0x60}, {VK_NUMPAD9, 0x61}, {VK_NUMPAD0, 0x62},
+    {VK_DECIMAL, 0x63}, {VK_APPS, 0x65},
+};
+constexpr uint8_t kF19 = 0x6E;
+
+// The keys whose place says nothing of what they type: each row of a keyboard from its first scan code on.
+struct Row {
+    uint16_t first;
+    std::string_view codes;
+};
+using namespace std::string_view_literals;
+constexpr Row kRows[] = {
+    {0x02, "\x1E\x1F\x20\x21\x22\x23\x24\x25\x26\x27\x2D\x2E"sv},
+    {0x10, "\x14\x1A\x08\x15\x17\x1C\x18\x0C\x12\x13\x2F\x30"sv},
+    {0x1E, "\x04\x16\x07\x09\x0A\x0B\x0D\x0E\x0F\x33\x34\x35"sv},
+    {0x2B, "\x31\x1D\x1B\x06\x19\x05\x11\x10\x36\x37\x38"sv},
+    {0x56, "\x64"sv},  // beside the left Shift
+    {0x73, "\x87"sv},  // Japanese and Brazilian keyboards
+    {0x7D, "\x89"sv},
+};
+constexpr uint16_t kLastScanCode = 0x7D;
+
+// The USB code of the key with that scan code, or 0.
+uint8_t codeAt(uint16_t scanCode) {
+    for (const Row &row : kRows)
+        if (scanCode >= row.first && scanCode < row.first + row.codes.size())
+            return static_cast<uint8_t>(row.codes[scanCode - row.first]);
+    return 0;
+}
+
 std::string_view trimmed(std::string_view text) {
     while (text.starts_with(' ')) text.remove_prefix(1);
     while (text.ends_with(' ')) text.remove_suffix(1);
@@ -110,6 +161,51 @@ std::string chordText(const Chord &chord) {
         text += name;
     }
     return text;
+}
+
+std::optional<KeypadKey> keypadKey(const Chord &chord, const ScanCodes &scanCodes) {
+    KeypadKey made{kKeyboardMode, 0};
+    for (const uint16_t key : chord.keys) {
+        if (const auto held = std::ranges::find(kModifiers, sided(key)); held != std::end(kModifiers)) {
+            made.value |= static_cast<uint8_t>(1 << (held - std::begin(kModifiers)));
+            continue;
+        }
+        const auto fixed = std::ranges::find(kCodes, key, &Code::key);
+        const uint8_t code = fixed != std::end(kCodes) ? fixed->code : codeAt(scanCodes(key));
+        if (!code || made.code) return std::nullopt;
+        made.code = code;
+    }
+    if (!made.value && !made.code) return std::nullopt;
+    return made;
+}
+
+std::vector<uint16_t> virtualKeys(const KeypadKey &key, const std::function<uint16_t(uint16_t)> &keyAt) {
+    const auto main = [&]() -> uint16_t {
+        if (key.code >= kF19 && key.code < kF19 + kKeys) return static_cast<uint16_t>(VK_F19 + key.code - kF19);
+        const auto fixed = std::ranges::find(kCodes, key.code, &Code::code);
+        if (fixed != std::end(kCodes)) return fixed->key;
+        for (uint16_t scanCode = 1; scanCode <= kLastScanCode; scanCode++)
+            if (codeAt(scanCode) == key.code) return keyAt(scanCode);
+        return 0;
+    };
+    std::vector<uint16_t> keys;
+    if (key.mode != kKeyboardMode) return keys;
+    for (int i = 0; i < 8; i++)
+        if (key.value & 1 << i) keys.push_back(kModifiers[i]);
+    if (!key.code) return keys;
+    keys.push_back(main());
+    return keys.back() ? keys : std::vector<uint16_t>{};
+}
+
+uint16_t simulatedScanCode(bool french, uint16_t key) {
+    const auto in = [key](std::string_view row, uint16_t first) {
+        const size_t at = key < 0x80 ? row.find(static_cast<char>(key)) : std::string_view::npos;
+        return static_cast<uint16_t>(at == std::string_view::npos ? 0 : first + at);
+    };
+    if (const uint16_t digit = in("1234567890", 0x02)) return digit;
+    if (const uint16_t upper = in(french ? "AZERTYUIOP" : "QWERTYUIOP", 0x10)) return upper;
+    if (const uint16_t home = in(french ? "QSDFGHJKLM" : "ASDFGHJKL", 0x1E)) return home;
+    return in(french ? "WXCVBN" : "ZXCVBNM", 0x2C);
 }
 
 const Chord &ChordRecorder::down(uint16_t key) {

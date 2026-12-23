@@ -39,6 +39,7 @@ constexpr AiApp kApp{
     .startId = L"AnthropicPBC.Claude_fnn82j28hfe8t!Claude",
     .dictation = "RightCtrl",
     .listening = Listening::Held,
+    .realKeyOnly = true,  // seen on 2026-12-23
     .dictationNote = L"Turn on \"Dictate anywhere\" in Claude's desktop settings.",
     .waitingLink = "claude://code/needs-input",
     .newLink = "claude://code/new",

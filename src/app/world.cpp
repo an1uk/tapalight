@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "core/files.h"
+#include "core/json.h"
 #include "core/text.h"
 #include "tools/tool.h"
 
@@ -33,6 +34,9 @@ struct EngineWorld : World {
     }
     void clearFinished() override {
         if (const auto there = engine.lock()) there->clearFinished();
+    }
+    void holding(int key) override {
+        if (const auto there = engine.lock()) there->setHolding(key);
     }
 };
 
@@ -97,6 +101,12 @@ bool isTerminal(std::wstring_view program) {
     constexpr std::wstring_view kTerminals[] = {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe",
                                                 L"cmd.exe", L"wezterm-gui.exe", L"alacritty.exe"};
     return std::ranges::find(kTerminals, program) != std::end(kTerminals);
+}
+
+Front frontOf(HWND window) {
+    const std::wstring program = window ? programOf(window) : L"";
+    const Tool *tool = findProgram(program);
+    return {tool, !tool && isTerminal(program), program};
 }
 
 struct Search {
@@ -205,12 +215,7 @@ struct RealWorld : EngineWorld {
         if (ctrl) inputs.push_back(keyInput(VK_CONTROL, true));
         send(inputs);
     }
-    Front front() override {
-        const HWND window = GetForegroundWindow();
-        const std::wstring program = window ? programOf(window) : L"";
-        const Tool *tool = findProgram(program);
-        return {tool, !tool && isTerminal(program), program};
-    }
+    Front front() override { return frontOf(GetForegroundWindow()); }
     unsigned frontProcess() override {
         DWORD id = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &id);
@@ -240,6 +245,56 @@ struct RealWorld : EngineWorld {
     void lockPc() override { LockWorkStation(); }
 };
 
+struct RealDesk : Desk {
+    Front last;
+    HKL layout = GetKeyboardLayout(0);
+
+    Front front() override {
+        // For a moment between two windows there is none, which is no reason to change a key.
+        if (const HWND window = GetForegroundWindow()) last = frontOf(window);
+        return last;
+    }
+    std::vector<ScanCodes> layouts() override {
+        const auto codes = [](HKL of) {
+            return [of](uint16_t key) { return static_cast<uint16_t>(MapVirtualKeyExW(key, MAPVK_VK_TO_VSC_EX, of)); };
+        };
+        // Each window may have its own. Some, such as a console's, do not say.
+        const DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+        if (const HKL now = thread ? GetKeyboardLayout(thread) : nullptr) layout = now;
+        HKL all[32];
+        const int count = GetKeyboardLayoutList(static_cast<int>(std::size(all)), all);
+        std::vector<ScanCodes> found{codes(layout)};
+        for (int i = 0; i < count; i++)
+            if (all[i] != layout) found.push_back(codes(all[i]));
+        return found;
+    }
+    bool down(const KeypadKey &key) override {
+        const auto keys = virtualKeysOf(key);
+        return !keys.empty() && std::ranges::all_of(keys, isDown);
+    }
+    void letGo(const KeypadKey &key) override {
+        std::vector<INPUT> inputs;
+        for (const uint16_t one : virtualKeysOf(key))
+            if (isDown(one)) inputs.push_back(keyInput(one, true));
+        send(inputs);
+    }
+
+private:
+    static bool isDown(uint16_t key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+    std::vector<uint16_t> virtualKeysOf(const KeypadKey &key) const {
+        return virtualKeys(key, [this](uint16_t scanCode) {
+            return static_cast<uint16_t>(MapVirtualKeyExW(scanCode, MAPVK_VSC_TO_VK, layout));
+        });
+    }
+};
+
+// Windows gives the hook no word of its own to pass on.
+std::function<void()> tellOfFront;
+
+void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    if (tellOfFront) tellOfFront();
+}
+
 struct Hotkeys : Grabber {
     static constexpr int kModifiers = 16;  // every combination of Alt, Ctrl, Shift and Win
     HWND window;
@@ -262,6 +317,78 @@ struct Hotkeys : Grabber {
 
 // Simulated
 
+// Empty if it is not there or is being written.
+std::string wordIn(const fs::path &file) {
+    std::string text;
+    try {
+        text = readFile(file, true).value_or("");
+    } catch (const FileError &) {
+        // being written
+    }
+    text.erase(std::ranges::find_if(text, [](char c) { return c <= ' '; }), text.end());
+    return text;
+}
+
+Front simulatedFront(const fs::path &folder) {
+    const std::string text = wordIn(folder / L"front.txt");
+    const Tool *tool = findTool(text);
+    return {tool, text == "terminal", tool && tool->app ? std::wstring(tool->app->programs.front()) : L""};
+}
+
+struct SimulatedDesk : Desk {
+    fs::path folder;
+    explicit SimulatedDesk(fs::path f) : folder(std::move(f)) {}
+
+    Front front() override { return simulatedFront(folder); }
+    std::vector<ScanCodes> layouts() override {
+        const auto codes = [](bool french) { return [=](uint16_t key) { return simulatedScanCode(french, key); }; };
+        const bool french = wordIn(folder / L"layout.txt") == "french";
+        return {codes(french), codes(!french)};
+    }
+    bool down(const KeypadKey &key) override {
+        try {
+            return readFile(folder / L"down.txt", true).value_or("").find(text(key)) != std::string::npos;
+        } catch (const FileError &) {
+            return false;  // being written
+        }
+    }
+    void letGo(const KeypadKey &key) override {
+        appendLine(folder / L"actions.txt", "let go " + text(key));
+        DeleteFileW((folder / L"down.txt").c_str());
+    }
+
+private:
+    static std::string text(const KeypadKey &key) {
+        const uint8_t bytes[] = {key.mode, key.value, key.code};
+        return toHex(bytes, sizeof bytes);
+    }
+};
+
+struct FolderWatch {
+    HANDLE change, wait = nullptr;
+    std::function<void()> changed;
+
+    FolderWatch(const fs::path &folder, std::function<void()> tell) : changed(std::move(tell)) {
+        std::error_code ignored;
+        fs::create_directories(folder, ignored);
+        change = FindFirstChangeNotificationW(folder.c_str(), FALSE,
+                                              FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        if (change != INVALID_HANDLE_VALUE) RegisterWaitForSingleObject(&wait, change, told, this, INFINITE, 0);
+    }
+    ~FolderWatch() {
+        if (wait) UnregisterWaitEx(wait, INVALID_HANDLE_VALUE);
+        if (change != INVALID_HANDLE_VALUE) FindCloseChangeNotification(change);
+    }
+    FolderWatch(const FolderWatch &) = delete;
+    FolderWatch &operator=(const FolderWatch &) = delete;
+
+    static void CALLBACK told(void *self, BOOLEAN) {
+        const auto &watch = *static_cast<FolderWatch *>(self);
+        FindNextChangeNotification(watch.change);  // before looking, so that nothing after it is missed
+        watch.changed();
+    }
+};
+
 struct SimulatedWorld : EngineWorld {
     fs::path folder;
     SimulatedWorld(std::weak_ptr<Engine> e, fs::path f) : EngineWorld(std::move(e)), folder(std::move(f)) {}
@@ -269,17 +396,7 @@ struct SimulatedWorld : EngineWorld {
     void down(const tl::Chord &chord) override { say("down " + name(chord)); }
     bool up(const tl::Chord &chord) override { return say("up " + name(chord)); }
     void wheel(int notches, bool ctrl) override { say("wheel " + std::to_string(notches) + (ctrl ? " ctrl" : "")); }
-    Front front() override {
-        std::string text;
-        try {
-            text = readFile(folder / L"front.txt", true).value_or("");
-        } catch (const FileError &) {
-            // being written
-        }
-        text.erase(std::ranges::find_if(text, [](char c) { return c <= ' '; }), text.end());
-        const Tool *tool = findTool(text);
-        return {tool, text == "terminal", tool && tool->app ? std::wstring(tool->app->programs.front()) : L""};
-    }
+    Front front() override { return simulatedFront(folder); }
     unsigned frontProcess() override {  // one for each app
         const auto all = allTools();
         return static_cast<unsigned>(std::ranges::find(all, front().tool) - all.begin());
@@ -305,16 +422,7 @@ private:
         const std::string text = chordText(chord);
         return text.empty() && !chord.keys.empty() ? "vk" + std::to_string(chord.keys[0]) : text;
     }
-    bool say(const std::string &line) {
-        const HANDLE file = CreateFileW((folder / L"actions.txt").c_str(), FILE_APPEND_DATA,
-                                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return false;
-        const std::string text = line + "\r\n";
-        DWORD written = 0;
-        WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
-        CloseHandle(file);
-        return true;
-    }
+    bool say(const std::string &line) { return appendLine(folder / L"actions.txt", line); }
 };
 
 struct SimulatedGrabber : Grabber {
@@ -326,6 +434,24 @@ struct SimulatedGrabber : Grabber {
 };
 
 }  // namespace
+
+std::shared_ptr<Desk> realDesk() { return std::make_shared<RealDesk>(); }
+
+std::shared_ptr<Desk> simulatedDesk(fs::path folder) { return std::make_shared<SimulatedDesk>(std::move(folder)); }
+
+std::shared_ptr<void> watchFront(std::function<void()> changed) {
+    tellOfFront = std::move(changed);
+    const HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foreground, 0,
+                                               0, WINEVENT_OUTOFCONTEXT);
+    return {hook, [](HWINEVENTHOOK made) {
+                if (made) UnhookWinEvent(made);
+                tellOfFront = nullptr;
+            }};
+}
+
+std::shared_ptr<void> watchSimulatedFront(const fs::path &folder, std::function<void()> changed) {
+    return std::make_shared<FolderWatch>(folder, std::move(changed));
+}
 
 std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine) { return std::make_shared<RealWorld>(std::move(engine)); }
 

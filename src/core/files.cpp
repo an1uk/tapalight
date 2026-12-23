@@ -69,6 +69,17 @@ void writeFile(const fs::path &file, const std::string &text) {
 
 // Copies a damaged file to a name not yet taken, so that replacing it loses nothing. The file itself
 // stays where it is until its replacement is complete.
+bool appendLine(const std::filesystem::path &file, const std::string &line) {
+    const HANDLE handle = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                      OPEN_ALWAYS, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    const std::string text = line + "\r\n";
+    DWORD written = 0;
+    WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(handle);
+    return true;
+}
+
 void keepCopy(const fs::path &file, const std::string &text) {
     for (int n = 1; n <= 1000; n++) {
         fs::path aside = file;

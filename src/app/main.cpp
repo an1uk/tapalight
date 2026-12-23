@@ -20,6 +20,7 @@
 #include "app/tray.h"
 #include "app/world.h"
 #include "core/files.h"
+#include "core/json.h"
 #include "core/key_keeper.h"
 #include "core/text.h"
 
@@ -68,27 +69,40 @@ Options readOptions() {
     return options;
 }
 
-// The pretend keypad keeps its records from one connection to the next.
+// The pretend keypad keeps its records from one connection to the next. Each request about a key adds a line to
+// keypad.txt in the data folder, with the first layer that was written.
 struct Pretend : LedPort {
     std::shared_ptr<SimulatedPort> keypad;
-    explicit Pretend(std::shared_ptr<SimulatedPort> k) : keypad(std::move(k)) {}
+    fs::path log;
+    Pretend(std::shared_ptr<SimulatedPort> k, const fs::path &data) : keypad(std::move(k)), log(data / L"keypad.txt") {}
     Record read(int led) override { return keypad->read(led); }
     void write(int led, const Record &record, const Record &original) override { keypad->write(led, record, original); }
-    Record readKey(int key) override { return keypad->readKey(key); }
-    void writeKey(int key, const Record &record, const Record &original) override {
-        keypad->writeKey(key, record, original);
+    Record readKey(int key) override {
+        appendLine(log, "read " + std::to_string(key));
+        return keypad->readKey(key);
+    }
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
+        keypad->writeKey(key, record, original, lent);
+        appendLine(log, "write " + std::to_string(key) + " " + toHex(&record[0x10], 8));
     }
 };
 
 // With --simulate nothing made here looks for a device.
 Connect connector(const Options &options) {
     if (!options.simulate) return openKeypad;
-    return [keypad = std::make_shared<SimulatedPort>()] { return std::make_unique<Pretend>(keypad); };
+    return [keypad = std::make_shared<SimulatedPort>(), data = options.data] {
+        return std::make_unique<Pretend>(keypad, data);
+    };
 }
 
 std::function<Keypad()> checker(const Options &options) {
     if (!options.simulate) return checkKeypad;
     return [] { return Keypad::Connected; };
+}
+
+std::shared_ptr<Desk> deskOf(const Options &options) {
+    return options.simulate ? simulatedDesk(options.data) : realDesk();
 }
 
 std::wstring suffixOf(const Options &options) {
@@ -137,7 +151,7 @@ int quit(const Options &options) {
     const Connect connect = connector(options);
     Controller controller(board, lights, connect);
     controller.setLooks(loadConfig(options.data).looks);
-    const bool lightsBack = controller.restore(), keysBack = KeyKeeper(options.data, connect).keep({});
+    const bool lightsBack = controller.restore(), keysBack = KeyKeeper(options.data, connect, deskOf(options)).keep({});
     return lightsBack && keysBack ? 0 : 2;
 }
 
@@ -269,10 +283,12 @@ int run(const Options &options, HINSTANCE instance) {
     const auto told = std::make_shared<Told>();  // the engine thread may outlive this function
     std::shared_ptr<Engine> engine;
     try {
-        engine = std::make_shared<Engine>(options.port, options.data, connector(options), checker(options), [told] {
+        const auto changed = [told] {
             const HWND to = told->window;
             if (to && !told->pending.exchange(true) && !PostMessageW(to, Tray::kChanged, 0, 0)) told->pending = false;
-        });
+        };
+        engine = std::make_shared<Engine>(options.port, options.data, connector(options), deskOf(options),
+                                          checker(options), changed);
     } catch (const PortTaken &e) {
         MessageBoxW(nullptr, wide(e.what()).c_str(), L"Tapalight", MB_OK);
         return 1;
@@ -301,6 +317,9 @@ int run(const Options &options, HINSTANCE instance) {
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));
     told->window = window;
     engine->start();
+    const auto frontChanged = [engine] { engine->frontChanged(); };
+    const std::shared_ptr<void> watch =
+        options.simulate ? watchSimulatedFront(options.data, frontChanged) : watchFront(frontChanged);
 
     serveControl(
         pipeName(suffixOf(options)),

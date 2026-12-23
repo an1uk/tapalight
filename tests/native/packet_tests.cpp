@@ -247,6 +247,73 @@ TEST(a_key_can_only_be_given_its_own_neutral_key_or_its_original) {
     CHECK_THROWS(writeKeyPacket(2, Record{}, own), std::invalid_argument);
 }
 
+constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10};
+
+// The first is what made Claude listen on the owner's keypad on 2026-12-23, and the second what brought its own back.
+TEST(the_packet_that_lends_Right_Ctrl_is_byte_for_byte_the_one_that_worked) {
+    Record own = leftKey();
+    own[4] = 0x4E;
+    own[5] = 0x0C;
+    own[0x14] = 0x0C;  // the middle key plays and pauses
+    const int middle = static_cast<int>(Control::Middle);
+    CHECK(writeKeyPacket(middle, lending(kRightCtrl, own), own, kRightCtrl) ==
+          Packet{0x21, 0x92, 0xB0, 0xB5, 0x3C, 0x00, 0x10, 0x01,
+                 0x01, 0x00, 0x00, 0x00, 0x4E, 0x0C, 0x6C, 0x07,
+                 0x08, 0x07, 0x08, 0x07, 0x64, 0x00, 0x00, 0x00,
+                 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x03});
+    const Packet back = writeKeyPacket(middle, own, own);
+    CHECK(back[2] == 0xAE && back[3] == 0xB5);
+}
+
+TEST(a_key_can_only_be_lent_the_key_that_is_named) {
+    const Record own = leftKey();
+    const KeypadKey copy{kKeyboardMode, 0x01, 0x06};
+    const Record ours = lending(copy, own);
+    CHECK(parseReply(writeKeyPacket(2, ours, own, copy), 0x10, 2).has_value());
+    CHECK(writeKeyPacket(2, own, own, copy) == writeKeyPacket(2, own, own));
+    CHECK_THROWS(writeKeyPacket(2, ours, own), std::invalid_argument);
+    CHECK_THROWS(writeKeyPacket(2, ours, own, kRightCtrl), std::invalid_argument);
+    for (std::size_t i = 0; i < own.size(); i++)
+        for (int bit = 0; bit < 8; bit++) {
+            Record changed = ours;
+            changed[i] ^= static_cast<uint8_t>(1 << bit);
+            CHECK_THROWS(writeKeyPacket(2, changed, own, copy), std::invalid_argument);
+        }
+}
+
+// F13 to F18 are left to the keyboards that have them, and F19 to F24 are each one control's own.
+TEST(only_keys_of_a_keyboard_and_the_media_keys_seen_can_be_lent) {
+    const Record own = leftKey();
+    const auto refused = [&](const KeypadKey &key) {
+        try {
+            (void)writeKeyPacket(2, lending(key, own), own, key);
+            return false;
+        } catch (const std::invalid_argument &) {
+            return true;
+        }
+    };
+    for (int code = 0; code < 256; code++) {
+        const bool sent = (code >= 0x04 && code <= 0x65) || code == 0x70 || code == 0x87 || code == 0x89;
+        CHECK(refused({kKeyboardMode, 0, static_cast<uint8_t>(code)}) == !sent);
+        const bool media = code == 8 || code == 10 || code == 11 || code == 12 || code == 14 || code == 15;
+        CHECK(refused({kMediaMode, static_cast<uint8_t>(code)}) == !media);
+        if (code != kKeyboardMode && code != kMediaMode) CHECK(refused({static_cast<uint8_t>(code), 8}));
+    }
+    CHECK(refused({kMediaMode, 8, 4}));
+}
+
+TEST(what_a_record_sends_is_told_by_its_first_layer) {
+    const Record own = leftKey();
+    CHECK(sends(own, {kMediaMode, 14}) && !sends(own, {kMediaMode, 15}) && !sends(own, {kKeyboardMode, 14}));
+    Record changed = lending(kRightCtrl, own);
+    CHECK(sends(changed, kRightCtrl) && !sends(changed, {kKeyboardMode, 0x01}));
+    changed[0x18] ^= 1;
+    CHECK(sends(changed, kRightCtrl));
+    changed[0x16] = 4;  // a second key
+    CHECK(!sends(changed, kRightCtrl));
+    CHECK(sends(neutral(2, own), neutralKey(2)) && !sends(neutral(2, own), neutralKey(1)));
+}
+
 TEST(there_are_only_six_keys) {
     const Record own = leftKey();
     for (int key : {-1, kKeys}) {
@@ -265,9 +332,9 @@ TEST(the_simulated_keys_behave_like_the_real_ones) {
     }
     const Record own = port.readKey(2);
     CHECK(own == leftKey());
-    port.writeKey(2, neutral(2, own), own);
+    port.writeKey(2, neutral(2, own), own, {});
     CHECK(port.readKey(2) == neutral(2, own));
-    CHECK_THROWS(port.writeKey(2, Record{}, own), std::invalid_argument);
+    CHECK_THROWS(port.writeKey(2, Record{}, own, {}), std::invalid_argument);
     CHECK(port.readKey(2) == neutral(2, own));
     port.failOnce = true;
     CHECK_THROWS(port.readKey(0), PortError);

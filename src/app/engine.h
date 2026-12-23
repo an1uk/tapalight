@@ -11,9 +11,11 @@
 #include <thread>
 #include <vector>
 
+#include "actions/action.h"
 #include "app/hid_port.h"
 #include "core/config.h"
 #include "core/controller.h"
+#include "core/key_keeper.h"
 
 namespace tl {
 
@@ -29,10 +31,16 @@ struct Snapshot {
     std::optional<std::string> problem;
     std::optional<Keypad> keypad;  // only while the window is open
     std::map<std::string, double> secondsSinceHeard;  // by tool id
-    unsigned keysTaken = 0;  // the controls, as bits, that now send their neutral key
+    unsigned keysTaken = 0;  // the controls, as bits, whose neutral key is for Hands to hear
     Keys keys;               // what the user chose for them, as of keysTaken
     std::optional<std::string> keysProblem;
     std::vector<SessionInfo> sessions;  // the most urgent first
+};
+
+// What the engine sees of the PC. The one of the tests and of --simulate is pretended.
+struct Desk : Keyboard {
+    virtual Front front() = 0;
+    virtual std::vector<ScanCodes> layouts() = 0;  // the one in use first
 };
 
 class Engine {
@@ -40,8 +48,8 @@ public:
     // Listens on 127.0.0.1:port and reads config.json from the data folder. Throws PortTaken.
     // changed() is called on the engine thread after anything that may have changed the snapshot; it must
     // not wait for the thread that owns this object.
-    Engine(int port, std::filesystem::path data, Connect connect, std::function<Keypad()> check,
-           std::function<void()> changed);
+    Engine(int port, std::filesystem::path data, Connect connect, std::shared_ptr<Desk> desk,
+           std::function<Keypad()> check, std::function<void()> changed);
     ~Engine();
 
     void start();
@@ -52,6 +60,10 @@ public:
     void clearFinished();
     // Windows says that some device has come or gone: looks at the keypad's keys soon.
     void deviceChanged();
+    // Another app may be in front: lends each control what it is to send there.
+    void frontChanged();
+    // As World::holding().
+    void setHolding(int key);
     // Before sleep: restores the lights and keys, and touches neither until wake(). Returns when restored, or
     // after 8 s.
     void sleep();

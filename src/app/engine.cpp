@@ -22,6 +22,7 @@ namespace {
 
 constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 60;
 constexpr double kKeysCheck = 30, kNever = std::numeric_limits<double>::infinity();
+constexpr double kKeyPoll = 0.02;     // while a key that is down holds up a change
 constexpr double kDevicePause = 0.2;  // Windows tells of one change many times over
 constexpr double kSettling = 5;       // a keypad just plugged in may take this long to answer
 constexpr auto kAnswer = std::chrono::seconds(8);
@@ -39,7 +40,9 @@ struct Engine::State {
     KeypadLights lights;
     Controller controller;
     KeyKeeper keeper;
+    std::shared_ptr<Desk> desk;
     Keys keys;  // what the user chose for them
+    int holding = -1;
     std::function<Keypad()> check;
     std::function<void()> changed;
     std::optional<Keypad> keypad;
@@ -58,8 +61,9 @@ struct Engine::State {
 
     SOCKET socket = INVALID_SOCKET;
 
-    State(const std::filesystem::path &data, Connect connect)
-        : store(data), lights(store), controller(board, lights, connect), keeper(data, std::move(connect)) {}
+    State(const std::filesystem::path &data, Connect connect, std::shared_ptr<Desk> d)
+        : store(data), lights(store), controller(board, lights, connect), keeper(data, std::move(connect), d),
+          desk(std::move(d)) {}
 
     ~State() { closeSocket(); }
 
@@ -84,13 +88,28 @@ struct Engine::State {
         return lightsBack && keysBack;
     }
 
+    KeyWishes wishesNow() {
+        KeyWishes wishes = wishesFor(keys);
+        if (!anyWish(wishes)) return wishes;  // and nobody need be asked
+        wishes = wishesFor(keys, {desk->front(), board.sessions(seconds()), desk->layouts()});
+        // What Tapalight is sending meanwhile would end with the key it is held by.
+        if (holding >= 0 && !wishes[holding].realOnly && !wishes[holding].keys.empty())
+            wishes[holding].now = neutralKey(holding);
+        return wishes;
+    }
+
+    // All of them when that is due, and at once those that are to be different.
     void tendKeys() {
-        if (asleep || seconds() < keysDue) return;
-        const KeyWishes wishes = wishesFor(keys);
-        const bool kept = keeper.keep(wishes);
+        if (asleep || seconds() < quietUntil) return;
+        const KeyWishes wishes = wishesNow();
+        const bool due = seconds() >= keysDue;
+        if (!due && (!keeper.changes(wishes) || keeper.failed())) return keeper.waitNoMore();
+        if (keeper.shouldWait(wishes, seconds())) return;
+        const bool kept = keeper.keep(wishes, due);
         const double now = seconds();
+        if (kept && !due) return;
         if (!kept) keysDue = now + (now - deviceChanged < kSettling ? 1 : kOwedCheck);
-        else keysDue = std::ranges::any_of(wishes, &KeyWish::take) ? now + kKeysCheck : kNever;
+        else keysDue = anyWish(wishes) ? now + kKeysCheck : kNever;
     }
 
     // Urgent work goes ahead of what is already waiting, and keeps its own order.
@@ -173,6 +192,7 @@ struct Engine::State {
                 const double now = seconds(), left = previewEnd - now;
                 if (left > -0.05) wait = std::clamp(left + 0.02, 0.02, kEverySecond);
                 if (!asleep) wait = std::clamp(keysDue - now + 0.02, 0.02, wait);
+                if (keeper.waiting()) wait = std::min(wait, kKeyPoll);
                 wake.wait_for(lock, std::chrono::duration<double>(wait),
                               [&] { return stopping || !urgent.empty() || !work.empty(); });
                 auto &next = urgent.empty() ? work : urgent;
@@ -217,9 +237,9 @@ struct Engine::State {
     }
 };
 
-Engine::Engine(int port, std::filesystem::path data, Connect connect, std::function<Keypad()> check,
-               std::function<void()> changed)
-    : state_(std::make_shared<State>(data, std::move(connect))) {
+Engine::Engine(int port, std::filesystem::path data, Connect connect, std::shared_ptr<Desk> desk,
+               std::function<Keypad()> check, std::function<void()> changed)
+    : state_(std::make_shared<State>(data, std::move(connect), std::move(desk))) {
     state_->check = std::move(check);
     state_->changed = std::move(changed);
 
@@ -272,6 +292,14 @@ void Engine::deviceChanged() {
         state->deviceChanged = seconds();
         state->keysSoon(kDevicePause);
     });
+}
+
+void Engine::frontChanged() {
+    state_->post([] {});  // each step looks at what is in front by then
+}
+
+void Engine::setHolding(int key) {
+    state_->post([state = state_.get(), key] { state->holding = key; });
 }
 
 void Engine::setConfig(const Config &config) {

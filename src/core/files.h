@@ -24,6 +24,8 @@ std::optional<std::string> readFile(const std::filesystem::path &file, bool shar
 // Replaces the file as a whole, making its folder if need be, and returns only when the new contents
 // are on the disk. Throws FileError.
 void writeFile(const std::filesystem::path &file, const std::string &text);
+// Adds a line at the end, for what --simulate would have done. False if it could not.
+bool appendLine(const std::filesystem::path &file, const std::string &line);
 // Copies a damaged file, whose contents are text, to a name not yet taken. Throws FileError.
 void keepCopy(const std::filesystem::path &file, const std::string &text);
 

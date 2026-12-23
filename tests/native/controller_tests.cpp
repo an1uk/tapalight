@@ -27,9 +27,10 @@ struct Cable : LedPort {
         if (pulled) throw PortError("unplugged");
         return keypad.readKey(key);
     }
-    void writeKey(int key, const Record &record, const Record &original) override {
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
         if (pulled) throw PortError("unplugged");
-        keypad.writeKey(key, record, original);
+        keypad.writeKey(key, record, original, lent);
     }
 };
 

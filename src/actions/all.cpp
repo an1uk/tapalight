@@ -47,11 +47,24 @@ const Action &actionOf(const Keys &keys, int key) {
 }
 
 // "none" too needs the neutral key, or the control would do what it does by itself.
-KeyWishes wishesFor(const Keys &keys) {
+KeyWishes wishesFor(const Keys &keys, const Scene &scene) {
     KeyWishes wishes;
     for (int key = 0; key < kKeys; key++) {
         const Action &action = actionOf(keys, key);
-        wishes[key] = {action.id != "own", action.media[key == static_cast<int>(Control::TurnRight)]};
+        if (action.id == "own") continue;
+        KeyWish &wish = wishes[key];
+        wish.keys = {wish.now = neutralKey(key)};
+        wish.media = action.media[key == static_cast<int>(Control::TurnRight)];
+        if (!action.sent) continue;
+        const Sent sent = action.sent(keys.dictation, scene);
+        wish.realOnly = sent.realOnly;
+        for (const ScanCodes &layout : scene.layouts)
+            for (const Chord &chord : sent.all)
+                if (const auto lent = keypadKey(chord, layout);
+                    lent && std::ranges::find(wish.keys, *lent) == wish.keys.end())
+                    wish.keys.push_back(*lent);
+        if (!sent.now || scene.layouts.empty()) continue;
+        if (const auto lent = keypadKey(*sent.now, scene.layouts.front())) wish.now = *lent;
     }
     return wishes;
 }

@@ -74,6 +74,18 @@ TEST(What_a_tool_says_of_its_app_can_be_used) {
     }
 }
 
+TEST(An_app_that_hears_only_real_keys_has_a_shortcut_that_is_held_and_the_keypad_can_send) {
+    int found = 0;
+    for (const Tool *tool : allTools()) {
+        if (!tool->app || !tool->app->realKeyOnly) continue;
+        found++;
+        CHECK(tool->app->listening == Listening::Held);
+        REQUIRE(tool->app->dictation);
+        CHECK(keypadKey(*parseChord(tool->app->dictation), [](uint16_t key) { return simulatedScanCode(false, key); }));
+    }
+    CHECK(found == 1);
+}
+
 TEST(Programs_are_found_by_their_name) {
     CHECK(findProgram(L"claude.exe") == findTool("claude"));
     CHECK(findProgram(L"chatgpt.exe") == findTool("codex"));

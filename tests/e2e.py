@@ -125,8 +125,35 @@ class App:
         return any(r[0x10] == look[0] and r[0x14:0x17].hex().upper() == look[1] for r in records)
 
     def write(self, name, text):
-        with open(os.path.join(self.data, name), "w", encoding="utf-8") as f:
+        """As a whole, so that the app never finds half of it."""
+        file = os.path.join(self.data, name)
+        with open(file + ".new", "w", encoding="utf-8") as f:
             f.write(text)
+
+        def replaced():
+            try:
+                os.replace(file + ".new", file)
+                return True
+            except PermissionError:  # the app is reading the old one
+                return False
+
+        if not within(2, replaced):
+            fail("cannot write " + name)
+
+    def remove(self, name):
+        file = os.path.join(self.data, name)
+
+        def removed():
+            try:
+                os.remove(file)
+                return True
+            except FileNotFoundError:
+                return True
+            except PermissionError:
+                return False
+
+        if not within(2, removed):
+            fail("cannot remove " + name)
 
     def keys(self):
         try:
@@ -139,13 +166,21 @@ class App:
         """Whether keys are said to be lent; None if they never were."""
         return self.keys().get("Assigned")
 
-    def done(self):
-        """What the pressed keys would have done."""
+    def lines(self, name):
         try:
-            with open(os.path.join(self.data, "actions.txt"), encoding="utf-8") as f:
+            with open(os.path.join(self.data, name), encoding="utf-8") as f:
                 return f.read().split("\n")[:-1]
         except OSError:
             return []
+
+    def done(self):
+        """What the pressed keys would have done."""
+        return self.lines("actions.txt")
+
+    def sends(self, key):
+        """The first layer last written to that key of the pretend keypad."""
+        written = [line.split() for line in self.lines("keypad.txt") if line.startswith("write %d " % key)]
+        return written[-1][2] if written else None
 
 
 # The settings window, driven only by messages to the test copy's own windows, found by its process id.
@@ -510,7 +545,7 @@ def keys_tests(app, started):
     os.mkdir(app.data)
     write("config.json", json.dumps({"Keys": {"Left": {"Action": "copy"}, "Middle": {"Action": "ai-dictate"},
                                               "Right": {"Action": "ai-stop"}}}))
-    write("front.txt", "claude")
+    write("front.txt", "codex")
     process = app.start()
     started.append(process)
     check(within(10, lambda: assigned() is True and keys_window(process.pid)), "chosen actions lend keys")
@@ -519,29 +554,28 @@ def keys_tests(app, started):
     check(done()[:2] == ["down Ctrl+C", "up Ctrl+C"], "which is the one chosen")
     user32.SendMessageW(events, WM_DEVICECHANGE, DEVNODES_CHANGED, 0)
 
-    held = os.path.join(app.data, "held.txt")
+    tap = ["down Ctrl+Shift+D", "up Ctrl+Shift+D"]
     write("held.txt", "")
     before = len(done())
     press(process, MIDDLE)
     time.sleep(0.5)
-    check(done()[before:] == ["down RightCtrl"], "dictation holds its key while the keypad's is held")
-    os.remove(held)
-    check(within(2, lambda: done()[before:] == ["down RightCtrl", "up RightCtrl"]), "and lets go with it")
+    check(done()[before:] == tap, "dictation is on while the keypad's key is held")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[before:] == tap * 2), "and ends with it")
 
     write("held.txt", "")
     before = len(done())
     press(process, MIDDLE)
     user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)
-    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and assigned() is False,
-          "suspend lets go and gives the keys back before it returns")
+    check(done()[before:] == tap * 2 and assigned() is False,
+          "suspend ends it and gives the keys back before it returns")
     user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
     check(within(5, lambda: assigned() is True), "resume lends them again")
     time.sleep(0.5)
     before = len(done())
     press(process, MIDDLE)
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit while a key is held ends the app")
-    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and assigned() is False,
-          "and lets go and gives the keys back")
+    check(done()[before:] == tap * 2 and assigned() is False, "and ends dictation and gives the keys back")
 
     killed = app.start()
     started.append(killed)
@@ -553,7 +587,7 @@ def keys_tests(app, started):
 
 def dictation_tests(app, started):
     """Dictation in each app, and the ways it can be cut short: sign-out, and a copy that is killed."""
-    done, held = app.done, os.path.join(app.data, "held.txt")
+    done = app.done
 
     def hold(front):
         """Presses the middle key with that app in front. Returns how much had been done before."""
@@ -569,9 +603,9 @@ def dictation_tests(app, started):
     process = app.start()
     started.append(process)
     check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy for dictation lends its key")
-    check(within(5, lambda: hold("claude") < len(done())), "and does its action")
-    os.remove(held)
-    check(within(2, lambda: done()[-1] == "up RightCtrl"), "and lets go")
+    check(within(5, lambda: hold("terminal") < len(done())), "and does its action")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[-1] == "up Space"), "and lets go")
 
     thread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
     asks = dict(hook_event_name="PermissionRequest", session_id=thread, tool_name="Bash")
@@ -583,14 +617,14 @@ def dictation_tests(app, started):
     before = hold("codex")
     time.sleep(0.3)
     check(done()[before:] == tap, "Codex: one tap starts dictation")
-    os.remove(held)
+    app.remove("held.txt")
     check(within(2, lambda: done()[before:] == tap * 2), "and another ends it when the key is let go")
 
     before = hold("terminal")
     time.sleep(0.5)
     said = done()[before:]
     check(len(said) > 1 and set(said) == {"down Space"}, "a terminal: Space is held, with a keyboard's repeats")
-    os.remove(held)
+    app.remove("held.txt")
     check(within(2, lambda: done()[-1] == "up Space"), "and let go")
     time.sleep(0.2)
     check(done()[before:].count("up Space") == 1 and done()[-1] == "up Space", "once, with no repeat after it")
@@ -599,35 +633,41 @@ def dictation_tests(app, started):
     time.sleep(0.3)
     check(done()[before:] == ["forward claude"], "no AI app in front: the chosen one is brought there first")
     app.write("front.txt", "claude")
-    check(within(1.5, lambda: done()[before:] == ["forward claude", "down RightCtrl"]), "and then dictated to")
+    time.sleep(0.5)
+    app.remove("held.txt")
+    time.sleep(0.2)
+    check(done()[before:] == ["forward claude"], "and is sent no key, as Claude would not hear it")
+
+    before = hold("terminal")
     app.write("front.txt", "codex")
     time.sleep(0.2)
-    os.remove(held)
-    check(within(2, lambda: done()[before + 2:] == ["up RightCtrl"]), "the release goes where the press went")
+    app.remove("held.txt")
+    check(within(2, lambda: done()[-1] == "up Space") and set(done()[before:]) == {"down Space", "up Space"},
+          "the release goes where the press went")
 
     before = hold("codex")
     app.write("front.txt", "")
-    os.remove(held)
+    app.remove("held.txt")
     time.sleep(0.6)
     check(done()[before:] == tap, "Codex left while the key is held: nothing is sent to another app")
     app.write("front.txt", "codex")
     check(within(2, lambda: done()[before:] == tap * 2), "and it is stopped once it is in front again")
 
     before = hold("")
-    os.remove(held)
+    app.remove("held.txt")
     time.sleep(0.3)
     app.write("front.txt", "claude")
     time.sleep(0.5)
     check(done()[before:] == ["forward claude"], "a key let go before the app is there dictates nothing")
 
-    before = hold("claude")
+    before = hold("codex")
     user32.SendMessageW(windows(process.pid, "Tapalight.Events")[0], WM_QUERYENDSESSION, 0, 0)
-    check(done()[before:] == ["down RightCtrl", "up RightCtrl"] and app.assigned() is False,
-          "sign-out gives the keys back before it returns, and lets go of the held one")
+    check(done()[before:] == tap * 2 and app.assigned() is False,
+          "sign-out gives the keys back before it returns, and ends dictation")
     press(process, MIDDLE)
     time.sleep(1.5)
-    check(len(done()) == before + 2 and app.assigned() is False, "and nothing is lent or done afterwards")
-    os.remove(held)
+    check(len(done()) == before + 4 and app.assigned() is False, "and nothing is lent or done afterwards")
+    app.remove("held.txt")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for dictation")
 
     # Its own first layer for each control: media keys, in the keypad's own order. Never the lent F19 to F24.
@@ -646,10 +686,103 @@ def dictation_tests(app, started):
     again = app.start()
     started.append(again)
     check(within(10, lambda: keys_window(again.pid)), "another copy starts")
-    check(within(5, lambda: press(again, MIDDLE) or len(done()) > before + 2), "and takes them over")
+    check(within(5, lambda: press(again, MIDDLE) or len(done()) > before + 4), "and takes them over")
     check(app.keys() == lent, "and still knows the user's own")
     check(app.run("--quit") == 0 and again.wait(10) == 0, "--quit ends it")
     check(app.assigned() is False and own(app.keys()), "and the user's own keys are back")
+
+
+def layer(modifiers, code=0):
+    """The first layer of a key that is a keyboard's, as App.sends() has it."""
+    return bytes([1, 0, 0, 0, modifiers, code, 0, 0]).hex().upper()
+
+
+def real_key_tests(app, started):
+    """The keypad sends the key by itself where one is held to dictate. What is written to it is in keypad.txt."""
+    real, neutral, own = layer(0x10), layer(0, 0x6F), "030000000C000000"
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-attention"}, "Middle": {"Action": "ai-dictate"},
+                                                  "Dictation": {"Where": "claude"}}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and app.sends(MIDDLE) == neutral),
+          "with no AI app in front the keypad sends its neutral key")
+    check("011000" in app.keys()["Lent"][MIDDLE], "what it will send is known on disk")
+    stamp = os.stat(os.path.join(app.data, "keys.json")).st_mtime_ns
+
+    def traffic():
+        return len(app.lines("keypad.txt"))
+
+    def go(front, wanted):
+        """Milliseconds from that app in front to its key on the keypad."""
+        began = time.perf_counter()
+        app.write("front.txt", front)
+        if not within(5, lambda: app.sends(MIDDLE) == wanted):
+            fail("the keypad does not send %s in %s" % (wanted, front or "any other app"))
+        return (time.perf_counter() - began) * 1000
+
+    time.sleep(0.5)
+    before = traffic()
+    slowest = max(max(go("claude", real), go("codex", neutral), go("terminal", layer(0, 0x2C)), go("", neutral))
+                  for _ in range(10))
+    check(slowest <= 150, "each change of apps is on the keypad within 150 ms (at most %.0f)" % slowest)
+    time.sleep(0.3)
+    said = app.lines("keypad.txt")[before:]
+    check(len(said) == 160 and not [line for line in said if line.split()[1] != str(MIDDLE)],
+          "with three reads and a write of that key alone")
+    check(os.stat(os.path.join(app.data, "keys.json")).st_mtime_ns == stamp, "and nothing written to disk")
+    before = traffic()
+    for front in ("codex", "", "codex", ""):
+        app.write("front.txt", front)
+        time.sleep(0.1)
+    check(traffic() == before, "a change that alters nothing leaves the keypad alone")
+
+    go("claude", real)
+    count = len(app.done())
+    for _ in range(3):
+        press(process, MIDDLE)
+    time.sleep(0.3)
+    check(len(app.done()) == count, "Tapalight sends nothing to Claude itself")
+    app.write("down.txt", "011000")
+    before = traffic()
+    app.write("front.txt", "")
+    time.sleep(0.5)
+    check(traffic() == before, "Alt+Tab while the key is held: it is left alone")
+    app.write("front.txt", "claude")
+    time.sleep(0.2)
+    app.write("front.txt", "")
+    time.sleep(0.2)
+    app.remove("down.txt")
+    check(within(0.5, lambda: app.sends(MIDDLE) == neutral), "until it is up")
+    check(len(app.done()) == count, "and nobody needs to let go of it")
+    go("claude", real)
+    app.write("down.txt", "011000")
+    waited = go("", neutral)
+    check(1500 < waited < 2700, "a key that seems to stay down holds it up for 2 s (%.0f ms)" % waited)
+    check(within(1, lambda: app.done()[count:] == ["let go 011000"]), "and is let go of once")
+
+    events = windows(process.pid, "Tapalight.Events")[0]
+    go("claude", real)
+    app.write("down.txt", "011000")
+    count = len(app.done())
+    user32.SendMessageW(events, WM_POWERBROADCAST, SUSPEND, 0)
+    check(app.sends(MIDDLE) == own and app.assigned() is False and app.done()[count:] == ["let go 011000"],
+          "suspend gives the user's own key back at once, and leaves none down")
+    user32.SendMessageW(events, WM_POWERBROADCAST, RESUME, 0)
+    check(within(5, lambda: app.sends(MIDDLE) == real), "resume lends the real key again")
+    app.write("down.txt", "011000")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.sends(MIDDLE) == own and app.assigned() is False,
+          "and so does --quit")
+    check(app.done()[count:] == ["let go 011000"] * 2, "with none left down")
+
+    app.remove("keypad.txt")
+    killed = app.start()
+    started.append(killed)
+    check(within(10, lambda: app.sends(MIDDLE) == real), "a copy started with Claude in front lends the real key")
+    killed.kill()
+    killed.wait(10)
+    check(app.assigned() is True and "011000" in app.keys()["Lent"][MIDDLE], "one that is killed leaves word of it")
+    check(app.run("--quit") == 0 and app.assigned() is False, "and --quit clears up after it")
 
 
 def upgrade_tests(app, started):
@@ -695,10 +828,12 @@ def upgrade_from_0_3_tests(app, started):
     check(app.done()[0] == "forward codex", "which is to open the same app")
     press(process, RIGHT)
     check(app.done()[-1] == "link claude://code/new", "and a new session is one of the same tool")
-    for front, keys in (("claude", "F9"), ("terminal", "Ctrl+Space")):
-        app.write("front.txt", front)
-        press(process, MIDDLE)
-        check(within(2, lambda: app.done()[-1] == "up " + keys), "dictation in %s keeps its shortcut" % front)
+    app.write("front.txt", "claude")
+    check(within(2, lambda: app.sends(MIDDLE) == layer(0, 0x42)), "dictation in Claude keeps its shortcut, F9")
+    app.write("front.txt", "terminal")
+    check(within(2, lambda: app.sends(MIDDLE) == layer(1, 0x2C)), "and in a terminal, Ctrl+Space")
+    press(process, MIDDLE)
+    check(within(2, lambda: app.done()[-1] == "up Ctrl+Space"), "a press just before that is Tapalight's to send")
     window.open()
     window.click(PULSE)
     check(within(5, lambda: "Apps" in config_of(app)["Keys"]["Dictation"]), "a change stores the settings anew")
@@ -1185,6 +1320,7 @@ def main(exe):
         os.mkdir(os.path.join(root, "keys"))
         os.mkdir(os.path.join(root, "page"))
         os.mkdir(os.path.join(root, "dictation"))
+        os.mkdir(os.path.join(root, "real"))
         os.mkdir(os.path.join(root, "upgrade"))
         os.mkdir(os.path.join(root, "upgrade3"))
         os.mkdir(os.path.join(root, "list"))
@@ -1195,6 +1331,7 @@ def main(exe):
             power_tests(App(exe, os.path.join(root, "power")), started)
             keys_tests(App(exe, os.path.join(root, "keys")), started)
             dictation_tests(App(exe, os.path.join(root, "dictation")), started)
+            real_key_tests(App(exe, os.path.join(root, "real")), started)
             upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
             upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
             page_tests(App(exe, os.path.join(root, "page")), started)

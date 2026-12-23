@@ -35,12 +35,13 @@ struct KeyPort : SimulatedPort {
         return copy;
     }
 
-    void writeKey(int key, const Record &record, const Record &original) override {
-        (void)writeKeyPacket(key, record, original);
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
+        (void)writeKeyPacket(key, record, original, lent);
         if (beforeWrite) beforeWrite(key);
         if (static_cast<int>(writes.size()) >= failAfterWrites) throw PortError("unplugged");
         writes.push_back(key);
-        if (key != deaf) SimulatedPort::writeKey(key, record, original);
+        if (key != deaf) SimulatedPort::writeKey(key, record, original, lent);
         if (warped >= 0) keys[key][warped] ^= static_cast<uint8_t>(writes.size());
     }
 };
@@ -49,7 +50,7 @@ const std::array<Record, kKeys> kOwn = SimulatedPort{}.keys;
 
 KeyWishes take(std::initializer_list<int> controls) {
     KeyWishes wishes;
-    for (int key : controls) wishes[key].take = true;
+    for (int key : controls) wishes[key].keys = {wishes[key].now = neutralKey(key)};
     return wishes;
 }
 
@@ -428,4 +429,267 @@ TEST(a_write_that_reads_back_as_something_else_stays_owed_at_every_try) {
         CHECK(port.keys == kOwn);
         CHECK(!keys.owed());
     }
+}
+
+// Keys of the keypad's own that are lent instead of a neutral one while some app is in front.
+
+namespace {
+
+constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10}, kSpace{kKeyboardMode, 0, 0x2C};
+
+// Dictation, as it is with that key wanted now.
+KeyWish dictates(int key, const KeypadKey &now, bool realOnly = false) {
+    return {{neutralKey(key), kRightCtrl, kSpace}, now, realOnly, {}};
+}
+
+struct Lender {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys keys{dir.path};
+    KeyWishes wishes{};
+
+    unsigned give(const KeypadKey &now, bool everything = true) {
+        wishes[kMiddle] = dictates(kMiddle, now, now == kRightCtrl);
+        return keys.apply(port, wishes, everything);
+    }
+    unsigned neutralNow(bool everything = true) { return give(neutralKey(kMiddle), everything); }
+    // As if someone had set the middle key so.
+    Record set(const Record &record) { return port.keys[kMiddle] = record; }
+};
+
+}  // namespace
+
+TEST(a_shortcut_is_lent_and_taken_back) {
+    Lender l;
+    CHECK(l.neutralNow() == 1u << kMiddle);
+    CHECK(l.keys.lent(kMiddle) == neutralKey(kMiddle));
+    CHECK(l.give(kRightCtrl) == 1u << kMiddle);  // still Tapalight's, to hear a press that came before
+    CHECK(l.port.keys[kMiddle] == lending(kRightCtrl, kOwn[kMiddle]));
+    CHECK(l.keys.lent(kMiddle) == kRightCtrl);
+    CHECK(l.keys.replaced() == std::vector{neutralKey(kMiddle)});
+    l.neutralNow();
+    CHECK(l.port.keys[kMiddle] == neutral(kMiddle, kOwn[kMiddle]));
+    CHECK(l.keys.replaced() == std::vector{kRightCtrl});
+    l.give(kRightCtrl);
+    CHECK(l.keys.apply(l.port, {}) == 0);
+    CHECK(l.port.keys == kOwn);
+    CHECK(!l.keys.owed() && !l.keys.lent(kMiddle));
+}
+
+TEST(a_change_of_apps_writes_nothing_to_disk) {
+    Lender l;
+    l.neutralNow();
+    fs::remove(l.dir.path / L"keys.json.tmp");
+    fs::create_directory(l.dir.path / L"keys.json.tmp");  // any further save fails
+    for (const KeypadKey &key : {kRightCtrl, kSpace, neutralKey(kMiddle), kRightCtrl}) {
+        l.give(key, false);
+        CHECK(sends(l.port.keys[kMiddle], key));
+    }
+}
+
+TEST(only_the_control_concerned_is_read_and_written_for_a_change_of_apps) {
+    Lender l;
+    l.wishes[kLeft] = take({kLeft})[kLeft];
+    l.neutralNow();
+    l.port.writes.clear();
+    l.port.unstable = kLeft;  // it would be seen if it were read
+    CHECK(l.give(kRightCtrl, false) == ((1u << kMiddle) | (1u << kLeft)));
+    CHECK(l.port.writes == std::vector{kMiddle});
+    l.port.unstable = kMiddle;
+    CHECK(l.give(kRightCtrl, false) == ((1u << kMiddle) | (1u << kLeft)));  // nothing to change
+    CHECK_THROWS(l.give(kRightCtrl), PortError);
+}
+
+TEST(every_key_that_may_be_lent_is_on_disk_before_the_first_write) {
+    Lender l;
+    int checked = 0;
+    l.port.beforeWrite = [&](int) {
+        checked++;
+        const std::string text = get(l.dir.path / L"keys.json");
+        for (const char *lent : {"\"011000\"", "\"01002C\""})
+            CHECK(text.find(lent) != std::string::npos);
+        CHECK(KeypadKeys(l.dir.path).owed());
+    };
+    l.give(kRightCtrl);
+    CHECK(checked == 1);
+}
+
+TEST(a_shortcut_left_by_a_crash_is_known_as_ours) {
+    for (const KeypadKey &left : {kRightCtrl, kSpace}) {
+        Lender l;
+        l.give(left);
+        KeypadKeys next(l.dir.path);
+        CHECK(next.apply(l.port, {}) == 0);
+        CHECK(l.port.keys == kOwn);
+        CHECK(!next.owed());
+        CHECK(next.replaced() == std::vector{left});  // which may still be down
+    }
+    Lender l;
+    l.give(kRightCtrl);
+    KeypadKeys next(l.dir.path);  // with another shortcut wanted by now
+    KeyWishes wishes{};
+    wishes[kMiddle] = {{neutralKey(kMiddle), kSpace}, kSpace, false, {}};
+    CHECK(next.apply(l.port, wishes) == 1u << kMiddle);
+    CHECK(sends(l.port.keys[kMiddle], kSpace));
+    KeypadKeys(l.dir.path).apply(l.port, {});
+    CHECK(l.port.keys == kOwn);
+}
+
+TEST(a_crash_in_the_middle_of_a_change_loses_nothing) {
+    Lender l;
+    l.neutralNow();
+    l.port.failAfterWrites = 1;
+    CHECK_THROWS(l.give(kRightCtrl), PortError);
+    l.port.failAfterWrites = INT_MAX;
+    for (const KeypadKey &there : {neutralKey(kMiddle), kRightCtrl}) {  // written or not, before the answer was lost
+        l.set(lending(there, kOwn[kMiddle]));
+        KeypadKeys(l.dir.path).apply(l.port, l.wishes);
+        CHECK(sends(l.port.keys[kMiddle], kRightCtrl));
+    }
+    KeypadKeys(l.dir.path).apply(l.port, {});
+    CHECK(l.port.keys == kOwn);
+}
+
+TEST(a_write_that_was_done_though_the_answer_was_lost_is_ours) {
+    Lender l;
+    l.neutralNow();
+    l.port.failAfterWrites = 1;
+    CHECK_THROWS(l.give(kRightCtrl, false), PortError);
+    l.port.failAfterWrites = INT_MAX;
+    l.set(lending(kRightCtrl, kOwn[kMiddle]));
+    l.neutralNow(false);
+    CHECK(sends(l.port.keys[kMiddle], neutralKey(kMiddle)));
+    CHECK(!l.keys.notice());
+}
+
+TEST(the_file_of_0_3_1_is_read) {
+    Lender l;
+    l.neutralNow();
+    const fs::path file = l.dir.path / L"keys.json";
+    std::string text = get(file);
+    const size_t lent = text.find(",\n  \"Lent\"");
+    REQUIRE(lent != std::string::npos);
+    const std::string old = text.substr(0, lent) + "\n}";  // all that 0.3.0 and 0.3.1 wrote, and all they look for
+    put(file, old);
+    KeypadKeys next(l.dir.path);
+    CHECK(next.apply(l.port, l.wishes) == 1u << kMiddle);
+    CHECK(get(file).find("Lent") != std::string::npos);  // before a shortcut is lent
+    put(file, old);
+    KeypadKeys(l.dir.path).apply(l.port, {});
+    CHECK(l.port.keys == kOwn);
+}
+
+TEST(a_list_of_lent_keys_that_is_no_such_list_is_damaged) {
+    Lender l;
+    l.neutralNow();
+    const fs::path file = l.dir.path / L"keys.json";
+    const std::string good = get(file);
+    for (const auto &[from, to] : {std::pair{"\"011000\"", "\"0110\""}, std::pair{"\"011000\"", "7"},
+                                   std::pair{"\"Lent\": [", "\"Lent\": [[],"}}) {
+        std::string bad = good;
+        const size_t at = bad.find(from);
+        REQUIRE(at != std::string::npos);
+        put(file, bad.replace(at, std::string_view(from).size(), to));
+        CHECK(!damage(*std::make_unique<KeypadKeys>(l.dir.path), l.port, {}).empty());
+    }
+}
+
+TEST(a_damaged_file_with_a_lent_shortcut_showing_writes_nothing) {
+    Lender l;
+    l.give(kRightCtrl);
+    put(l.dir.path / L"keys.json", "{broken");
+    l.port.writes.clear();
+    KeypadKeys next(l.dir.path);
+    CHECK(!damage(next, l.port, l.wishes).empty());
+    CHECK(!damage(next, l.port, {}).empty());
+    CHECK(l.port.writes.empty());
+}
+
+TEST(a_key_changed_by_someone_while_a_shortcut_is_lent_is_never_overwritten) {
+    const KeypadKey others[] = {{kMediaMode, 8}, {kKeyboardMode, 0x01, 0x04}, kSpace, neutralKey(kMiddle)};
+    for (const KeypadKey &other : others) {  // the last two are ones Tapalight lends as well
+        Lender l;
+        l.give(kRightCtrl);
+        const Record theirs = l.set(lending(other, kOwn[kMiddle]));
+        l.port.writes.clear();
+        l.give(kRightCtrl);
+        CHECK(l.keys.notice().has_value());
+        CHECK(!l.keys.lent(kMiddle));
+        l.neutralNow();
+        l.neutralNow(false);
+        l.give(kSpace, false);
+        CHECK(l.keys.apply(l.port, {}) == 0);
+        CHECK(l.port.keys[kMiddle] == theirs);
+        CHECK(l.port.writes.empty());
+        CHECK(!l.keys.owed());
+    }
+}
+
+TEST(a_lent_shortcut_in_a_record_changed_elsewhere_is_still_ours) {
+    Lender l;
+    l.give(kRightCtrl);
+    Record changed = l.port.keys[kMiddle];
+    changed[0x18] ^= 1;  // the second layer
+    l.set(changed);
+    l.give(kRightCtrl);
+    CHECK(!l.keys.notice());
+    l.neutralNow();
+    CHECK(l.keys.notice().has_value());
+    CHECK_THROWS(l.keys.apply(l.port, {}), PortError);
+    CHECK(l.keys.owed());
+    CHECK_THROWS(KeypadKeys(l.dir.path).apply(l.port, {}), PortError);
+    CHECK(l.port.keys[kMiddle] == changed);
+    l.port.keys = kOwn;  // replugged
+    KeypadKeys(l.dir.path).apply(l.port, {});
+    CHECK(!KeypadKeys(l.dir.path).owed());
+}
+
+TEST(a_control_that_is_Right_Ctrl_by_itself_is_left_so_where_that_is_wanted) {
+    Lender l;
+    const Record own = l.set(lending(kRightCtrl, kOwn[kMiddle]));
+    CHECK(l.give(kRightCtrl) == 1u << kMiddle);
+    CHECK(l.port.writes.empty());
+    CHECK(l.keys.lent(kMiddle) == kRightCtrl);
+    l.neutralNow(false);
+    CHECK(sends(l.port.keys[kMiddle], neutralKey(kMiddle)));
+    l.give(kRightCtrl, false);
+    CHECK(l.port.keys[kMiddle] == own);
+    CHECK(l.keys.owed());  // so that a change of apps writes nothing to disk
+    l.neutralNow();
+    l.keys.apply(l.port, {});
+    CHECK(l.port.keys[kMiddle] == own);
+    CHECK(!l.keys.owed());
+}
+
+TEST(a_neutral_key_set_by_the_user_gives_way_only_where_nothing_else_is_heard) {
+    Lender l;
+    const Record own = l.set(neutral(kMiddle, kOwn[kMiddle]));
+    l.neutralNow();
+    CHECK(l.give(kSpace) == 1u << kMiddle);  // Tapalight can send that by itself
+    CHECK(l.port.writes.empty());
+    CHECK(l.keys.lent(kMiddle) == neutralKey(kMiddle));
+    l.give(kRightCtrl);
+    CHECK(sends(l.port.keys[kMiddle], kRightCtrl));
+    l.neutralNow();
+    CHECK(l.port.keys[kMiddle] == own);
+}
+
+TEST(two_controls_are_lent_the_same_shortcut) {
+    Lender l;
+    l.wishes[kLeft] = dictates(kLeft, kRightCtrl, true);
+    CHECK(l.give(kRightCtrl) == ((1u << kLeft) | (1u << kMiddle)));
+    CHECK(sends(l.port.keys[kLeft], kRightCtrl) && sends(l.port.keys[kMiddle], kRightCtrl));
+    l.keys.apply(l.port, {});
+    CHECK(l.port.keys == kOwn);
+}
+
+TEST(a_replug_is_seen_by_the_key_that_was_lent) {
+    Lender l;
+    l.give(kRightCtrl);
+    l.port.keys = kOwn;
+    l.give(kRightCtrl);
+    CHECK(sends(l.port.keys[kMiddle], kRightCtrl));
+    CHECK(l.keys.replaced() == std::vector{kRightCtrl});  // Windows may not have been told that it is up
+    l.give(kRightCtrl);
+    CHECK(l.keys.replaced().empty());
 }

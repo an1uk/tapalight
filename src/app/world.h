@@ -2,12 +2,24 @@
 // hotkeys() are all that sends keys, opens things or takes hotkeys, and the tests are built without it.
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include "app/engine.h"
 #include "app/hands.h"
 
 namespace tl {
+
+// What is in front, the keyboard layouts and which keys are down.
+std::shared_ptr<Desk> realDesk();
+// The same as files in that folder say: front.txt as below, a layout.txt that says "french" if the layout is, and in
+// down.txt the keys shown as down, as in keys.json. One that is let go of is a line in actions.txt.
+std::shared_ptr<Desk> simulatedDesk(std::filesystem::path folder);
+// Calls changed() whenever another app may have come to the front, until what it returns is gone. The thread that asks
+// has to have a message loop, and hears it there.
+std::shared_ptr<void> watchFront(std::function<void()> changed);
+// The same whenever a file in that folder changes, on some other thread.
+std::shared_ptr<void> watchSimulatedFront(const std::filesystem::path &folder, std::function<void()> changed);
 
 // The engine is not kept alive: once it is gone, there are no sessions and nothing to pause.
 std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine);

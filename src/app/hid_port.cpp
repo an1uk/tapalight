@@ -96,8 +96,9 @@ public:
         return toRecord(request(readKeyPacket(key)), "Key " + std::to_string(key));
     }
 
-    void writeKey(int key, const Record &record, const Record &original) override {
-        request(writeKeyPacket(key, record, original));
+    void writeKey(int key, const Record &record, const Record &original,
+                  const std::optional<KeypadKey> &lent) override {
+        request(writeKeyPacket(key, record, original, lent));
     }
 
 private:

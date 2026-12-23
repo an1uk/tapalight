@@ -1,6 +1,7 @@
 // Shortcuts: their text form, and what is refused.
 #include <windows.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -92,4 +93,68 @@ TEST(ChordRecorder_takes_a_modifier_alone_once_it_is_let_go) {
     r.reset();  // the focus has gone, and the release with it
     CHECK(!r.unfinished());
     CHECK(chordText(r.down('A')) == "A");
+}
+
+// As one key of the keypad's.
+
+namespace {
+
+std::optional<KeypadKey> onKeypad(std::string_view text, bool french = false) {
+    return keypadKey(parseChord(text).value_or(tl::Chord{}),
+                     [=](uint16_t key) { return simulatedScanCode(french, key); });
+}
+
+KeypadKey keyboard(uint8_t modifiers, uint8_t code = 0) { return {kKeyboardMode, modifiers, code}; }
+
+}  // namespace
+
+TEST(A_shortcut_becomes_modifiers_and_one_key) {
+    CHECK(onKeypad("RightCtrl") == keyboard(0x10));
+    CHECK(onKeypad("Ctrl") == keyboard(0x01) && onKeypad("LeftCtrl") == keyboard(0x01));
+    CHECK(onKeypad("Ctrl+Shift+Alt+Win+A") == keyboard(0x0F, 0x04));
+    CHECK(onKeypad("RightCtrl+RightShift+RightAlt+RightWin") == keyboard(0xF0));
+    CHECK(onKeypad("Space") == keyboard(0, 0x2C) && onKeypad("Ctrl+Tab") == keyboard(1, 0x2B));
+    CHECK(onKeypad("Enter") == keyboard(0, 0x28) && onKeypad("Esc") == keyboard(0, 0x29));
+    CHECK(onKeypad("F1") == keyboard(0, 0x3A) && onKeypad("F12") == keyboard(0, 0x45));
+    CHECK(onKeypad("1") == keyboard(0, 0x1E) && onKeypad("0") == keyboard(0, 0x27));
+    CHECK(onKeypad("Num1") == keyboard(0, 0x59) && onKeypad("Num0") == keyboard(0, 0x62));
+    CHECK(onKeypad("Left") == keyboard(0, 0x50) && onKeypad("PrintScreen") == keyboard(0, 0x46));
+    CHECK(onKeypad("Win+Shift+S") == keyboard(0x0A, 0x16));
+}
+
+TEST(A_shortcut_the_keypad_cannot_send_is_none_of_its_keys) {
+    for (const char *text : {"", "A+B", "Ctrl+A+B", "Space+Tab", "F13", "F18", "Ctrl+F13", "Oem8"})
+        CHECK(!onKeypad(text));
+    CHECK(!keypadKey({{VK_F19}}, [](uint16_t) { return uint16_t{0}; }));
+    CHECK(!keypadKey({{'A'}}, [](uint16_t) { return uint16_t{0}; }));       // not in that layout
+    CHECK(!keypadKey({{'A'}}, [](uint16_t) { return uint16_t{0xE01D}; }));  // nowhere the keypad can press
+    CHECK(keypadKey({{VK_SPACE}}, [](uint16_t) { return uint16_t{0}; }));   // which is where it is in all of them
+}
+
+TEST(A_letter_is_where_the_layout_has_it) {
+    CHECK(onKeypad("Ctrl+A") == keyboard(1, 0x04) && onKeypad("Ctrl+A", true) == keyboard(1, 0x14));
+    CHECK(onKeypad("Ctrl+Z") == keyboard(1, 0x1D) && onKeypad("Ctrl+Z", true) == keyboard(1, 0x1A));
+    CHECK(onKeypad("M") == keyboard(0, 0x10) && onKeypad("M", true) == keyboard(0, 0x33));
+    CHECK(onKeypad("Ctrl+C") == onKeypad("Ctrl+C", true));
+}
+
+TEST(What_Windows_makes_of_a_key_of_the_keypads) {
+    int found = 0;
+    for (const bool french : {false, true}) {
+        const auto keyAt = [=](uint16_t scanCode) {
+            uint16_t key = 0x7F;
+            while (key && simulatedScanCode(french, key) != scanCode) key--;
+            return key;
+        };
+        for (uint16_t code = 1; code < 0x100; code++) {
+            const auto key = keypadKey({{code}}, [=](uint16_t of) { return simulatedScanCode(french, of); });
+            if (!key || key->mode != kKeyboardMode || !key->code) continue;
+            found++;
+            CHECK(virtualKeys(*key, keyAt) == std::vector{code});
+        }
+        CHECK(virtualKeys(keyboard(0x11, 0x2C), keyAt) ==
+              std::vector<uint16_t>{VK_LCONTROL, VK_RCONTROL, VK_SPACE});
+        CHECK(virtualKeys(neutralKey(1), keyAt) == std::vector<uint16_t>{VK_F20});
+    }
+    CHECK(found > 150);
 }

@@ -53,10 +53,10 @@ std::optional<SessionInfo> mostPressing(const std::vector<SessionInfo> &sessions
 }
 
 // Whose dictation key a terminal is to get: the tool heard from last, of those that have one.
-const Tool *toolInTerminal(World &world) {
+const Tool *toolInTerminal(const std::vector<SessionInfo> &sessions) {
     const Tool *best = nullptr;
     double seen = 0;
-    for (const SessionInfo &session : world.sessions()) {
+    for (const SessionInfo &session : sessions) {
         const Tool *tool = findTool(session.tool);
         if (!tool || !tool->terminalDictation || (best && session.seen <= seen)) continue;
         best = tool;
@@ -69,13 +69,41 @@ const Tool *toolInTerminal(World &world) {
 }
 
 // The tool whose shortcut dictates there, or nullptr.
-const Tool *listener(World &world, const Front &place) {
-    if (place.terminal) return toolInTerminal(world);
+const Tool *listener(const std::vector<SessionInfo> &sessions, const Front &place) {
+    if (place.terminal) return toolInTerminal(sessions);
     // Its tool may have another program too, which is in front now and where nothing listens.
     const bool listens = place.program.empty() || std::ranges::any_of(allTools(), [&](const Tool *tool) {
         return ownDictation(*tool, false) && runsAs(*tool, place.program);
     });
     return place.tool && listens ? dictationOwner(*place.tool) : nullptr;
+}
+
+// The shortcut that dictates to that tool, if it can be used. Never Enter: it would send the message, or approve
+// something unread.
+std::optional<Chord> dictationKey(const Dictation &dictation, const Tool *tool, bool inTerminal) {
+    auto chord = parseChord(tool ? shortcutOf(dictation, *tool, inTerminal) : "");
+    if (chord && std::ranges::find(chord->keys, VK_RETURN) != chord->keys.end()) chord.reset();
+    return chord;
+}
+
+bool isHeld(const Tool &tool, bool inTerminal) { return inTerminal || tool.app->listening == Listening::Held; }
+
+// Whether what listens there would ignore a key that Tapalight sends.
+bool hearsRealKeysOnly(const Tool *listener, const Front &place) {
+    return listener && !place.terminal && listener->app->realKeyOnly;
+}
+
+// The keypad sends a key that is held. Where a tap starts dictation and another ends it, only Tapalight can.
+Sent sentToDictate(const Dictation &dictation, const Scene &scene) {
+    Sent sent;
+    for (const Tool *tool : allTools())
+        for (const bool inTerminal : {false, true})
+            if (ownDictation(*tool, inTerminal) && isHeld(*tool, inTerminal))
+                if (const auto chord = dictationKey(dictation, tool, inTerminal)) sent.all.push_back(*chord);
+    const Tool *tool = listener(scene.sessions, scene.front);
+    if (tool && isHeld(*tool, scene.front.terminal)) sent.now = dictationKey(dictation, tool, scene.front.terminal);
+    sent.realOnly = hearsRealKeysOnly(tool, scene.front);
+    return sent;
 }
 
 void attention(const Call &call) {
@@ -128,7 +156,7 @@ constexpr Action kActions[] = {
     {.id = "ai-attention", .name = L"Go to the session that needs you", .group = kGroup, .kind = Kind::Key,
      .press = attention},
     {.id = "ai-dictate", .name = L"Dictate (hold to talk)", .group = kGroup, .kind = Kind::Key,
-     .detail = Detail::Dictation, .press = startDictating, .release = stopDictating},
+     .detail = Detail::Dictation, .press = startDictating, .release = stopDictating, .sent = sentToDictate},
     {.id = "ai-stop", .name = L"Stop", .group = kGroup, .kind = Kind::Key, .press = stop},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
@@ -160,9 +188,10 @@ void Dictating::press(World &world, const Dictation &dictation, double now) {
     dictation_ = dictation;
     pressed_ = repeated_ = now;
     place_ = world.front();
-    if (listener(world, place_)) return begin(world);
+    if (listener(world.sessions(), place_)) return begin(world);
     place_ = go(world);
-    if (place_) stage_ = Stage::Waiting;
+    if (hearsRealKeysOnly(listener({}, place_), place_)) last_ = place_;  // the next press is the keypad's own
+    else if (place_) stage_ = Stage::Waiting;
     waiting_.reset();  // from the first tick, as opening the app may have taken a while
 }
 
@@ -228,14 +257,13 @@ void Dictating::tick(World &world, double now) {
 
 void Dictating::begin(World &world) {
     stage_ = Stage::Idle;
-    const Tool *tool = listener(world, place_);
-    const auto chord = parseChord(tool ? shortcutOf(dictation_, *tool, place_.terminal) : "");
-    // Never Enter: it would send the message, or approve something unread.
-    if (!chord || std::ranges::find(chord->keys, VK_RETURN) != chord->keys.end()) return;
+    const Tool *tool = listener(world.sessions(), place_);
+    const auto chord = dictationKey(dictation_, tool, place_.terminal);
+    if (!chord || hearsRealKeysOnly(tool, place_)) return;
     chord_ = *chord;
     last_ = place_;
     stage_ = Stage::Talking;
-    tapped_ = !place_.terminal && tool->app->listening == Listening::Tapped;
+    tapped_ = !isHeld(*tool, place_.terminal);
     if (!tapped_) return world.down(chord_);
     process_ = world.frontProcess();
     const auto owed = stopFor(place_);

@@ -1,6 +1,7 @@
 // What each action does, told by a World that only records.
 #include <windows.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <utility>
@@ -208,27 +209,28 @@ TEST(What_could_not_be_opened_is_a_problem_that_names_nothing) {
 }
 
 TEST(What_each_control_asks_of_the_keypad) {
-    CHECK(wishesFor({})[0].take == false);
+    CHECK(wishesFor({})[0].keys.empty());
     Keys keys = suggestedKeys();
     const auto at = [](const KeyWishes &all, Control c) { return all[static_cast<int>(c)]; };
     KeyWishes wishes = wishesFor(keys);
+    const auto takes = [&](Control c) { return !at(wishes, c).keys.empty(); };
     for (const Control c : {Control::Left, Control::Middle, Control::Right})
-        CHECK(at(wishes, c).take && !at(wishes, c).media);
-    CHECK(at(wishes, Control::Press).take && at(wishes, Control::Press).media == 8);
-    CHECK(at(wishes, Control::TurnLeft).take && at(wishes, Control::TurnLeft).media == 11);
-    CHECK(at(wishes, Control::TurnRight).take && at(wishes, Control::TurnRight).media == 10);
+        CHECK(takes(c) && !at(wishes, c).media);
+    CHECK(takes(Control::Press) && at(wishes, Control::Press).media == 8);
+    CHECK(takes(Control::TurnLeft) && at(wishes, Control::TurnLeft).media == 11);
+    CHECK(takes(Control::TurnRight) && at(wishes, Control::TurnRight).media == 10);
     keys.left.action = "from-a-later-version";
     keys.middle.action = "none";
     keys.right.action = "volume";  // the dial's
     keys.press.action = "own";
     keys.turn.action = "scroll";
     wishes = wishesFor(keys);
-    CHECK(!at(wishes, Control::Left).take);
-    CHECK(at(wishes, Control::Middle).take);
-    CHECK(!at(wishes, Control::Right).take);
-    CHECK(!at(wishes, Control::Press).take);
-    CHECK(at(wishes, Control::TurnLeft).take && !at(wishes, Control::TurnLeft).media);
-    CHECK(at(wishes, Control::TurnRight).take);
+    CHECK(!takes(Control::Left));
+    CHECK(takes(Control::Middle));
+    CHECK(!takes(Control::Right));
+    CHECK(!takes(Control::Press));
+    CHECK(takes(Control::TurnLeft) && !at(wishes, Control::TurnLeft).media);
+    CHECK(takes(Control::TurnRight));
 }
 
 TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
@@ -346,6 +348,7 @@ TEST(The_dial_steps_through_the_sessions) {
 // Dictation.
 
 TEST(Dictation_holds_the_key_in_Claude_and_in_a_terminal) {
+    const ClaudeHearsPrograms with;
     for (const auto &[app, keys] : {std::pair{at::claude, "RightCtrl"}, std::pair{at::terminal, "Space"}}) {
         Rig r;
         r.world.inFront = app;
@@ -365,6 +368,7 @@ TEST(Dictation_holds_the_key_in_Claude_and_in_a_terminal) {
 
 // Claude Code knows a held key only by its repeats, which Windows does not make for a key sent by a program.
 TEST(Dictation_repeats_the_key_in_a_terminal_as_a_keyboard_does) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.world.inFront = at::terminal;
     r.press("ai-dictate", 10);
@@ -401,6 +405,7 @@ TEST(Dictation_taps_twice_in_Codex) {
 }
 
 TEST(The_release_goes_the_way_the_press_went) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.world.inFront = at::claude;
     r.press("ai-dictate");
@@ -427,6 +432,7 @@ TEST(The_release_goes_the_way_the_press_went) {
 }
 
 TEST(Codex_still_listening_is_told_to_stop_once_and_only_when_safe) {
+    const ClaudeHearsPrograms with;
     Rig r;
     const auto leave = [&](double now) {
         r.world.inFront = at::codex;
@@ -491,6 +497,7 @@ TEST(Codex_still_listening_is_told_to_stop_once_and_only_when_safe) {
 }
 
 TEST(A_release_that_Windows_did_not_take_is_tried_again) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.world.inFront = at::claude;
     r.press("ai-dictate", 1);
@@ -513,6 +520,7 @@ TEST(A_release_that_Windows_did_not_take_is_tried_again) {
 }
 
 TEST(The_time_it_takes_to_open_the_app_is_not_part_of_the_wait) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.dictation.where = "claude";
     r.press("ai-dictate", 10);
@@ -523,6 +531,7 @@ TEST(The_time_it_takes_to_open_the_app_is_not_part_of_the_wait) {
 }
 
 TEST(Dictation_goes_to_the_chosen_app_first) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.dictation.where = "claude";
     r.press("ai-dictate", 10);
@@ -547,6 +556,7 @@ TEST(Dictation_goes_to_the_chosen_app_first) {
 }
 
 TEST(Dictation_does_not_begin_once_the_key_is_let_go) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.dictation.where = "claude";
     r.press("ai-dictate", 10);
@@ -559,6 +569,7 @@ TEST(Dictation_does_not_begin_once_the_key_is_let_go) {
 }
 
 TEST(Dictation_waits_two_seconds_for_the_app) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.dictation.where = "claude";
     r.press("ai-dictate", 10);
@@ -599,6 +610,7 @@ TEST(Dictation_goes_to_the_session_that_needs_the_user) {
 }
 
 TEST(Dictation_goes_to_the_app_used_last) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.dictation.where = "last";
     r.world.all = {{"claude", "c", Status::Attention, 1}, {"codex", "x", Status::Running, 9}};
@@ -628,6 +640,7 @@ TEST(Dictation_goes_to_the_app_used_last) {
 }
 
 TEST(Dictation_ends_by_itself_after_five_minutes) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.world.inFront = at::claude;
     r.press("ai-dictate", 10);
@@ -648,6 +661,7 @@ TEST(Dictation_ends_by_itself_after_five_minutes) {
 }
 
 TEST(A_second_press_lets_go_of_the_first) {
+    const ClaudeHearsPrograms with;
     Rig r;
     r.world.inFront = at::claude;
     r.press("ai-dictate", 1);
@@ -670,7 +684,7 @@ TEST(Dictation_never_sends_Enter_or_a_shortcut_it_cannot_read) {
     }
 }
 
-// Other tools than the two there are.
+// What the keypad itself is to send.
 
 namespace {
 
@@ -679,6 +693,111 @@ constexpr std::wstring_view kPlainPrograms[] = {L"plain.exe"}, kShared[] = {L"sh
                             kOwnAndShared[] = {L"own.exe", L"shared.exe"};
 
 }  // namespace
+
+namespace {
+
+constexpr KeypadKey kRightCtrl{kKeyboardMode, 0x10}, kSpace{kKeyboardMode, 0, 0x2C};
+
+Scene scene(const Place &front, std::vector<SessionInfo> sessions = {}, bool french = false) {
+    const auto layout = [](bool other) { return [other](uint16_t key) { return simulatedScanCode(other, key); }; };
+    return {front, std::move(sessions), {layout(french), layout(!french)}};
+}
+
+// What the middle key is to be lent for dictation.
+KeyWish dictation(const Scene &where, const Dictation &settings = {}) {
+    Keys keys;
+    keys.middle.action = "ai-dictate";
+    keys.dictation = settings;
+    return wishesFor(keys, where)[static_cast<int>(Control::Middle)];
+}
+
+bool offers(const KeyWish &wish, const KeypadKey &key) { return std::ranges::find(wish.keys, key) != wish.keys.end(); }
+
+constexpr KeypadKey kNeutral = {kKeyboardMode, 0, 0x6F};  // F20, the middle key's
+
+}  // namespace
+
+TEST(The_keypad_sends_the_key_where_one_is_held_to_dictate) {
+    CHECK(kNeutral == neutralKey(static_cast<int>(Control::Middle)));
+    CHECK(dictation(scene(at::claude)).now == kRightCtrl && dictation(scene(at::claude)).realOnly);
+    CHECK(dictation(scene(at::terminal)).now == kSpace && !dictation(scene(at::terminal)).realOnly);
+    for (const Place &other : {at::none, at::codex}) {  // Codex needs a tap at each end
+        CHECK(dictation(scene(other)).now == kNeutral);
+        CHECK(!dictation(scene(other)).realOnly);
+    }
+}
+
+TEST(What_dictation_may_be_lent_does_not_depend_on_the_app_or_the_layout) {
+    const Dictation settings{{{"claude", "Ctrl+A"}}, {}, "attention"};
+    const KeyWish wish = dictation(scene(at::none), settings);
+    CHECK(wish.keys.size() == 4);
+    const KeypadKey english{kKeyboardMode, 1, 0x04}, french{kKeyboardMode, 1, 0x14};
+    for (const KeypadKey &key : {kNeutral, kSpace, english, french}) CHECK(offers(wish, key));
+    for (const Place &front : {at::claude, at::codex, at::terminal})
+        for (const bool other : {false, true}) {
+            const KeyWish there = dictation(scene(front, {}, other), settings);
+            CHECK(there.keys.size() == 4 && offers(there, there.now));
+            for (const KeypadKey &key : wish.keys) CHECK(offers(there, key));
+        }
+    CHECK(dictation(scene(at::claude, {}, true), settings).now == french);
+}
+
+TEST(The_keypad_is_never_to_send_Enter_or_what_it_cannot_for_dictation) {
+    for (const char *bad : {"Enter", "Ctrl+Enter", "", "nonsense", "Ctrl+A+B", "F13"}) {
+        const Dictation settings{{{"claude", bad}}, {{"claude", bad}}, "attention"};
+        for (const Place &front : {at::claude, at::terminal}) {
+            const KeyWish wish = dictation(scene(front), settings);
+            CHECK(wish.now == kNeutral && wish.keys == std::vector{kNeutral});
+            CHECK(wish.realOnly == (front.name == "claude"));
+        }
+    }
+}
+
+TEST(A_terminal_has_the_keypad_send_the_key_of_the_tool_heard_from_last) {
+    const Tool first = toolWith(kFirst, nullptr, "F8"), second = toolWith(kSecond, nullptr, "F9");
+    const OtherTools with({&first, &second});
+    const KeypadKey f8{kKeyboardMode, 0, 0x41}, f9{kKeyboardMode, 0, 0x42};
+    CHECK(dictation(scene(at::terminal)).now == f8);
+    const KeyWish wish = dictation(scene(at::terminal, {{"second", "x", Status::Running, 5}}));
+    CHECK(wish.now == f9 && offers(wish, f8));
+}
+
+TEST(An_app_that_hears_only_a_real_key_is_sent_none) {
+    Rig r;
+    r.world.inFront = at::claude;  // the press came just before the keypad was given the real one
+    r.press("ai-dictate", 1);
+    CHECK(!r.memory.dictating.active());
+    r.tick(2);
+    r.release("ai-dictate", 3);
+    CHECK(r.world.take().empty() && !r.memory.dictating.owes());
+
+    r.world.inFront = at::none;  // the first press goes there, and the next one is the keypad's
+    r.dictation.where = "claude";
+    r.press("ai-dictate", 10);
+    CHECK(r.world.take() == Log{"forward claude"});
+    CHECK(!r.memory.dictating.active());
+    r.world.inFront = at::claude;
+    r.tick(10.1);
+    r.release("ai-dictate", 11);
+    CHECK(r.world.take().empty());
+
+    r.world.inFront = at::none;  // it is the one used last
+    r.dictation.where = "last";
+    r.press("ai-dictate", 20);
+    CHECK(r.world.take() == Log{"forward claude"});
+}
+
+TEST(A_terminal_that_is_gone_to_first_is_dictated_to_with_the_same_press) {
+    Rig r;
+    r.world.open = {"terminal"};
+    r.world.all = {{"claude", "c", Status::Done, 9}};
+    r.press("ai-dictate", 10);
+    r.world.inFront = at::terminal;
+    r.tick(10.1);
+    CHECK(r.world.take() == Log{"forward claude", "forward terminal", "down Space"});
+}
+
+// Other tools than the two there are.
 
 TEST(A_tool_with_nothing_optional_is_left_alone) {
     const Tool bare = toolWith(kBare);

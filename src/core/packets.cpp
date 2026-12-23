@@ -1,6 +1,7 @@
 #include "core/packets.h"
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -8,7 +9,10 @@ namespace tl {
 namespace {
 
 constexpr uint8_t kReportId = 0x21, kEcho = 0x92, kInfo = 0x00, kKey = 0x10, kLight = 0x11;
-constexpr uint8_t kKeyboard = 0x01, kF19 = 0x6E;  // a key layer's mode, and a USB key code
+constexpr uint8_t kF19 = 0x6E;                            // USB key codes
+constexpr uint8_t kFirstCode = 0x04, kLastCode = 0x65;    // from A to Menu; F13 comes some way after
+constexpr uint8_t kRo = 0x87, kYen = 0x89;                // of Japanese and Brazilian keyboards
+constexpr uint8_t kMediaKeys[] = {8, 10, 11, 12, 14, 15};  // those seen in the owner's own assignments
 
 unsigned word(const Packet &p, int at) { return p[at] | (p[at + 1] << 8); }
 
@@ -51,6 +55,13 @@ bool writable(const Record &record, const Record &original) {
     return record == expected;
 }
 
+bool known(const KeypadKey &key) {
+    if (key.mode == kMediaMode) return !key.code && std::ranges::find(kMediaKeys, key.value) != std::end(kMediaKeys);
+    if (key.mode != kKeyboardMode) return false;
+    return key.code ? (key.code >= kFirstCode && key.code <= kLastCode) || key.code == kRo || key.code == kYen
+                    : key.value != 0;
+}
+
 }  // namespace
 
 Packet readInfoPacket() { return build(kInfo, 0, nullptr); }
@@ -64,19 +75,29 @@ Packet writeLedPacket(int led, const Record &record, const Record &original) {
 
 Packet readKeyPacket(int key) { return build(kKey, checkKey(key), nullptr); }
 
-Packet writeKeyPacket(int key, const Record &record, const Record &original) {
-    if (record != original && record != neutral(key, original))
+Packet writeKeyPacket(int key, const Record &record, const Record &original, const std::optional<KeypadKey> &lent) {
+    if (record != original && record != neutral(key, original) &&
+        !(lent && known(*lent) && record == lending(*lent, original)))
         throw std::invalid_argument("refusing to write an unknown record");
     return build(kKey, checkKey(key), &record);
 }
 
-Record neutral(int key, const Record &original) {
+KeypadKey neutralKey(int key) { return {kKeyboardMode, 0, static_cast<uint8_t>(kF19 + checkKey(key))}; }
+
+Record lending(const KeypadKey &lent, const Record &original) {
     Record record = original;
-    record[0x10] = kKeyboard;
-    record[0x14] = 0;  // no modifiers
-    record[0x15] = static_cast<uint8_t>(kF19 + checkKey(key));
+    record[0x10] = lent.mode;
+    record[0x14] = lent.value;
+    record[0x15] = lent.code;
     record[0x16] = record[0x17] = 0;
     return record;
+}
+
+Record neutral(int key, const Record &original) { return lending(neutralKey(key), original); }
+
+bool sends(const Record &record, const KeypadKey &key) {
+    if (record[0x10] != key.mode || record[0x14] != key.value) return false;
+    return key.mode == kMediaMode || (record[0x15] == key.code && !record[0x16] && !record[0x17]);
 }
 
 std::optional<std::pair<int, std::vector<uint8_t>>> parseReply(const Packet &reply, uint8_t command, int index) {

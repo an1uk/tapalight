@@ -18,6 +18,19 @@ struct OtherTools {
     ~OtherTools() { allTools = before; }
 };
 
+// Claude as if it heard the keys that programs send, as other apps that listen while a key is held may.
+struct ClaudeHearsPrograms {
+    AiApp app = *findTool("claude")->app;
+    Tool tool = *findTool("claude");
+    OtherTools with{[this] {
+        std::vector<const Tool *> list;
+        for (const Tool *each : allTools()) list.push_back(each->app == tool.app ? &tool : each);
+        app.realKeyOnly = false;
+        tool.app = &app;
+        return list;
+    }()};
+};
+
 // A tool with no more than its hooks need, and what else it is given.
 inline Tool toolWith(const HookTool &hook, const AiApp *app = nullptr, const char *terminalDictation = nullptr) {
     return {.hook = &hook, .name = L"Other", .storageKey = hook.id, .variable = L"", .folder = L"", .file = L"",
