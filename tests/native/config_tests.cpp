@@ -36,8 +36,8 @@ TEST(round_trip) {
     saveConfig(dir.path, Config{});
     const std::string text = get(dir.path / L"config.json");
     CHECK(text.find("\"ClearMinutes\": 2,") != std::string::npos);
-    CHECK(text.find("\"Running\": {\n      \"Colour\": \"0000FF\",\n      \"Pulse\": false\n    }") != std::string::npos);
-    CHECK(text.find("\"Attention\": {\n      \"Colour\": \"FF8000\",\n      \"Pulse\": true\n    }") != std::string::npos);
+    CHECK(text.find("\"Running\": {\n      \"Colour\": \"0000FF\",\n      \"Pulse\": false,\n      \"Style\": \"Solid\"\n    }") != std::string::npos);
+    CHECK(text.find("\"Attention\": {\n      \"Colour\": \"FF8000\",\n      \"Pulse\": true,\n      \"Style\": \"Pulse\"\n    }") != std::string::npos);
     CHECK(text.find("\"Done\"") < text.find("\"Failed\""));
 }
 

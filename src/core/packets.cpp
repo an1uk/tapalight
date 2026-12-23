@@ -52,6 +52,9 @@ bool writable(const Record &record, const Record &original) {
     if ((mode != 0x00 && mode != 0x02) || record[0x11] != 0) return false;
     Record expected = original;
     for (int i : {0x10, 0x11, 0x14, 0x15, 0x16}) expected[i] = record[i];
+    // A pulse may also have the two timings of a sweep, and no others (see looks.h, which this file does not use).
+    const bool sweeping = mode == 0x02 && record[0x12] == 5 && (record[0x13] == 100 || record[0x13] == 255);
+    if (sweeping) expected[0x12] = record[0x12], expected[0x13] = record[0x13];
     return record == expected;
 }
 

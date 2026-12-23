@@ -15,8 +15,12 @@ std::optional<Look> Looks::of(Status status) const {
 
 Record paint(const Record &original, Look look) {
     Record record = original;
-    record[0x10] = look.mode;
+    record[0x10] = look.sweep ? kPulseMode : look.mode;
     record[0x11] = 0;
+    if (look.sweep) {
+        record[0x12] = kSweepBright;
+        record[0x13] = look.sweep == kSweepBack ? kSweepBackDark : kSweepDark;
+    }
     record[0x14] = look.r;
     record[0x15] = look.g;
     record[0x16] = look.b;

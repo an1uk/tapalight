@@ -28,7 +28,7 @@ Packet readInfoPacket();
 // The LED functions throw std::invalid_argument for an LED that does not exist.
 Packet readLedPacket(int led);
 // Also throws it unless record is original itself, or original with only the first slot's mode
-// (static or breathing) and colour changed.
+// (static or breathing) and colour changed, and for breathing the two timings of a sweep.
 Packet writeLedPacket(int led, const Record &record, const Record &original);
 
 // The key functions throw std::invalid_argument for a control that does not exist.
