@@ -21,7 +21,8 @@ Hold and double-press actions, layouts for each app in front, the keypad's own l
 ## Anti-goals
 - Saving to the keypad, or changing any assignment before the user chooses an action.
 - An action that approves something the user has not read. There is no "approve" action, and dictation never
-  presses Enter.
+  presses Enter. (Replaced on 2026-12-23 at the owner's wish: 0.6.0 has an "Accept" that sends Enter to an AI app
+  or a terminal only. See `2026-12-23-tapalight-keypad-page-design.md`. Dictation still never presses Enter.)
 - A modifier or key left held down. Logging what is typed, dictated or opened.
 
 ## What the keypad does (read on 2026-12-22, model 0x58, firmware 0x0903)
