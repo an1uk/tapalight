@@ -34,12 +34,20 @@ def check(holds, what):
 
 
 def within(seconds, holds):
+    """Whether it comes to hold in that time. A file that is not written yet has none of its entries, so a
+    missing one counts as not yet."""
+    def held():
+        try:
+            return holds()
+        except (KeyError, IndexError):
+            return False
+
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if holds():
+        if held():
             return True
         time.sleep(0.02)
-    return holds()
+    return held()
 
 
 def pipes():
@@ -57,9 +65,36 @@ kernel32.ReadFile.argtypes = kernel32.WriteFile.argtypes = [
 kernel32.FlushFileBuffers.argtypes = kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
+class SecurityAttributes(ctypes.Structure):
+    _fields_ = [("length", wintypes.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wintypes.BOOL)]
+
+
+def owned_by_user():
+    """Security for a pipe that this user owns, as the app's own pipe is. Left alone, what an administrator
+    makes belongs to the Administrators group, and the app rightly takes such a pipe for someone else's."""
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.DWORD)]
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    token, size, text = wintypes.HANDLE(), wintypes.DWORD(), wintypes.LPWSTR()
+    buffer = ctypes.create_string_buffer(256)
+    descriptor = ctypes.c_void_p()
+    if not (advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 8, ctypes.byref(token))  # TOKEN_QUERY
+            and advapi32.GetTokenInformation(token, 1, buffer, 256, ctypes.byref(size))  # TokenUser
+            and advapi32.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(buffer).value, ctypes.byref(text))
+            and advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                "O:" + text.value, 1, ctypes.byref(descriptor), None)):
+        fail("the pretended pipe's owner could not be set")
+    return SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor.value, False)
+
+
 def impostor(pipe, reply):
     """Answers one asker on the test copy's pipe name, as an app that never ends would."""
-    server = kernel32.CreateNamedPipeW("\\\\.\\pipe\\" + pipe, 3, 0, 1, 256, 256, 0, None)
+    server = kernel32.CreateNamedPipeW("\\\\.\\pipe\\" + pipe, 3, 0, 1, 256, 256, 0, ctypes.byref(owned_by_user()))
     if server == wintypes.HANDLE(-1).value:
         fail("the pretended pipe could not be made")
 
@@ -1913,7 +1948,8 @@ def run_tests(app, started):
     check(app.run("--quit") == 0 and app.painted() is False, "once the mutex is gone --quit restores")
 
     impostor(pipe, b"restored %d\r\n" % os.getpid())  # names a process that does not end
-    check(app.run("--quit") == 2, "--quit exits 2 if the app does not end in 10 s")
+    code = app.run("--quit")
+    check(code == 2, "--quit exits 2 if the app does not end in 10 s (%s)" % code)
 
     listing = sorted(os.listdir(app.data))
     check(app.run("--disconnect-all") == 0, "--disconnect-all exits 0")
