@@ -133,7 +133,9 @@ RECT drawText(HDC dc, HWND control, RECT r, COLORREF colour, UINT format) {
     return {r.left, r.top, std::min(r.right, r.left + size.right), r.top + height};
 }
 
-void drawCheckBox(const NMCUSTOMDRAW &item, bool disabled) {
+// A check box or a radio button. A radio button has no style at all while it is dark (GetWindowTheme gives nothing
+// for it), so its mark is drawn here: a ring, filled and with a dot in it when it is the one chosen.
+void drawCheckBox(const NMCUSTOMDRAW &item, bool disabled, bool radio) {
     const HWND box = item.hdr.hwndFrom;
     const HDC dc = item.hdc;
     RECT r = item.rc;
@@ -145,10 +147,27 @@ void drawCheckBox(const NMCUSTOMDRAW &item, bool disabled) {
                                : item.uItemState & CDIS_HOT      ? CBS_UNCHECKEDHOT - CBS_UNCHECKEDNORMAL
                                                                  : 0);
     SIZE size{};
-    offered().getThemePartSize(style, dc, BP_CHECKBOX, state, nullptr, TS_DRAW, &size);
+    if (radio) size.cx = size.cy = MulDiv(13, static_cast<int>(GetDpiForWindow(box)), 96);  // as Windows' own
+    else offered().getThemePartSize(style, dc, BP_CHECKBOX, state, nullptr, TS_DRAW, &size);
     RECT mark{r.left, (r.top + r.bottom - size.cy) / 2, r.left + size.cx, 0};
     mark.bottom = mark.top + size.cy;
-    offered().drawThemeBackground(style, dc, BP_CHECKBOX, state, &mark, nullptr);
+    if (radio) {
+        const bool chosen = first == CBS_CHECKEDNORMAL;
+        const HGDIOBJ pen = SelectObject(dc, GetStockObject(DC_PEN)), brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        SetDCPenColor(dc, disabled ? kDark.disabledEdge : chosen ? kDark.accent : kDark.edge);
+        SetDCBrushColor(dc, chosen && !disabled ? kDark.accent : item.uItemState & CDIS_HOT ? kDark.hot : kDark.field);
+        Ellipse(dc, mark.left, mark.top, mark.right, mark.bottom);
+        if (chosen) {
+            const int in = std::max(2L, size.cx * 5 / 16);
+            SetDCPenColor(dc, kDark.back);
+            SetDCBrushColor(dc, kDark.back);
+            Ellipse(dc, mark.left + in, mark.top + in, mark.right - in, mark.bottom - in);
+        }
+        SelectObject(dc, pen);
+        SelectObject(dc, brush);
+    } else {
+        offered().drawThemeBackground(style, dc, BP_CHECKBOX, state, &mark, nullptr);
+    }
     r.left = mark.right + size.cx / 4;
     RECT text = drawText(dc, box, r, disabled ? kDark.disabled : kDark.text, DT_LEFT);
     if (item.uItemState & CDIS_FOCUS && !hidden(box, UISF_HIDEFOCUS)) {
@@ -162,8 +181,8 @@ LRESULT drawButton(const NMCUSTOMDRAW &item) {
     const HWND button = item.hdr.hwndFrom;
     const bool disabled = !IsWindowEnabled(button);
     const LONG_PTR kind = GetWindowLongPtrW(button, GWL_STYLE) & BS_TYPEMASK;
-    if (kind == BS_AUTOCHECKBOX) {
-        drawCheckBox(item, disabled);
+    if (kind == BS_AUTOCHECKBOX || kind == BS_AUTORADIOBUTTON) {
+        drawCheckBox(item, disabled, kind == BS_AUTORADIOBUTTON);
         return CDRF_SKIPDEFAULT;
     }
     if (kind != BS_PUSHBUTTON && kind != BS_DEFPUSHBUTTON) return CDRF_DODEFAULT;
@@ -391,6 +410,21 @@ HBRUSH messageColours(HDC dc) {
     SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
     SetBkColor(dc, GetSysColor(COLOR_WINDOW));
     return GetSysColorBrush(COLOR_WINDOW);
+}
+
+PictureColours pictureColours() {
+    if (dark)
+        return {.around = kDark.back, .body = kDark.field, .bodyEdge = kDark.disabledEdge, .cap = kDark.button,
+                .capEdge = kDark.edge, .text = kDark.text, .muted = kDark.muted, .chosen = kDark.accent,
+                .marked = kDark.marked, .markedText = kDark.markedText, .focus = kDark.focus};
+    // A cap is as a box to type in is: of its edge, its words and those that are greyed, each is one that the system
+    // keeps readable on it, in high contrast too. The keypad under the caps is for the eye only.
+    const COLORREF marked = GetSysColor(COLOR_HIGHLIGHT);
+    return {.around = GetSysColor(COLOR_BTNFACE), .body = GetSysColor(COLOR_3DLIGHT),
+            .bodyEdge = GetSysColor(COLOR_BTNSHADOW), .cap = GetSysColor(COLOR_WINDOW),
+            .capEdge = GetSysColor(COLOR_GRAYTEXT), .text = GetSysColor(COLOR_WINDOWTEXT),
+            .muted = GetSysColor(COLOR_GRAYTEXT), .chosen = marked, .marked = marked,
+            .markedText = GetSysColor(COLOR_HIGHLIGHTTEXT), .focus = GetSysColor(COLOR_WINDOWTEXT)};
 }
 
 void drawSwatch(const DRAWITEMSTRUCT &item, COLORREF colour) {

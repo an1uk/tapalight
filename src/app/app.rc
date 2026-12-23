@@ -40,12 +40,11 @@ END
     COMBOBOX IDC_STYLE + n, 101, y, 98, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP \
     PUSHBUTTON "Try", IDC_TRY + n, 205, y, 48, 14
 
-// The name stands before the list, so that screen readers give it to the list. The number after the list is its
-// height when it is open.
-#define KEY_ROW(n, y, name) \
-    LTEXT name, IDC_KEYNAME + n, 7, y + 1, 48, 11, SS_CENTERIMAGE \
-    COMBOBOX IDC_KEYACTION + n, 57, y, 168, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP \
-    PUSHBUTTON "...", IDC_KEYMORE + n, 229, y, 24, 13
+// One thing the control that is being set can do. The page gives each its words.
+// Where each of them stands is set when the page is filled: in two columns, as many as the control has.
+#define KEY_CHOICE(n, style) \
+    AUTORADIOBUTTON "", IDC_KEYCHOICE + n, KEY_CHOICE_LEFT, KEY_CHOICE_TOP, KEY_CHOICE_WIDTH, KEY_CHOICE_STEP, style
+#define KEY_LAST_CHOICE (KEY_CHOICE_TOP + 3 * KEY_CHOICE_STEP)
 
 #define DETAILS_STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 #define SHORTCUT_ROW(n, y, name) \
@@ -53,7 +52,7 @@ END
     EDITTEXT IDC_SHORTCUT + n, 75, y, 158, 13, ES_AUTOHSCROLL
 #define PRESS_IT "Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead."
 
-IDD_SETTINGS DIALOGEX 0, 0, 260, 249
+IDD_SETTINGS DIALOGEX 0, 0, 260, 288
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Tapalight"
 FONT 9, "Segoe UI"
@@ -63,22 +62,35 @@ BEGIN
     // Only the tabs themselves: the pages are laid out under them, and the one not chosen is hidden.
     CONTROL "Pages", IDC_TABS, WC_TABCONTROLA, WS_TABSTOP, 7, 20, 246, 13
 
-    KEY_ROW(0, 39, "Left key")
-    KEY_ROW(1, 56, "Middle key")
-    KEY_ROW(2, 73, "Right key")
-    KEY_ROW(3, 90, "Dial press")
-    KEY_ROW(4, 107, "Dial turn")
-    LTEXT "", IDC_KEYWARNING, 57, 122, 196, 9
-    LTEXT "", IDC_KEYHINT, 7, 134, 246, 9
+    // The page "Keys and dial". A name stands before its list, so that screen readers give it to the list; the number
+    // after a list is its height when it is open. The caps of the picture are made when the window opens.
+    LTEXT "Layout", IDC_LAYOUTLABEL, 7, 41, 30, 9
+    COMBOBOX IDC_LAYOUT, 39, 39, 214, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "Keypad", IDC_PICTURE, KEYPAD_CLASS, WS_CLIPCHILDREN, 7, 55, 246, 58, WS_EX_CONTROLPARENT
+    LTEXT "", IDC_KEYHINT, 7, 116, 246, 9, SS_NOPREFIX
+    LTEXT "", IDC_KEYTITLE, 7, 128, 246, 9, SS_NOPREFIX
+    KEY_CHOICE(0, WS_GROUP | WS_TABSTOP)
+    KEY_CHOICE(1, 0)
+    KEY_CHOICE(2, 0)
+    KEY_CHOICE(3, 0)
+    KEY_CHOICE(4, 0)
+    KEY_CHOICE(5, 0)
+    KEY_CHOICE(6, 0)
+    COMBOBOX IDC_KEYOTHER, KEY_OTHER_LEFT, KEY_LAST_CHOICE - 1, 127, 200, \
+        CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    PUSHBUTTON "Set up...", IDC_KEYMORE, KEY_MORE_LEFT, KEY_LAST_CHOICE - 2, 46, 13
+    LTEXT "", IDC_KEYWARNING, KEY_WARNING_LEFT, KEY_LAST_CHOICE + KEY_CHOICE_STEP + 2, 246, 18, SS_NOPREFIX
     LTEXT "Changes are temporary: quitting Tapalight brings your own keys back. Quit Tapalight before using a keypad configurator. F19 to F24 are taken from every keyboard while in use.", \
-        IDC_KEYNOTE, 7, 146, 246, 26
-    PUSHBUTTON "Use suggested layout", IDC_SUGGESTED, 7, 174, 90, 14
-    PUSHBUTTON "Bring back my own keys", IDC_OWNKEYS, 153, 174, 100, 14
+        IDC_KEYNOTE, 7, 201, 246, 26
+    // While a layout is offered: a line in place of the list of layouts, and two buttons in place of the choices.
+    LTEXT "Not on yet. This is the layout most people use with AI coding tools.", IDC_OFFER, 7, 41, 246, 9
+    PUSHBUTTON "Use this layout", IDC_USELAYOUT, 7, 118, 80, 14
+    PUSHBUTTON "Choose my own", IDC_CHOOSEOWN, 91, 118, 80, 14
 
     // The page "AI tools": a note, and the list with the rest of it, which scrolls if there are more tools than fit.
     LTEXT "Every AI tool Tapalight works with is listed, whether or not you have it. Tapalight does not look for what is installed; it reads only the settings file of each tool, to see whether it is connected.", \
         IDC_TOOLSNOTE, 7, 39, 246, 26
-    CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 68, 246, 120, WS_EX_CONTROLPARENT
+    CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 68, 246, 159, WS_EX_CONTROLPARENT
 
     // The page "Status lights".
     LOOK_ROW(0, 39, "Working", "Working colour")
@@ -93,10 +105,10 @@ BEGIN
         IDC_SWEEPNOTE, 7, 130, 246, 26
     // Everything that is wrong, scrollable; hidden while nothing is, and lower if the screen is. It and what is
     // under it move when its height changes.
-    EDITTEXT IDC_PROBLEM, 7, 191, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
-    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 231, 110, 10
-    PUSHBUTTON "About", IDC_ABOUT, 141, 229, 54, 14
-    PUSHBUTTON "Close", IDCANCEL, 199, 229, 54, 14
+    EDITTEXT IDC_PROBLEM, 7, 230, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
+    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 270, 110, 10
+    PUSHBUTTON "About", IDC_ABOUT, 141, 268, 54, 14
+    PUSHBUTTON "Close", IDCANCEL, 199, 268, 54, 14
 END
 
 IDD_SHORTCUT DIALOGEX 10, 30, 240, 112

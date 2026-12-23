@@ -132,6 +132,21 @@ std::wstring chosen_text(const Action &action, const Binding &binding) {
     return action_text(action) + (tool && tool->app ? L": " + app_name(*tool) : L"");
 }
 
+std::wstring cap_text(const Action &action, const Binding &binding) {
+    // The shortcut itself says more than that it is one.
+    if (action.detail == Detail::Shortcut && !binding.value.empty()) return shown_text(binding.value);
+    return *action.caption ? action.caption : action.name;
+}
+
+std::wstring cap_name(std::wstring_view control, const Action &action, const Binding &binding) {
+    std::wstring name = std::wstring(control) + L": " + action.name;
+    if (const Tool *tool = action.detail == Detail::Tool ? findTool(binding.value) : nullptr; tool && tool->app)
+        name += L": " + app_name(*tool);
+    else if (action.detail == Detail::Shortcut && !binding.value.empty())
+        name += L": " + shown_text(binding.value);
+    return name;
+}
+
 std::wstring pressed_text(int key) {
     constexpr const wchar_t *kNames[] = {L"right key",     L"middle key",        L"left key",
                                          L"dial, pressed", L"dial, turned left", L"dial, turned right"};

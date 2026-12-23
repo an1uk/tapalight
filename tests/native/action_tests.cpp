@@ -149,8 +149,12 @@ TEST(A_caption_fits_a_keycap) {
         REQUIRE(action->caption);
         const std::wstring caption = action->caption;
         CHECK(caption.size() <= 14);
+        // And the name of any other is short enough to stand on one itself.
+        if (caption.empty()) CHECK(std::wstring(action->name).size() <= 14);
         // One that is common, or that a control has before anything is chosen, has a caption of its own.
         if (action->common || action->id == "own" || action->id == "none") CHECK(!caption.empty());
+        // The choices stand two side by side, so the name of one has half the width of the page.
+        if (action->common || action->id == "own") CHECK(std::wstring(action->name).size() <= 34);
     }
     CHECK(findAction("ai-accept", Kind::Key).caption == std::wstring(L"Accept"));
     CHECK(findAction("ai-attention", Kind::Key).caption == std::wstring(L"Go to session"));

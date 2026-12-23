@@ -189,9 +189,10 @@ constexpr Action kActions[] = {
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasNewLink, .press = newSession},
-    {.id = "lights-pause", .name = L"Pause the lights", .group = kGroup, .kind = Kind::Key, .press = pauseLights},
+    {.id = "lights-pause", .name = L"Pause the lights", .group = kGroup, .kind = Kind::Key, .press = pauseLights,
+     .caption = L"Pause lights"},
     {.id = "lights-clear", .name = L"Clear a finished light", .group = kGroup, .kind = Kind::Key,
-     .press = clearLights},
+     .press = clearLights, .caption = L"Clear light"},
     {.id = "sessions", .name = L"Step through the AI sessions", .group = kGroup, .kind = Kind::Turn,
      .press = stepSessions, .caption = L"Sessions", .common = 2},
 };

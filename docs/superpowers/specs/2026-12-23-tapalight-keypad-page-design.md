@@ -101,40 +101,45 @@ Choosing a layout keeps the dictation shortcuts, as the two buttons did.
 ```
  Layout  [Vibe coding (recommended)                        v]
  .----------------------------------------------------------.
- |  +--------+  +--------+  +--------+       .--Turn--.     |
- |  |  Left  |  | Middle |  | Right  |      /  Scroll  \    |
- |  | Accept |  |Dictate |  |  Stop  |     |  ( Press:  |   |
- |  +--------+  +--------+  +--------+      \ Session )/    |
+ |  +--------+  +--------+  +--------+      .-- <  > --.    |
+ |  |        |  |        |  |        |     /  ( Go to   \   |
+ |  | Accept |  |Dictate |  |  Stop  |     \   session) /   |
+ |  +--------+  +--------+  +--------+      [  Scroll  ]    |
  '----------------------------------------------------------'
- Press a key on the keypad to find it here.
+ Press a key to find it here. One that still sends its own key is not shown.
 
  Left key
-  (o) Accept or send (Enter)
-  ( ) Stop or reject (Esc)
-  ( ) Dictate (hold to talk)
-  ( ) Go to the session that needs you
-  ( ) Switch mode
-  ( ) Keep its own function
-  ( ) Something else   [Keyboard: Copy              v] [Set up]
+  (o) Accept or send (Enter)       ( ) Go to the session that needs you
+  ( ) Stop or reject (Esc)         ( ) Switch mode
+  ( ) Dictate (hold to talk)       ( ) Keep its own function
+  ( ) Something else   [                            v] [Set up...]
  Accept presses Enter, in an AI app or a terminal only. Read what it approves.
  Changes are temporary: quitting Tapalight brings your own keys back. ...
 ```
 
 - **The picture** has the three keys and the dial, whose ring is the turn and whose middle is the press. Each shows
-  its caption. A click on one chooses it, and so does pressing it on the keypad, which also lights it for a second
-  as a row was lit before. They are real buttons, so the keyboard and screen readers reach them: "Left key: Accept
-  or send (Enter)".
-- **The list** under it is for the control chosen. A line that is chosen applies and is stored at once.
+  its caption; the ring is too narrow for a word, so the turn's stands on a plate at the foot of the dial, which is
+  part of the same button. A click on one chooses it, and so does pressing it on the keypad, which also lights it
+  for a second as a row was lit before. They are real buttons, so the keyboard and screen readers reach them: "Left
+  key: Accept or send (Enter)". Tab comes to the one chosen and the arrow keys go from one to the next.
+- **The choices** under it are for the control chosen, in two columns that are read downwards, so that the window
+  still fits a small screen. One that is chosen applies and is stored at once; one that the arrow keys only pass on
+  their way is not taken until they rest.
+- **"Something else"** is under both columns, with every other action in one list beside it.
 - **Dictate applies without a dialog**, with each tool's own shortcut; "Set up" opens the dialog. An action that
   cannot work without an answer (a shortcut of the user's own, what to open, which AI app) still asks at once.
 - **The offer.** If the window opens while every control is still its own, the page shows the picture with the
   captions of the layout offered, drawn as not in force, the line "Not on yet. This is the layout most people use
-  with AI coding tools.", and two buttons: "Use this layout" and "Choose my own". The list of layouts and the list
-  of actions are not shown meanwhile. Either button leads to the page above; only the first changes anything.
+  with AI coding tools." in the place of the list of layouts, and two buttons under the picture: "Use this layout"
+  and "Choose my own". The choices are not shown meanwhile. Either button leads to the page above; only the first
+  changes anything. Neither is the window's default button: Enter in this window presses what has the focus, on
+  every page, and a default here would be pressed from the other two.
   Choosing "My keypad's own keys" later does not bring the offer back until the window is opened again **(call)**.
-- The page is about 55 dialog units higher. The other pages grow with it, and the list of AI tools shows more rows.
-- Colours are those of the dark windows while Windows is dark, Windows' own otherwise, and only Windows' own in
-  high contrast.
+- The page is 39 dialog units higher than the five rows were. The other pages grow with it, and the list of AI
+  tools shows more rows. With the choices one under the other it was 71 higher, which a 1080-line screen at 175 %
+  and a 768-line one at 125 % have no room for (worked out from the sizes at 100, 125 and 150 %, not tried).
+- Colours are those of the dark windows while Windows is dark, and Windows' own otherwise: a cap is drawn as a box
+  to type in is, so in high contrast its edge and words are the ones the user's scheme keeps readable.
 
 ## Structure
 - `src/actions/action.h`: `caption` and `common` on an action. `src/tools/tool.h`: `modeKey` on a tool and its app.

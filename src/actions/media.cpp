@@ -28,7 +28,7 @@ constexpr Action kActions[] = {
     {.id = "volume", .name = L"Volume", .group = kGroup, .kind = Kind::Turn, .keys = volume,
      .press = sendKeys<volume>, .caption = L"Volume", .common = 3},
     {.id = "tracks", .name = L"Previous and next track", .group = kGroup, .kind = Kind::Turn, .keys = tracks,
-     .press = sendKeys<tracks>},
+     .press = sendKeys<tracks>, .caption = L"Tracks"},
 };
 
 }  // namespace

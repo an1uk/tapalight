@@ -13,6 +13,7 @@ namespace tl {
 struct Palette {
     COLORREF back, field, button, hot, pressed;  // backgrounds: the window's, a box's or list's, a button's
     COLORREF text, disabled, link;
+    COLORREF muted;               // words about what is not in force yet
     COLORREF edge, disabledEdge, focus;
     COLORREF accent;              // the line under the tab that is in front
     COLORREF marked, markedText;  // what is to stand out for a moment
@@ -25,6 +26,7 @@ constexpr Palette kDark = {.back = RGB(0x20, 0x20, 0x20),
                            .text = RGB(0xF0, 0xF0, 0xF0),
                            .disabled = RGB(0x8C, 0x8C, 0x8C),
                            .link = RGB(0x6C, 0xB8, 0xF5),
+                           .muted = RGB(0xB4, 0xB4, 0xB4),
                            .edge = RGB(0x9B, 0x9B, 0x9B),
                            .disabledEdge = RGB(0x70, 0x70, 0x70),
                            .focus = RGB(0xFF, 0xFF, 0xFF),
@@ -57,6 +59,15 @@ INT_PTR themeDialogMessage(HWND dialog, UINT message, WPARAM wParam, LPARAM lPar
 // upper part of a message.
 HBRUSH markedColours(HDC dc);
 HBRUSH messageColours(HDC dc);
+// What the picture of the keypad is drawn in: the dark colours while the windows are dark, else the system's, which
+// in high contrast are the user's own. Nothing but the system's is used then, as for all else in the windows.
+struct PictureColours {
+    COLORREF around, body, bodyEdge;      // the window behind the keypad, and the keypad under its caps
+    COLORREF cap, capEdge, text, muted;   // a keycap, and words on it that are in force or only offered
+    COLORREF chosen;                      // the edge of the control that is being set
+    COLORREF marked, markedText, focus;
+};
+PictureColours pictureColours();
 // Draws an owner-drawn button that is a swatch of that colour.
 void drawSwatch(const DRAWITEMSTRUCT &item, COLORREF colour);
 

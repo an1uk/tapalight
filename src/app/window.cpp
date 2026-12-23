@@ -151,6 +151,7 @@ void SettingsWindow::open() {
     const INITCOMMONCONTROLSEX tabs{sizeof tabs, ICC_TAB_CLASSES};
     InitCommonControlsEx(&tabs);
     ToolList::registerClass(instance_);
+    KeysPage::registerClasses(instance_);
     if (!CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, proc,
                             reinterpret_cast<LPARAM>(this)))
         return;
@@ -211,10 +212,6 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_SIZE:  // minimised, or back again
             watchKeys();
             return FALSE;
-        case WM_CTLCOLORSTATIC:
-            if (const HBRUSH lit = keys_.colour(reinterpret_cast<HWND>(lParam), reinterpret_cast<HDC>(wParam)))
-                return reinterpret_cast<INT_PTR>(lit);
-            break;
         case WM_TIMER:
             if (wParam == kMinutesTimer) commitMinutes();
             else keys_.message(message, wParam);
@@ -262,7 +259,8 @@ void SettingsWindow::nameButtons(bool name) {
     for (const auto &[id, text] : KeysPage::buttonNames()) names.emplace_back(item(id), text);
     for (size_t i = 0; i < std::size(kRows); i++)
         names.emplace_back(item(IDC_TRY + static_cast<int>(i)), L"Try " + status_text(kRows[i].first, false));
-    // A list is otherwise called after what stands before it, which here is the colour.
+    // A list is otherwise called after what stands before it, which here is the colour, and on the page of the keys
+    // nothing that names it.
     for (size_t i = 0; i < std::size(kRows); i++)
         names.emplace_back(item(IDC_STYLE + static_cast<int>(i)), status_text(kRows[i].first, false) + L" style");
     IAccPropServices *services = nullptr;
@@ -327,8 +325,9 @@ void SettingsWindow::showPage(int page) {
     watchKeys();
 }
 
-// The note about sweeps is there only while a look sweeps.
+// The note about sweeps is there only while a look sweeps, and the page of the keys knows about its own.
 bool SettingsWindow::shownOnItsPage(int id) const {
+    if (id >= IDC_KEYS && id < IDC_KEYS_END) return keys_.shows(id);
     if (id != IDC_SWEEPNOTE) return true;
     for (const auto &row : kRows)
         if ((model_.config.looks.*row.second).sweep) return true;
