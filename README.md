@@ -37,8 +37,9 @@ Nothing else needs installing: there is no .NET or other runtime to add.
 ## Install
 
 Download `TapalightSetup.exe` from
-[Releases](https://github.com/an1uk/tapalight/releases), or build it as below. The newest one there is still
-0.1.0, without what 0.2 and 0.3 add; for those, build it. It is **not code-signed**, so Windows SmartScreen will warn you: choose *More info*, then *Run anyway*. No administrator rights are needed.
+[Releases](https://github.com/an1uk/tapalight/releases), where the newest is a pre-release, or build it as
+below. It is **not code-signed**, so Windows SmartScreen will warn you: choose *More info*, then *Run anyway*. No
+administrator rights are needed.
 
 Double-click the Tapalight dot by the clock and press **Connect** beside Claude Code or Codex. Restart any
 open Claude sessions. In Codex, review and trust the new hooks when asked.
