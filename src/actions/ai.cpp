@@ -289,7 +289,8 @@ Front Dictating::go(World &world) const {
         return openSession(world, *session);
     }
     // Nothing to tell by: the app dictated to before, or else whichever is there.
-    if (const auto [tool, at] = world.lentTo(); tool && (!last_ || at > lastPressed_)) return bringApp(world, tool);
+    if (const auto [tool, at] = world.lentTo(); tool && (!last_ || at > lastPressed_))
+        if (const Front app = bringApp(world, tool)) return app;  // it may be closed by now
     if (last_) return last_.terminal ? bringTerminal(world) : bringApp(world, last_.tool);
     for (const Tool *tool : allTools())
         if (ownDictation(*tool, false))

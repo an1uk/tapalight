@@ -868,6 +868,26 @@ TEST(The_app_that_the_keypad_dictated_in_counts_as_the_one_used_last) {
     CHECK(goes(15, 30) == Log{"forward claude"});
 }
 
+TEST(An_app_that_the_keypad_dictated_in_and_that_is_closed_leaves_it_to_another) {
+    for (const bool before : {false, true}) {  // whether Codex was dictated to
+        Rig r;
+        if (before) {
+            r.world.inFront = at::codex;
+            r.press("ai-dictate", 10);
+            r.release("ai-dictate", 11);
+            r.world.inFront = at::none;
+        }
+        r.world.keypadIn = {findTool("claude"), 15};
+        r.world.open = {"codex"};
+        r.world.take();
+        r.press("ai-dictate", 20);
+        const Log log = r.world.take();
+        REQUIRE(!log.empty());
+        CHECK(log.front() == "forward claude" && log.back() == "forward codex");
+        CHECK(r.memory.dictating.active());
+    }
+}
+
 TEST(A_terminal_that_is_gone_to_first_is_dictated_to_with_the_same_press) {
     Rig r;
     r.world.open = {"terminal"};
