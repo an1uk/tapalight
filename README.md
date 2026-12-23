@@ -19,11 +19,10 @@ you wins.
 
 ## Status: early (0.3)
 
-0.3 adds [actions for the keys and dial](#keys-and-dial). **0.3.2's way of sending them has been tested only
-with a pretend keypad so far**, and none is on until you choose it. What they rest on was checked by hand on
-two keys of one real keypad: it accepts a temporary key without saving it, a tap and a hold can be told apart,
-unplugging the keypad brings the key's own function back, and Claude dictates while the keypad itself holds
-Right Ctrl. Lighting the keys and restoring them was confirmed on the same keypad with 0.2, whose installer
+0.3 adds [actions for the keys and dial](#keys-and-dial); none is on until you choose it. **0.3.2 has been tried by
+hand on one real keypad only**: holding a key dictated in Claude, a press elsewhere brought an AI app forward,
+changing apps while holding the key left no Ctrl down, the dial kept its volume and mute, and quitting brought the
+owner's keys back. Lighting the keys and restoring them was confirmed on the same keypad with 0.2, whose installer
 also passed a silent install, upgrade and uninstall trial on one PC. See [What is
 unverified](#what-is-unverified) before relying on it.
 
@@ -38,8 +37,8 @@ Nothing else needs installing: there is no .NET or other runtime to add.
 ## Install
 
 Download `TapalightSetup.exe` from
-[Releases](https://github.com/an1uk/tapalight/releases), or build it as below. It is **not code-signed**, so Windows
-SmartScreen will warn you: choose *More info*, then *Run anyway*. No administrator rights are needed.
+[Releases](https://github.com/an1uk/tapalight/releases), or build it as below. The newest one there is still
+0.1.0, without what 0.2 and 0.3 add; for those, build it. It is **not code-signed**, so Windows SmartScreen will warn you: choose *More info*, then *Run anyway*. No administrator rights are needed.
 
 Double-click the Tapalight dot by the clock and press **Connect** beside Claude Code or Codex. Restart any
 open Claude sessions. In Codex, review and trust the new hooks when asked.
@@ -239,18 +238,22 @@ to show blue, pulsing amber and green, and then to put the owner's lighting back
 same keypad a separate test, not Tapalight itself, has seen that it accepts F21 without saving it, that a tap and a
 hold can be told apart, and that unplugging the keypad brings the owner's own key back. On 2026-12-23 another such
 test gave the middle key Right Ctrl, unsaved: Claude listened while it was held and the words appeared. With Right
-Ctrl from a program nothing happened. None of the following has been tried or seen.
+Ctrl from a program nothing happened. Then 0.3.2 itself was tried, with dictation on the middle key: Claude wrote the
+words, a press in a browser brought an AI app forward, letting go in another app left no Ctrl down, the dial still did
+volume and mute, and after quitting the key played and paused as before. None of the following has been tried or
+seen.
 
 Keys and dial, new in 0.3:
 
-- The actions of 0.3.2 on a real keypad: Tapalight itself lending it Right Ctrl, media keys and shortcuts, and how
-  soon it does so when Claude comes to the front. A temporary key on any control but the left and middle ones.
-- That F19 to F24 reach Tapalight itself, and that other programs accept the keys it sends.
-- Dictation in Codex or a terminal, in Claude through Tapalight itself, and that the message box has the focus
-  after going to a session. Codex's shortcut was read from the installed app and is not documented.
+- Copy, paste, your own shortcuts and other keys lent by 0.3.2 on a real keypad, and a lent key on any control but
+  the middle one. The dial tried did volume and mute by itself, so nothing was lent to it.
+- How long the keypad takes to change its key when Claude comes to the front; it was not measured.
+- Stop, scroll and zoom with a real keypad.
+- Dictation in Codex or a terminal, and that the message box has the focus after going to a session. Codex's
+  shortcut was read from the installed app and is not documented.
 - The links to sessions. The one for a Claude session that needs you is not documented; without a working link
   Tapalight brings the app to the front.
-- Unplugging the keypad while a key is held, and sleep, sign-out and quit with a real keypad.
+- Unplugging the keypad while a key is held, and sleep and sign-out with a real keypad.
 - Setting the keys with the SayoDevice configurator instead.
 - The settings window with a screen reader or in high contrast.
 - The two links in **About**, which the tests only record. With more AI tools than the two there are, the window has
@@ -263,8 +266,8 @@ The lights and the program, not tried with 0.2 either:
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
 - The installer's windows and error prompts (it was trialled silently), and its refusal to install or uninstall
-  while Tapalight is still running. 0.3.1 has been installed on one PC; the upgrade from it to 0.3.2 and uninstalling
-  0.3 have not been tried.
+  while Tapalight is still running. 0.3.1 has been upgraded to 0.3.2 on one PC; uninstalling 0.3 has not
+  been tried.
 - Codex hooks on a real Codex, including whether it keeps trusting them after an upgrade.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
