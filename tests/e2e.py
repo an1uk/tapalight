@@ -1860,7 +1860,11 @@ def theme_tests(app, started):
                     found.append(what + " cannot be read, %.1f" % best)
             if dark and kind in ("Edit", "ComboBox") or dark and kind == "Button" and "&" not in text_of(control):
                 outside = ground(whole)
-                edge = max(contrast(outside, p) for p in rows[len(rows) // 2][:len(rows[0]) // 8 + 4])
+                # Along the middle of the left side, not at one point of it: the edge of a key that is only
+                # offered is dashed, 18 pixels of it and then 6 of none, and where those fall goes by the scale.
+                middle, reach = len(rows) // 2, min(12, len(rows) // 4)
+                edge = max(contrast(outside, p) for row in rows[middle - reach:middle + reach + 1]
+                           for p in row[:len(rows[0]) // 8 + 4])
                 if edge < 3:
                     found.append(what + " has no edge to be seen, %.1f" % edge)
         return found

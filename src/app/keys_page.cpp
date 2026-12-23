@@ -23,6 +23,12 @@ constexpr Row kRows[] = {{&Keys::left, Kind::Key, L"Left key"},
                          {&Keys::right, Kind::Key, L"Right key"},
                          {&Keys::press, Kind::Key, L"Dial press"},
                          {&Keys::turn, Kind::Turn, L"Dial turn"}};
+
+// What a control is to do. Asked here alone: a reference taken where it is used, through the pointer, is one that
+// CodeQL holds to be unset.
+Binding &bound(Keys &keys, int control) { return keys.*kRows[control].binding; }
+const Binding &bound(const Keys &keys, int control) { return keys.*kRows[control].binding; }
+
 constexpr int kCount = static_cast<int>(std::size(kRows));
 static_assert(kCount == KeypadPicture::kControls);
 constexpr int kRowOf[kKeys] = {2, 1, 0, 3, 4, 4};  // by control, in the keypad's own order
@@ -64,7 +70,7 @@ void KeysPage::build(HWND dialog) {
 }
 
 const Action &KeysPage::action(int control) const {
-    return findAction((model_.config.keys.*kRows[control].binding).action, kRows[control].kind);
+    return findAction(bound(model_.config.keys, control).action, kRows[control].kind);
 }
 
 bool KeysPage::inFront() const {
@@ -160,7 +166,7 @@ void KeysPage::fill() {
                     SendMessageW(list, CB_SETITEMDATA, static_cast<WPARAM>(at), reinterpret_cast<LPARAM>(offered));
             }
         }
-        const Binding &binding = keys.*row.binding;
+        const Binding &binding = bound(keys, selected_);
         const LRESULT count = SendMessageW(list, CB_GETCOUNT, 0, 0);
         LRESULT chosen = -1;
         for (LRESULT at = 0; at < count; at++) {
@@ -222,7 +228,7 @@ void KeysPage::showKeypad() {
     KeypadPicture::Shown shown;
     const Keys &pictured = offering_ ? layouts().front().keys : model_.config.keys;
     for (int control = 0; control < kCount; control++) {
-        const Binding &binding = pictured.*kRows[control].binding;
+        const Binding &binding = bound(pictured, control);
         const Action &does = findAction(binding.action, kRows[control].kind);
         const auto at = static_cast<size_t>(control);
         shown.words[at] = cap_text(does, binding);
@@ -280,7 +286,7 @@ void KeysPage::clicked(int place) {
 }
 
 void KeysPage::choose(const Action &chosen) {
-    Binding &binding = model_.config.keys.*kRows[selected_].binding;
+    Binding &binding = bound(model_.config.keys, selected_);
     if (chosen.id != binding.action && mustAsk(chosen)) return ask(selected_, chosen);
     other_ = false;
     if (chosen.id == binding.action) return fill();
@@ -303,7 +309,7 @@ void KeysPage::chooseFrom(int list) {
 }
 
 void KeysPage::ask(int control, const Action &wanted) {
-    Binding binding = model_.config.keys.*kRows[control].binding;
+    Binding binding = bound(model_.config.keys, control);
     if (binding.action != wanted.id) binding = Binding{std::string(wanted.id), "", ""};
     Dictation dictation = model_.config.keys.dictation;
     const HWND window = dialog_;
@@ -313,7 +319,7 @@ void KeysPage::ask(int control, const Action &wanted) {
     asking_ = false;
     other_ = false;
     if (!given) return fill();
-    model_.config.keys.*kRows[control].binding = binding;
+    bound(model_.config.keys, control) = binding;
     model_.config.keys.dictation = dictation;
     store();
 }
