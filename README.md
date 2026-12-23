@@ -316,3 +316,10 @@ How the KB1 describes its keys was learnt from
 [fiio-kb1k-config](https://github.com/paulboony/fiio-kb1k-config) (MIT) by paulboony.
 
 Not affiliated with FiiO, Anthropic or OpenAI. MIT licence.
+
+### Checks on GitHub
+
+Every change is built and tested there: the unit tests, the real app with a pretend keypad, a CodeQL security scan,
+fuzzing of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer there
+and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
+

@@ -1,0 +1,39 @@
+name: fuzz
+
+# Fuzzes what Tapalight reads from outside itself: JSON settings files, the hook's messages and the keypad's
+# replies (harness in fuzz/), with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
+# Pull requests fuzz the change; pushes to main and the weekly run fuzz for longer.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '13 3 * * 0'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, undefined]
+    steps:
+      - name: Build fuzzers (${{ matrix.sanitizer }})
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          sanitizer: ${{ matrix.sanitizer }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run fuzzers (${{ matrix.sanitizer }})
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: ${{ matrix.sanitizer }}
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 120 || 600 }}
+          output-sarif: false
