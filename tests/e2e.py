@@ -1275,6 +1275,7 @@ def list_tests(app, started):
     window.click(CODEX_BUTTON)
     check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "and it can be disconnected")
 
+    message_place_tests(window)
     about_tests(app, window)
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
     check(user32.IsWindowVisible(window.item(ABOUT)) and not user32.IsWindowVisible(window.list()),
@@ -1282,6 +1283,26 @@ def list_tests(app, started):
     window.click(ABOUT)
     window.ask("a box that is left open")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+
+
+def message_place_tests(window):
+    """A message is on the screen of its window, also of one that reaches over to the next. A wrong one shows only
+    where Windows' text is large and two screens are side by side."""
+    before = rect(window.dialog)
+    for monitor in monitors():
+        area, wide = work_area(monitor), rect(window.dialog).right - rect(window.dialog).left
+        move(window.dialog, area.right - wide * 6 // 10, area.top + 20)
+        there = work_area(user32.MonitorFromWindow(wintypes.HWND(window.dialog), 2))
+        window.click(CODEX_BUTTON)
+        note = window.ask("a message over a window at the edge of a screen")
+        place = rect(note.handle)
+        check(abs(place.left + place.right - there.left - there.right) < 8
+              and abs(place.top + place.bottom - there.top - there.bottom) < 8, "is in the middle of that screen")
+        note.close()
+        check(note.gone() and within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and closes")
+        window.click(CODEX_BUTTON)
+        check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "disconnected again")
+    move(window.dialog, before.left, before.top)
 
 
 def about_tests(app, window):

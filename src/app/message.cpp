@@ -87,12 +87,12 @@ void layOut(HWND dialog, Message &message) {
     InvalidateRect(dialog, nullptr, TRUE);
 }
 
-// Puts it in the middle of the screen its owner is on.
+// Puts it in the middle of the screen its owner is on. It may reach over to the next one itself, once it has grown.
 void centre(HWND dialog) {
     RECT window{};
     GetWindowRect(dialog, &window);
     MONITORINFO monitor{sizeof monitor, {}, {}, 0};
-    GetMonitorInfoW(MonitorFromWindow(dialog, MONITOR_DEFAULTTONEAREST), &monitor);
+    GetMonitorInfoW(MonitorFromWindow(GetWindow(dialog, GW_OWNER), MONITOR_DEFAULTTONEAREST), &monitor);
     const RECT &area = monitor.rcWork;
     SetWindowPos(dialog, nullptr, (area.left + area.right - (window.right - window.left)) / 2,
                  (area.top + area.bottom - (window.bottom - window.top)) / 2, 0, 0,
