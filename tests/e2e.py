@@ -1,4 +1,5 @@
 """The real app with a pretend keypad, driven through the real hook: python -I tests/e2e.py build/Tapalight.exe
+Names after it run only those groups, as in "... build/Tapalight.exe sweep theme"; main() has the names.
 Beside it must be Tapalight-many.exe, the same with 20 tools (tests/many_tools.cpp).
 
 Safe beside an installed, running Tapalight. Every start of the program goes through App.command(), which
@@ -235,13 +236,17 @@ RIGHT, MIDDLE, LEFT = 0, 1, 2  # the keypad's own numbers
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
-STATUS, MINUTES, PROBLEM, DEFAULTS, PULSE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
+STATUS, MINUTES, PROBLEM, DEFAULTS, STYLE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
     102, 106, 109, 108, 140, 201, 202, 206
 STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
     110, 111, 165, 170, 175, 176, 178, 179
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
 ABOUT_ICON = 320
 TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
+SWEEP_NOTE, TOOLS_NOTE, TRY, LIGHTS_PAGE, KEYS_PAGE, TOOLS_PAGE = 103, 104, 150, 0, 1, 2
+PICK_COLOUR, PRESET, PRESET_SPAN, MN_GETHMENU = 500, 510, 16, 0x1E1
+PRESETS = ["Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "White"]
+STYLES = ["Solid", "Pulse", "Sweep", "Sweep there and back"]
 FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
 WM_VSCROLL, WM_MOUSEWHEEL, WM_NEXTDLGCTL, SB_TOP, SB_BOTTOM = 0x115, 0x20A, 0x28, 6, 7
 VK_TAB, VK_RETURN, VK_PRIOR, VK_NEXT, VK_END, VK_HOME, VK_UP, VK_DOWN = 0x09, 0x0D, 0x21, 0x22, 0x23, 0x24, 0x26, 0x28
@@ -403,6 +408,17 @@ class Window:
 
     def click(self, ident):
         user32.PostMessageW(self.item(ident), BM_CLICK, 0, 0)
+
+    def turn_to(self, page):
+        user32.SendMessageW(self.item(TABS), TCM_SETCURFOCUS, page, 0)
+
+    def style(self, row):
+        """The style chosen for that status, by name."""
+        return STYLES[user32.SendMessageW(self.item(STYLE + row), CB_GETCURSEL, 0, 0)]
+
+    def set_style(self, row, name):
+        user32.SendMessageW(self.item(STYLE + row), CB_SETCURSEL, STYLES.index(name), 0)
+        user32.PostMessageW(self.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | (STYLE + row), self.item(STYLE + row))
 
     def ask(self, what):
         """The dialog that is up now."""
@@ -613,7 +629,7 @@ def window_tests(app, started):
     os.remove(config)
     os.mkdir(config)  # it cannot be written over now
     window.open()
-    window.click(PULSE)
+    window.set_style(0, "Pulse")
     check(within(8, lambda: "could not be saved" in window.text(PROBLEM)), "a setting that cannot be saved is reported")
     window.close()
     window.open()
@@ -1030,7 +1046,7 @@ def upgrade_from_0_3_tests(app, started):
     press(process, MIDDLE)
     check(within(2, lambda: app.done()[-1] == "up Ctrl+Space"), "a press just before that is Tapalight's to send")
     window.open()
-    window.click(PULSE)
+    window.set_style(0, "Pulse")
     check(within(5, lambda: "Apps" in config_of(app)["Keys"]["Dictation"]), "a change stores the settings anew")
     keys = config_of(app)["Keys"]
     check([(keys[row]["Action"], keys[row]["Value"]) for row in ("Left", "Middle", "Right")] ==
@@ -1093,10 +1109,16 @@ def page_tests(app, started):
     started.append(process)
     window = Window(process)
     window.open()
-    check(user32.SendMessageW(window.item(TABS), TCM_GETITEMCOUNT, 0, 0) == 2 and shows(PULSE)
-          and not shows(SUGGESTED), "the window opens on the first of two pages")
-    turn_to(1)
-    check(shows(SUGGESTED) and shows(KEY_ACTION) and not shows(PULSE) and not shows(CLAUDE_BUTTON)
+    check(user32.SendMessageW(window.item(TABS), TCM_GETITEMCOUNT, 0, 0) == 3 and shows(STYLE) and shows(DEFAULTS)
+          and not shows(SUGGESTED) and not shows(CLAUDE_BUTTON), "the window opens on the first of three pages")
+    check(not shows(TOOLS_NOTE), "what is said about the list of tools is not on the first page")
+    turn_to(TOOLS_PAGE)
+    check(shows(TOOLS_NOTE) and "does not look for what is installed" in window.text(TOOLS_NOTE),
+          "the page of the tools says that none is looked for")
+    check(shows(CLAUDE_BUTTON) and shows(TOOL_LIST) and not shows(STYLE) and not shows(DEFAULTS) and not shows(SUGGESTED)
+          and shows(STATUS) and shows(STARTUP) and shows(ABOUT), "the AI tools have a page of their own")
+    turn_to(KEYS_PAGE)
+    check(shows(SUGGESTED) and shows(KEY_ACTION) and not shows(STYLE) and not shows(CLAUDE_BUTTON)
           and shows(STATUS) and shows(STARTUP), "the keys page takes the place of the lights page")
     check(not user32.IsWindowEnabled(window.item(KEY_MORE)) and assigned() is None, "every control is its own at first")
 
@@ -1289,7 +1311,9 @@ def list_tests(app, started):
     started.append(process)
     window = Window(process)
     window.open()
-    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the tools are listed by name")
+    window.turn_to(TOOLS_PAGE)
+    check([name for name, _ in window.tools()] == ["Claude Code", "Codex"],
+          "the tools are listed by name, though none of them is installed here")
     check(all(window.seen(ident + BUTTON) for _, ident in window.tools()) and not scrolls(window),
           "all of the list is seen, with no scroll bar")
     check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
@@ -1304,6 +1328,7 @@ def list_tests(app, started):
     check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
     window.close()
     window.open()
+    window.turn_to(TOOLS_PAGE)
     check([name for name, _ in window.tools()] == ["Codex", "Claude Code"], "a connected tool is first the next time")
     with open(os.path.join(app.codex, "hooks.json"), encoding="utf-8") as f:
         check("tapalight-hook" in f.read(), "it is the right one that was connected")
@@ -1314,7 +1339,7 @@ def list_tests(app, started):
     about_tests(app, window)
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
     check(user32.IsWindowVisible(window.item(ABOUT)) and not user32.IsWindowVisible(window.list()),
-          "About is on both pages, the list on one")
+          "About is on every page, the list on one")
     window.click(ABOUT)
     window.ask("a box that is left open")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
@@ -1407,12 +1432,14 @@ def many_tests(app, started):
     started.append(process)
     window = Window(process)
     window.open()
+    window.turn_to(TOOLS_PAGE)
     names = [name for name, _ in window.tools()]
     check(len(names) == 20 and names == sorted(names, key=str.lower), "20 tools are listed by name")
     whole, height = rect(window.dialog), rect(window.list()).bottom - rect(window.list()).top
     row = rect(window.item(window.tools()[1][1])).top - rect(window.item(window.tools()[0][1])).top
-    check(scrolls(window) and 0 < height <= 5 * row * 26 / 17 + 1,
-          "the list has a scroll bar and is 5 rows high at most")
+    shown = sum(window.seen(ident + BUTTON) for _, ident in window.tools())
+    check(scrolls(window) and 3 * row < height and 4 <= shown < 20,
+          "the list has a scroll bar and shows some of them (%d)" % shown)
     scale = user32.GetDpiForWindow(wintypes.HWND(window.dialog)) / 96
     check(whole.bottom - whole.top <= 1080 * min(scale, 1), "the window fits a screen 1080 pixels high (at %d %%: %d)"
           % (scale * 100, whole.bottom - whole.top))
@@ -1432,7 +1459,7 @@ def many_tests(app, started):
         window.key(key)
         check(within(3, lambda: window.focus() == ident and window.seen(ident)), what + " goes where it says")
     window.key(VK_TAB)
-    check(within(3, lambda: 130 <= window.focus() < 160), "and Tab leaves the list at its end")
+    check(within(3, lambda: window.focus() in (STARTUP, PROBLEM)), "and Tab leaves the list at its end")
 
     first, last = order[0], order[-1]
     scale_tests(window, order)
@@ -1457,6 +1484,7 @@ def many_tests(app, started):
     check(within(5, lambda: window.text(first) == "Disconnect"), "though it is out of sight")
     window.close()
     window.open()
+    window.turn_to(TOOLS_PAGE)
     check([name for name, _ in window.tools()][:3] == ["Aspen", "Rowan", "Birch CLI"],
           "both come first the next time, then the others by name")
     user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.item(last), 1)
@@ -1606,6 +1634,15 @@ def theme_tests(app, started):
     def same(handle, picture):
         return within(4, lambda: look(handle).differs(picture) < 0.005)
 
+    def settles(handle, picture, setting, how=by_colours):
+        """Whether the window comes to look like that picture: if not, it is told the setting once more, as the
+        real mouse or another window coming to the front can spoil a picture on a PC that is in use."""
+        if same(handle, picture):
+            return True
+        print("--  a picture differed; told \"%s\" again" % setting, flush=True)
+        tell(setting, how)
+        return same(handle, picture)
+
     def pick(row, name):
         box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
         index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
@@ -1623,14 +1660,25 @@ def theme_tests(app, started):
         yield "the page with a problem", window.dialog
         os.remove(hooks)
         check(within(8, lambda: not user32.IsWindowVisible(window.item(PROBLEM))), "and is gone")
-        for name, button in (("About", ABOUT), ("the colour dialog", COLOUR), ("a message", CLAUDE_BUTTON)):
+        for name, button in (("About", ABOUT), ("the colour dialog", PICK_COLOUR), ("a message", CLAUDE_BUTTON)):
+            if button == PICK_COLOUR:
+                user32.PostMessageW(window.dialog, WM_COMMAND, PICK_COLOUR, 0)
+                asked = window.ask(name + " opens")
+                yield name, asked.handle
+                asked.close()
+                check(asked.gone(), "and closes")
+                continue
+            if button == CLAUDE_BUTTON:
+                window.turn_to(TOOLS_PAGE)
+                yield "the AI tools page", window.dialog
             window.click(button)
             asked = window.ask(name + " opens")
             yield name, asked.handle
             asked.close()
             check(asked.gone(), "and closes")
+        check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Disconnect"), "the message had come with connecting")
         window.click(CLAUDE_BUTTON)  # disconnects again
-        check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Connect"), "the message had come with connecting")
+        check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Connect"), "and it disconnects again")
         user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
         yield "the keys page", window.dialog
         for row, name in ((0, "Keyboard: A shortcut of your own"), (4, "Keyboard: Two shortcuts of your own"),
@@ -1657,13 +1705,13 @@ def theme_tests(app, started):
         else:
             check(lightness(titles[1]) < 0.1, "and so is its title bar")
         tell("light")
-        check(same(handle, light[name]), "it is as it was in light once Windows is")
+        check(settles(handle, light[name], "light"), "it is as it was in light once Windows is")
         tell("dark")
         for how in (by_contrast, by_style):
             tell("dark contrast", how)
-            check(same(handle, light[name]), "and in high contrast nothing is of our own")
+            check(settles(handle, light[name], "dark contrast", how), "and in high contrast nothing is of our own")
             tell("dark", how)
-            check(same(handle, dark), "and dark again")
+            check(settles(handle, dark, "dark", how), "and dark again")
 
     # What the box with the problems, the colours and a key just pressed look like in each.
     def strip():
@@ -1749,9 +1797,11 @@ def theme_tests(app, started):
 
     for setting in ("dark", "light"):
         tell(setting)
-        marks(window.dialog, window.item, ((TABS, MINUTES, "a tab, " + setting), (PULSE, TABS, "a check box"),
-                                          (CLAUDE_BUTTON, TABS, "a button of the list"), (DEFAULTS, TABS, "a button"),
-                                          (COLOUR, TABS, "a colour")))
+        marks(window.dialog, window.item, ((TABS, MINUTES, "a tab, " + setting), (STYLE, TABS, "a list of styles"),
+                                          (DEFAULTS, TABS, "a button"), (COLOUR, TABS, "a colour")))
+        window.turn_to(TOOLS_PAGE)
+        marks(window.dialog, window.item, ((CLAUDE_BUTTON, TABS, "a button of the list"),))
+        window.turn_to(LIGHTS_PAGE)
         window.click(ABOUT)
         about = window.ask("About opens")
         marks(about.handle, about.item, ((SOURCE_LINK, SUPPORT_LINK, "a link"),))
@@ -1791,6 +1841,14 @@ def theme_tests(app, started):
         check((menu() < 0.1) == dark, 'and was %s with "%s"' % ("dark" if dark else "light", setting))
         window.open()
         is_as(window.dialog, dark, "as is the window that opens then")
+        window.click(COLOUR)
+        check(within(5, lambda: windows(process.pid, "#32768")), "a colour opens its menu")
+        time.sleep(0.3)
+        whole = look(windows(process.pid, "#32768")[0])
+        user32.SendMessageW(window.dialog, WM_CANCELMODE, 0, 0)
+        check(within(5, lambda: not [w for w in windows(process.pid, "#32768") if user32.IsWindowVisible(w)]),
+              "and closes")
+        check((lightness(ground([whole.pixels])) < 0.1) == dark, "the menu of colours is as the window is")
         window.close()
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the theme")
 
@@ -1803,6 +1861,7 @@ def many_theme_tests(app, started):
     started.append(process)
     window = Window(process)
     window.open()
+    window.turn_to(TOOLS_PAGE)
 
     def bar():
         """The strip of the scroll bar."""
@@ -1831,49 +1890,173 @@ def many_theme_tests(app, started):
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the dark copy with 20 tools")
 
 
-def main(exe):
+def sweep_tests(app, started):
+    """The styles of a look in the window, and a sweep as it is written to the pretend keypad: lights.txt in the data
+    folder has a line for each write, the light and its first slot."""
+    names = {"2": "L", "1": "M", "0": "R", "3": "D"}  # left key, middle key, right key, dial
+    dark, done = "0000000000000000", "0000000000ff0000"
+    one_way, back, red_sweep = "020005640000ff00", "020005ff0000ff00", "02000564ff000000"
+
+    def written():
+        return [tuple(line.strip().lower().split()) for line in app.lines("lights.txt")]
+
+    def letters(lines, lit):
+        """A capital for a light given that slot, a small letter for one made dark, ? for anything else."""
+        return "".join(names[led] if slot == lit else names[led].lower() if slot == dark else "?" for led, slot in lines)
+
+    def times(count, seconds, start=None):
+        """When each of the next lines came, until there are that many more or the time is up."""
+        start = len(written()) if start is None else start
+        came, end = [], time.monotonic() + seconds
+        while len(came) < count and time.monotonic() < end:
+            came += [time.monotonic()] * (len(written()) - start - len(came))
+            time.sleep(0.01)
+        return came, written()[start:]
+
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    lights = Dialog(window, window.dialog)
+    check(all(lights.choices(STYLE + row) == STYLES for row in range(4)), "each status offers the four styles")
+    check([window.style(row) for row in range(4)] == ["Solid", "Pulse", "Solid", "Solid"] and not lights.shows(SWEEP_NOTE),
+          "the styles are as they were, and nothing is said about sweeps")
+
+    window.set_style(0, "Sweep")
+    check(within(5, lambda: config_of(app)["Looks"]["Running"] == {"Colour": "0000FF", "Pulse": True, "Style": "Sweep"}),
+          "Sweep is stored as a style, and as a pulse for 0.4")
+    check(within(2, lambda: lights.shows(SWEEP_NOTE)) and window.style(0) == "Sweep", "and the note about sweeps shows")
+    came, lines = [], []
+
+    def sent():
+        nonlocal came, lines
+        count = len(written())
+        app.send("UserPromptSubmit")
+        came, lines = times(8, 6, count)
+
+    sent()
+    check(letters(lines, one_way) == "lmrdLMRD", "a sweep makes the lights dark, then starts them from the left (%s)"
+          % letters(lines, one_way))
+    gaps = [b - a for a, b in zip(came[4:], came[5:])]
+    check(all(0.3 < gap < 0.75 for gap in gaps), "about 0.44 s apart (%s)" % ", ".join("%.2f" % gap for gap in gaps))
+    count = len(written())
+    time.sleep(3)
+    check(len(written()) == count and process.poll() is None, "and then nothing more is written")
+
+    count = len(written())
+    window.set_style(0, "Sweep there and back")
+    came, lines = times(14, 14, count)
+    check(config_of(app)["Looks"]["Running"]["Style"] == "SweepBack", "there and back is stored")
+    check(letters(lines, back)[:14] == "lmrdLMRlDmRMdL", "there and back pulses each in turn and puts it out after (%s)"
+          % letters(lines, back))
+    count = len(written())
+    time.sleep(3)
+    more = len(written()) - count
+    check(4 <= more <= 11, "and goes on at two or three writes a second (%d in 3 s)" % more)
+
+    app.send("Stop")
+    check(within(5, lambda: [slot for _, slot in written()[-4:]] == [done] * 4), "a steady look ends it on every light")
+    count = len(written())
+    time.sleep(2)
+    check(len(written()) == count, "and no light of the sweep comes after it")
+
+    window.set_style(3, "Sweep")
+    check(within(5, lambda: config_of(app)["Looks"]["Failed"]["Style"] == "Sweep"), "another status can sweep")
+    count = len(written())
+    window.click(TRY + 3)
+    check(within(5, lambda: letters(written()[count:], red_sweep) == "lmrdLMRD"), "Try shows its sweep")
+    time.sleep(4)
+    check(len(written()) == count + 8, "which is still showing after 4 s")
+    check(within(6, lambda: [slot for _, slot in written()[-4:]] == [done] * 4) and len(written()) == count + 12,
+          "and after 8 s the status is back")
+
+    # The colours: a menu of those with a name, and the colour dialog for any other.
+    def menu_texts():
+        menu = user32.SendMessageW(windows(process.pid, "#32768")[0], MN_GETHMENU, 0, 0)
+        texts = []
+        for place in range(user32.GetMenuItemCount(ctypes.c_void_p(menu))):
+            buffer = ctypes.create_unicode_buffer(64)
+            user32.GetMenuStringW(ctypes.c_void_p(menu), place, buffer, 64, 0x400)
+            ticked = user32.GetMenuState(ctypes.c_void_p(menu), place, 0x400) & 0x8
+            texts.append(("*" if ticked else "") + buffer.value)
+        return texts
+
+    def colour_menu(row):
+        window.click(COLOUR + row)
+        check(within(5, lambda: windows(process.pid, "#32768")), "a colour opens a menu")
+        texts = menu_texts()
+        user32.SendMessageW(window.dialog, WM_CANCELMODE, 0, 0)
+        check(within(5, lambda: not [w for w in windows(process.pid, "#32768") if user32.IsWindowVisible(w)]),
+              "which closes")
+        return texts
+
+    check(colour_menu(0) == [("*" if name == "Blue" else "") + name for name in PRESETS] + ["", "Other colour\u2026"],
+          "it offers the colours by name, with the one in use ticked, and any other")
+    user32.PostMessageW(window.dialog, WM_COMMAND, PRESET + 0 * PRESET_SPAN + PRESETS.index("Purple"), 0)
+    check(within(5, lambda: config_of(app)["Looks"]["Running"]["Colour"] == "8000FF"), "a colour of the list is stored")
+    check("*Purple" in colour_menu(0), "and is the one ticked then")
+    user32.PostMessageW(window.dialog, WM_COMMAND, PRESET + 3 * PRESET_SPAN + len(PRESETS), 0)
+    user32.PostMessageW(window.dialog, WM_COMMAND, PRESET + 4 * PRESET_SPAN, 0)
+    app.write("config.json", json.dumps({"Looks": {"Failed": {"Colour": "123456", "Style": "Solid"}}}))
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends it for a colour of the user's own")
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+    lights = Dialog(window, window.dialog)
+    check(colour_menu(3)[-1] == "*Other colour\u2026" and not any(t.startswith("*") for t in colour_menu(3)[:-1]),
+          "a colour that has no name is ticked as another")
+    check(config_of(app)["Looks"]["Failed"]["Colour"] == "123456", "and numbers no colour has changed nothing")
+    user32.PostMessageW(window.dialog, WM_COMMAND, PICK_COLOUR + 3, 0)
+    picker = window.ask("Other colour opens the colour dialog")
+    picker.close()
+    check(picker.gone() and config_of(app)["Looks"]["Failed"]["Colour"] == "123456", "which changes nothing if closed")
+
+    window.set_style(0, "Solid")
+    window.set_style(3, "Solid")
+    check(within(5, lambda: config_of(app)["Looks"]["Running"]["Style"] == "Solid"
+                 and config_of(app)["Looks"]["Failed"]["Style"] == "Solid"), "Solid is stored again")
+    check(within(2, lambda: not lights.shows(SWEEP_NOTE)), "and the note goes when nothing sweeps")
+    window.turn_to(KEYS_PAGE)
+    window.turn_to(LIGHTS_PAGE)
+    check(not lights.shows(SWEEP_NOTE) and lights.shows(STYLE), "also after a turn to another page and back")
+    window.close()
+    app.send("SessionEnd")
+    check(within(5, lambda: app.painted() is False), "the user's own lighting comes back")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy that swept")
+
+
+def main(exe, only=()):
     many = os.path.join(os.path.dirname(os.path.abspath(exe)), "Tapalight-many.exe")
     if not os.path.exists(many):
         fail("there is no %s: build.ps1 makes it" % many)
+    # Each group by its name, with the program it runs. Each has a folder of its own and can be run alone.
+    groups = (("first", run_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
+              ("keys", keys_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
+              ("plain", plain_key_tests, exe), ("upgrade", upgrade_tests, exe), ("upgrade3", upgrade_from_0_3_tests, exe),
+              ("page", page_tests, exe), ("list", list_tests, exe), ("twenty", many_tests, many),
+              ("theme", theme_tests, exe), ("twentydark", many_theme_tests, many), ("sweep", sweep_tests, exe))
+    unknown = [name for name in only if name not in [group[0] for group in groups]]
+    if unknown:
+        fail("no group is called %s: there are %s" % (", ".join(unknown), ", ".join(group[0] for group in groups)))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
         free.bind(("127.0.0.1", PORT))  # fails if something has the port already
     with tempfile.TemporaryDirectory(prefix="tapalight-e2e-") as root:
-        app = App(exe, root)
         started = []
-        os.mkdir(os.path.join(root, "window"))
-        os.mkdir(os.path.join(root, "power"))
-        os.mkdir(os.path.join(root, "keys"))
-        os.mkdir(os.path.join(root, "page"))
-        os.mkdir(os.path.join(root, "dictation"))
-        os.mkdir(os.path.join(root, "real"))
-        os.mkdir(os.path.join(root, "plain"))
-        os.mkdir(os.path.join(root, "upgrade"))
-        os.mkdir(os.path.join(root, "upgrade3"))
-        os.mkdir(os.path.join(root, "list"))
-        os.mkdir(os.path.join(root, "twenty"))
-        os.mkdir(os.path.join(root, "theme"))
-        os.mkdir(os.path.join(root, "twentydark"))
         try:
-            run_tests(app, started)
-            window_tests(App(exe, os.path.join(root, "window")), started)
-            power_tests(App(exe, os.path.join(root, "power")), started)
-            keys_tests(App(exe, os.path.join(root, "keys")), started)
-            dictation_tests(App(exe, os.path.join(root, "dictation")), started)
-            real_key_tests(App(exe, os.path.join(root, "real")), started)
-            plain_key_tests(App(exe, os.path.join(root, "plain")), started)
-            upgrade_tests(App(exe, os.path.join(root, "upgrade")), started)
-            upgrade_from_0_3_tests(App(exe, os.path.join(root, "upgrade3")), started)
-            page_tests(App(exe, os.path.join(root, "page")), started)
-            list_tests(App(exe, os.path.join(root, "list")), started)
-            many_tests(App(many, os.path.join(root, "twenty")), started)
-            theme_tests(App(exe, os.path.join(root, "theme")), started)
-            many_theme_tests(App(many, os.path.join(root, "twentydark")), started)
+            for name, tests, program in groups:
+                if only and name not in only:
+                    continue
+                print("--  " + name, flush=True)
+                os.mkdir(os.path.join(root, name))
+                tests(App(program, os.path.join(root, name)), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:
                     process.kill()
                     process.wait(10)
-    print("e2e passed")
+    print("e2e passed" if not only else "e2e passed for " + ", ".join(only) + " only")
 
 
 def run_tests(app, started):
@@ -1969,6 +2152,6 @@ def run_tests(app, started):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        fail("usage: python -I e2e.py <Tapalight.exe>")
-    main(sys.argv[1])
+    if len(sys.argv) < 2:
+        fail("usage: python -I e2e.py <Tapalight.exe> [group ...]")
+    main(sys.argv[1], sys.argv[2:])

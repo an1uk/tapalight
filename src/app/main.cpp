@@ -71,13 +71,18 @@ Options readOptions() {
 }
 
 // The pretend keypad keeps its records from one connection to the next. Each request about a key adds a line to
-// keypad.txt in the data folder, with the first layer that was written.
+// keypad.txt in the data folder, with the first layer that was written; each write to a light adds one to
+// lights.txt, with its first slot.
 struct Pretend : LedPort {
     std::shared_ptr<SimulatedPort> keypad;
-    fs::path log;
-    Pretend(std::shared_ptr<SimulatedPort> k, const fs::path &data) : keypad(std::move(k)), log(data / L"keypad.txt") {}
+    fs::path log, lights;
+    Pretend(std::shared_ptr<SimulatedPort> k, const fs::path &data)
+        : keypad(std::move(k)), log(data / L"keypad.txt"), lights(data / L"lights.txt") {}
     Record read(int led) override { return keypad->read(led); }
-    void write(int led, const Record &record, const Record &original) override { keypad->write(led, record, original); }
+    void write(int led, const Record &record, const Record &original) override {
+        keypad->write(led, record, original);
+        appendLine(lights, std::to_string(led) + " " + toHex(&record[0x10], 8));
+    }
     Record readKey(int key) override {
         appendLine(log, "read " + std::to_string(key));
         return keypad->readKey(key);

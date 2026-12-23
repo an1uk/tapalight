@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 
 #include "core/json.h"
@@ -198,12 +199,24 @@ bool KeypadLights::painted() {
     }
 }
 
-void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
+namespace {
+
+Record readTwice(LedPort &port, int led) {
+    const Record record = port.read(led);
+    if (port.read(led) != record) throw PortError("LED " + std::to_string(led) + " could not be read reliably");
+    return record;
+}
+
+bool holdsRecord(const std::vector<Record> &written, const Record &record) {
+    return std::find(written.begin(), written.end(), record) != written.end();
+}
+
+}  // namespace
+
+std::optional<KeypadLights::Found> KeypadLights::find(LedPort &port, bool painting) {
+    prepared_.reset();
     std::array<Record, kLeds> current;
-    for (int led = 0; led < kLeds; led++) {
-        current[led] = port.read(led);
-        if (port.read(led) != current[led]) throw PortError("LED " + std::to_string(led) + " could not be read reliably");
-    }
+    for (int led = 0; led < kLeds; led++) current[led] = readTwice(port, led);
 
     std::optional<Saved> saved;
     std::optional<std::string> untrusted;  // the lighting file that is damaged, or gone after painting
@@ -224,48 +237,53 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
             throw Damaged("Your saved lighting is damaged. Unplug the keypad, delete " + *untrusted + " and " +
                           utf8(store_.looksPath().native()) + ", then plug it in again.");
     }
-    if (look && saved) store_.requireOldFileGone();
+    if (painting && saved) store_.requireOldFileGone();
 
     const bool painted = saved && saved->painted;
-    if (!look && !painted) return;
-
+    if (!painting && !painted) return std::nullopt;
     // Not painted: what the keypad shows is the user's own, whatever its colour.
-    Saved state = painted ? *saved : Saved{true, current, {}};
+    return Found{current, painted ? *saved : Saved{true, current, {}}, painted};
+}
+
+// All of this is on disk before the first write.
+void KeypadLights::record(const Saved &state, bool painted, bool added, std::vector<Look> looks) {
+    for (const auto &set : state.written)
+        for (const Record &record : set) looks.push_back(lookOf(record));
+    for (Look &look : looks) look = plain(look);
+    const bool first = store_.looksFile() == LooksFile::Missing;
+    store_.remember(looks);
+    try {
+        // The file holds a painted state already unless this changes it: do not rewrite it at every recheck.
+        if (!painted || added) store_.save(state);
+    } catch (const FileError &) {
+        // Nothing has been written, so a looks.json made just now must not suggest a lost state.
+        if (first) DeleteFileW(store_.looksPath().c_str());
+        throw;
+    }
+}
+
+void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
+    auto found = find(port, look.has_value());
+    if (!found) return;
+    Saved &state = found->state;
 
     std::array<std::optional<Record>, kLeds> wanted;
     bool added = false;  // a record that the file does not hold yet
     for (int led = 0; led < kLeds; led++) {
         const Record &original = state.originals[led];
         auto &written = state.written[led];
-        const auto recorded = [&](const Record &record) {
-            return std::find(written.begin(), written.end(), record) != written.end();
-        };
         // Anything we did not put there was set by someone else: never overwrite it.
-        if (current[led] != original && !recorded(current[led])) continue;
+        if (found->current[led] != original && !holdsRecord(written, found->current[led])) continue;
         const Record next = look ? paint(original, *look) : original;
-        if (next == current[led]) continue;
+        if (next == found->current[led]) continue;
         wanted[led] = next;
-        if (look && !recorded(next)) {
+        if (look && !holdsRecord(written, next)) {
             written.push_back(next);
             added = true;
         }
     }
 
-    if (look) {  // all of this is on disk before the first write
-        std::vector<Look> looks{*look};
-        for (const auto &set : state.written)
-            for (const Record &record : set) looks.push_back(lookOf(record));
-        const bool first = store_.looksFile() == LooksFile::Missing;
-        store_.remember(looks);
-        try {
-            // The file holds a painted state already unless this changes it: do not rewrite it at every recheck.
-            if (!painted || added) store_.save(state);
-        } catch (const FileError &) {
-            // Nothing has been written, so a looks.json made just now must not suggest a lost state.
-            if (first) DeleteFileW(store_.looksPath().c_str());
-            throw;
-        }
-    }
+    if (look) record(state, found->painted, added, {*look});
 
     for (int led = 0; led < kLeds; led++) {
         if (!wanted[led]) continue;
@@ -274,6 +292,57 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
     }
 
     if (!look) store_.save({false, state.originals, {}});  // only once every restore is verified
+}
+
+void KeypadLights::prepare(LedPort &port, const std::vector<Look> &looks) {
+    auto found = find(port, true);
+    Saved &state = found->state;
+    bool added = false;
+    for (int led = 0; led < kLeds; led++)
+        for (Look look : looks) {
+            const Record next = paint(state.originals[led], look);
+            if (holdsRecord(state.written[led], next)) continue;
+            state.written[led].push_back(next);
+            added = true;
+        }
+    record(state, found->painted, added, looks);
+    prepared_ = std::move(state);
+}
+
+bool KeypadLights::step(LedPort &port, int led, Look look) {
+    if (!prepared_) throw std::logic_error("The lights were not made ready.");
+    const Record &original = prepared_->originals.at(led);
+    const std::vector<Record> &written = prepared_->written[led];
+    const Record next = paint(original, look);
+    if (!holdsRecord(written, next)) {
+        prepared_.reset();
+        throw std::logic_error("That look was not made ready.");
+    }
+    try {
+        const Record current = readTwice(port, led);
+        if (current != original && !holdsRecord(written, current)) return false;
+        port.write(led, next, original);
+        if (port.read(led) != next) throw PortError("LED " + std::to_string(led) + " did not change");
+        return true;
+    } catch (...) {
+        prepared_.reset();
+        throw;
+    }
+}
+
+bool KeypadLights::holds(LedPort &port, Look look) {
+    if (!prepared_) return false;
+    try {
+        for (int led = 0; led < kLeds; led++) {
+            const Record current = readTwice(port, led);
+            const bool ours = current == prepared_->originals[led] || holdsRecord(prepared_->written[led], current);
+            if (ours && current != paint(prepared_->originals[led], look)) return false;
+        }
+        return true;
+    } catch (...) {
+        prepared_.reset();
+        throw;
+    }
 }
 
 }  // namespace tl

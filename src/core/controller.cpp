@@ -1,11 +1,27 @@
 #include "core/controller.h"
 
 #include <exception>
+#include <limits>
 
 namespace tl {
 namespace {
 
-std::vector<Look> each(const Looks &looks) { return {looks.running, looks.attention, looks.done, looks.failed}; }
+// The lights from left to right: left key, middle key, right key, dial. And the path there and back.
+constexpr int kLeftToRight[kLeds] = {2, 1, 0, 3};
+constexpr int kThereAndBack[] = {2, 1, 0, 3, 0, 1};
+constexpr int kPathLength = static_cast<int>(std::size(kThereAndBack));
+
+// What the keypad may be found showing: a sweeping light also shows its look without the sweep, or is dark.
+std::vector<Look> each(const Looks &looks) {
+    std::vector<Look> all;
+    bool sweeps = false;
+    for (Look look : {looks.running, looks.attention, looks.done, looks.failed}) {
+        all.push_back(plain(look));
+        sweeps = sweeps || look.sweep;
+    }
+    if (sweeps) all.push_back(kUnlit);
+    return all;
+}
 
 }  // namespace
 
@@ -23,8 +39,17 @@ void Controller::setLooks(const Looks &looks) {
 void Controller::preview(Status status, double now) {
     if (suspended_ || now < quietUntil_) return;
     preview_ = status;
-    previewUntil_ = now + kPreview;
+    previewUntil_ = now + previewTime(status);
     repaint_ = true;
+}
+
+double Controller::previewTime(Status status) const {
+    const std::optional<Look> look = looks_.of(status);
+    return look && look->sweep ? kSweepPreview : kPreview;
+}
+
+double Controller::due() const {
+    return sweep_ && sweep_->running ? sweep_->due : std::numeric_limits<double>::infinity();
 }
 
 void Controller::suspend() {
@@ -53,6 +78,10 @@ void Controller::tick(double now) {
     const Status wanted = preview_ ? *preview_ : paused_ ? Status::Idle : real;
 
     if (!repaint_ && wanted == requested_) {
+        if (sweep_ && sweep_->running) {
+            if (now >= sweep_->due) advance(now);
+            return;
+        }
         // Recheck for a replugged keypad, and keep trying while a restore is owed.
         if (now - checked_ < kRecheck) return;
         checked_ = now;  // painted() reads files and may stay true, so it too is asked only this often
@@ -65,15 +94,63 @@ void Controller::tick(double now) {
             problem_ = e.what();
             return;
         }
+        // A sweep going one way runs by itself once started: it starts again only if a light has lost it.
+        if (sweep_) {
+            bool held = false;
+            if (reach([&](LedPort &port) { held = lights_.holds(port, sweep_->look); }) && held) return;
+        }
     }
     repaint_ = false;
     requested_ = wanted;
     checked_ = now;
-    apply(wanted);
+    show(wanted, now);
+}
+
+void Controller::show(Status status, double now) {
+    const std::optional<Look> look = looks_.of(status);
+    sweep_.reset();
+    if (!look || !look->sweep) {
+        apply(status);
+        return;
+    }
+    sweep_ = Sweep{*look};
+    advance(now);
+}
+
+// One turn of the sweep: first every light dark, then a light at a time.
+void Controller::advance(double now) {
+    Sweep &sweep = *sweep_;
+    const bool back = sweep.look.sweep == kSweepBack;
+    const bool done = reach([&](LedPort &port) {
+        // Also after a connection that had gone stale, which takes the readiness with it.
+        if (sweep.turn < 0 || !lights_.prepared()) lights_.prepare(port, {sweep.look, kUnlit});
+        if (sweep.turn < 0) {
+            for (int led : kLeftToRight) lights_.step(port, led, kUnlit);
+        } else if (back) {
+            const int led = kThereAndBack[sweep.turn % kPathLength];
+            lights_.step(port, led, sweep.look);
+            // Its pulse lasts about a second, so a light is put out two turns later, before it would repeat.
+            const int last = kThereAndBack[(sweep.turn + kPathLength - 2) % kPathLength];
+            if (sweep.turn >= 2 && last != led) lights_.step(port, last, kUnlit);
+        } else {
+            lights_.step(port, kLeftToRight[sweep.turn], sweep.look);
+        }
+    });
+    if (!done) {
+        sweep_.reset();  // tried again from the start at the next recheck
+        return;
+    }
+    const bool first = sweep.turn < 0;
+    sweep.turn++;
+    if (back && sweep.turn >= 2 + kPathLength) sweep.turn -= kPathLength;  // never back to the first two turns
+    if (!back && sweep.turn == kLeds) sweep.running = false;
+    // Counted from this write, not from a timetable: a late light then keeps its distance from the next.
+    sweep.due = first ? now : now + (back ? kSweepBackGap : kSweepGap);
 }
 
 bool Controller::restore() {
     preview_.reset();
+    sweep_.reset();
     requested_.reset();  // repaint on the next tick, if there is one
     return apply(Status::Idle);
 }
@@ -85,11 +162,21 @@ bool Controller::apply(Status status) {
             problem_.reset();
             return true;
         }
+    } catch (const std::exception &e) {
+        port_.reset();
+        problem_ = e.what();
+        return false;
+    }
+    return reach([&](LedPort &port) { lights_.apply(port, look); });
+}
+
+template <class Work> bool Controller::reach(Work &&work) {
+    try {
         int attempts = port_ ? 2 : 1;  // an open connection may just be stale
         for (;;) {
             try {
                 if (!port_) port_ = connect_();
-                lights_.apply(*port_, look);
+                work(*port_);
                 problem_.reset();
                 return true;
             } catch (const PortError &) {

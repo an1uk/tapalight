@@ -207,6 +207,8 @@ struct Engine::State {
                 const double now = seconds(), left = previewEnd - now;
                 if (left > -0.05) wait = std::clamp(left + 0.02, 0.02, kEverySecond);
                 if (!asleep) wait = std::clamp(keysDue - now + 0.02, 0.02, wait);
+                // A light of a sweep is due. Only this thread touches the controller.
+                if (!asleep) wait = std::clamp(controller.due() - now, 0.005, wait);
                 if (keeper.waiting()) wait = std::min(wait, kKeyPoll);
                 wake.wait_for(lock, std::chrono::duration<double>(wait),
                               [&] { return stopping || !urgent.empty() || !work.empty(); });
@@ -333,7 +335,7 @@ void Engine::preview(Status status) {
     state_->post([state = state_.get(), status] {
         const double now = seconds();
         state->controller.preview(status, now);
-        state->previewEnd = now + Controller::kPreview;
+        state->previewEnd = now + state->controller.previewTime(status);
     });
 }
 

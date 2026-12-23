@@ -52,12 +52,34 @@ public:
     // True also if the file cannot be read or has gone missing, since a restore may still be owed.
     // May write files.
     bool painted();
-    // Nothing restores the user's own lighting.
+    // Nothing restores the user's own lighting. A sweeping look is not for here: see prepare() and step().
     void apply(LedPort &port, std::optional<Look> look);
 
+    // Makes ready for step(): puts on disk that the keypad is painted and every record that these looks can
+    // make of any light, and writes nothing to the keypad. Throws as apply() does.
+    void prepare(LedPort &port, const std::vector<Look> &looks);
+    // Gives one light one of the looks that were prepared. False if the light holds what someone else set, which
+    // is left alone. Reads no file. Throws std::logic_error unless prepared, and PortError; after any throw,
+    // prepare() is needed again.
+    bool step(LedPort &port, int led, Look look);
+    bool prepared() const { return prepared_.has_value(); }
+    // Whether every light still holds that prepared look, or what someone else set. Reads no file.
+    bool holds(LedPort &port, Look look);
+
 private:
+    // What the lights were found to hold, and what may be done with them.
+    struct Found {
+        std::array<Record, kLeds> current;
+        Saved state;
+        bool painted;
+    };
+    // Nothing if there is nothing to do: nothing to paint and nothing painted.
+    std::optional<Found> find(LedPort &port, bool painting);
+    void record(const Saved &state, bool painted, bool added, std::vector<Look> looks);
+
     LightingStore &store_;
     std::vector<Look> configured_;
+    std::optional<Saved> prepared_;  // the state on disk, while it can be trusted without reading it
 };
 
 }  // namespace tl

@@ -63,12 +63,14 @@ private:
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);
     INT_PTR message(UINT message, WPARAM wParam, LPARAM lParam);
     void build();
-    // Gives the list of tools and the box of problems the heights they need, or what the screen has room for.
+    // Gives the box of problems the height it needs, or what the screen has room for.
     void fitHeight();
     void loadIcons(UINT dpi);
     // Tells screen readers which button is which of those that all say "Try", "Connect" or "...".
     void nameButtons(bool name);
-    void showPage(bool keys);
+    void showPage(int page);
+    // False for what its page shows only at times.
+    bool shownOnItsPage(int id) const;
     // Lets the keys page watch the keypad while it is in front, and only then.
     void watchKeys();
     void showProblems(const std::wstring &text);
@@ -77,7 +79,10 @@ private:
     void fill();
     void command(int id, int code);
     void toggle(size_t tool);
+    // The menu under a colour: the colours of the list, and the colour dialog for any other.
+    void colourMenu(size_t look);
     void chooseColour(size_t look);
+    void setColour(size_t look, COLORREF colour);
     void drawColour(const DRAWITEMSTRUCT &item);
     HWND item(int id) const { return GetDlgItem(dialog_, id); }
     void changedByUser();
@@ -90,6 +95,7 @@ private:
     ToolList tools_;
     KeysPage keys_;
     bool keysShown_ = false;  // the page
+    int page_ = 0;
     bool front_ = false;      // this window, or a dialog of it, is the one in use
     bool filling_ = false;
     COLORREF custom_[16] = {};

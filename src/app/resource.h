@@ -14,8 +14,8 @@
 
 #define IDC_KEYPAD 101
 #define IDC_STATUS 102
-#define IDC_TOOLS 103
-#define IDC_LIGHTS 104  // this and everything below it moves with the height of the list of tools
+#define IDC_SWEEPNOTE 103
+#define IDC_TOOLSNOTE 104
 #define IDC_CLEARLABEL 105
 #define IDC_MINUTES 106
 #define IDC_MINUTESLABEL 107
@@ -29,8 +29,12 @@
 // One for each of the four looks, in the order of the rows.
 #define IDC_NAME 120
 #define IDC_COLOUR 130
-#define IDC_PULSE 140
+#define IDC_STYLE 140
 #define IDC_TRY 150
+// Not controls but what the menu of a colour sends: the colour dialog for a status, and a colour of the list for it
+// (IDC_PRESET + 16 * the status + the colour).
+#define IDC_PICKCOLOUR 500
+#define IDC_PRESET 510
 
 // The page "Keys and dial": from IDC_KEYS up to IDC_KEYS_END. The first three are one for each of its five rows.
 #define IDC_KEYS 160

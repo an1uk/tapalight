@@ -22,7 +22,15 @@ namespace {
 constexpr const wchar_t *kConfig = L"config.json", *kAside = L"config.damaged.json";
 constexpr std::pair<const char *, Look Looks::*> kLooks[] = {
     {"Running", &Looks::running}, {"Attention", &Looks::attention}, {"Done", &Looks::done}, {"Failed", &Looks::failed}};
-constexpr uint8_t kStatic = 0x00, kPulse = 0x02;
+constexpr uint8_t kStatic = kStaticMode, kPulse = kPulseMode;
+struct Style {
+    const char *name;
+    uint8_t mode, sweep;
+};
+constexpr Style kStyles[] = {{"Solid", kStatic, kNoSweep},
+                             {"Pulse", kPulse, kNoSweep},
+                             {"Sweep", kPulse, kSweep},
+                             {"SweepBack", kPulse, kSweepBack}};
 constexpr std::pair<const char *, Binding Keys::*> kBindings[] = {{"Left", &Keys::left},
                                                                   {"Middle", &Keys::middle},
                                                                   {"Right", &Keys::right},
@@ -55,8 +63,14 @@ void readLook(Json &value, Look &look) {
             look.b = static_cast<uint8_t>(rgb);
         }
     }
-    if (const Json *pulse = value.find("Pulse"); pulse && pulse->kind == Json::Kind::Bool)
+    if (const Json *pulse = value.find("Pulse"); pulse && pulse->kind == Json::Kind::Bool) {
         look.mode = pulse->boolean ? kPulse : kStatic;
+        look.sweep = kNoSweep;
+    }
+    // "Style" is of 0.5 and wins; "Pulse" is what 0.4 reads and writes.
+    if (const Json *style = value.find("Style"); style && style->kind == Json::Kind::String)
+        for (const auto &[name, mode, sweep] : kStyles)
+            if (style->text == name) look.mode = mode, look.sweep = sweep;
 }
 
 // Each string member that is there and usable; the others keep what they have.
@@ -196,9 +210,12 @@ void saveConfig(const std::filesystem::path &folder, const Config &config) {
         char rgb[7];
         std::snprintf(rgb, sizeof rgb, "%02X%02X%02X", look.r, look.g, look.b);
         Json colour = ofKind(Json::Kind::String), pulse = ofKind(Json::Kind::Bool), entry = ofKind(Json::Kind::Object);
+        Json style = ofKind(Json::Kind::String);
         colour.text = rgb;
-        pulse.boolean = look.mode == kPulse;
-        entry.members = {{"Colour", colour}, {"Pulse", pulse}};
+        pulse.boolean = look.mode == kPulse;  // a sweep too, which is how 0.4 then shows it
+        for (const auto &[name, mode, sweep] : kStyles)
+            if (look.mode == mode && look.sweep == sweep) style.text = name;
+        entry.members = {{"Colour", colour}, {"Pulse", pulse}, {"Style", style}};
         looks.members.emplace_back(name, std::move(entry));
     }
     Json keys = ofKind(Json::Kind::Object);
