@@ -17,6 +17,7 @@
 #include "app/control.h"
 #include "app/engine.h"
 #include "app/hands.h"
+#include "app/theme.h"
 #include "app/tray.h"
 #include "app/world.h"
 #include "core/files.h"
@@ -99,6 +100,19 @@ Connect connector(const Options &options) {
 std::function<Keypad()> checker(const Options &options) {
     if (!options.simulate) return checkKeypad;
     return [] { return Keypad::Connected; };
+}
+
+// What theme.txt in the data folder says Windows is set to, in words: dark, contrast, and old for a Windows without
+// dark windows. Not what this PC is set to.
+ThemeSetting simulatedTheme(const fs::path &data) {
+    std::string words;
+    try {
+        words = readFile(data / L"theme.txt", true).value_or("");
+    } catch (const FileError &) {
+        // being written
+    }
+    const auto says = [&](const char *word) { return words.find(word) != std::string::npos; };
+    return {says("dark"), says("contrast"), !says("old")};
 }
 
 std::shared_ptr<Desk> deskOf(const Options &options) {
@@ -310,6 +324,7 @@ int run(const Options &options, HINSTANCE instance) {
     // With --simulate no hotkey is taken, no key sent and nothing opened.
     const auto world = [&] { return options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine); };
     Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
+    if (options.simulate) readThemeFrom([data = options.data] { return simulatedTheme(data); });
     Host host{engine.get(), &hands, nullptr, told.get()};
     Tray tray(instance, window, *engine, hands, connections, options.data,
               // One of its own, as the other belongs to the thread of the keys.

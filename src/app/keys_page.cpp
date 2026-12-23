@@ -5,6 +5,7 @@
 #include "app/binding_dialog.h"
 #include "app/labels.h"
 #include "app/resource.h"
+#include "app/theme.h"
 #include "app/window.h"
 
 namespace tl {
@@ -203,9 +204,7 @@ void KeysPage::light(int row, const std::wstring &hint) {
 
 HBRUSH KeysPage::colour(HWND control, HDC dc) const {
     if (lit_ < 0 || GetDlgCtrlID(control) != IDC_KEYNAME + lit_) return nullptr;
-    SetTextColor(dc, GetSysColor(COLOR_HIGHLIGHTTEXT));
-    SetBkColor(dc, GetSysColor(COLOR_HIGHLIGHT));
-    return GetSysColorBrush(COLOR_HIGHLIGHT);
+    return markedColours(dc);
 }
 
 void KeysPage::closing() {

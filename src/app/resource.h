@@ -10,6 +10,7 @@
 #define IDD_DICTATION 403
 #define IDD_TOOL 404
 #define IDD_ABOUT 405
+#define IDD_MESSAGE 406
 
 #define IDC_KEYPAD 101
 #define IDC_STATUS 102
@@ -65,3 +66,7 @@
 #define IDC_SOURCE 321
 #define IDC_SUPPORT 322
 #define IDC_ABOUTNAME 323
+
+// In a message over one of the windows.
+#define IDC_MESSAGEICON 330
+#define IDC_MESSAGETEXT 331

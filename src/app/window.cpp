@@ -12,7 +12,9 @@
 #include "app/controls.h"
 #include "app/fit.h"
 #include "app/labels.h"
+#include "app/message.h"
 #include "app/resource.h"
+#include "app/theme.h"
 #include "tools/tool.h"
 
 namespace tl {
@@ -34,6 +36,13 @@ int minutesTyped(HWND dialog, int otherwise) {
     BOOL number = FALSE;
     const UINT typed = GetDlgItemInt(dialog, IDC_MINUTES, &number, FALSE);
     return number ? static_cast<int>(std::clamp(typed, 1u, 60u)) : otherwise;
+}
+
+// Windows' colour dialog hands its messages to this first.
+UINT_PTR CALLBACK colourDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message != WM_INITDIALOG) return static_cast<UINT_PTR>(themeDialogMessage(dialog, message, wParam, lParam));
+    followTheme(dialog);
+    return TRUE;
 }
 
 }  // namespace
@@ -151,7 +160,7 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
             if (const auto &note = *reinterpret_cast<const NMHDR *>(lParam);
                 note.idFrom == IDC_TABS && note.code == static_cast<UINT>(TCN_SELCHANGE))
                 showPage(TabCtrl_GetCurSel(note.hwndFrom) == 1);
-            return TRUE;
+            break;
         // The first says that this window has come to the front, though another of the app's may have been there
         // before; the second that the whole app has come or gone, so a dialog of this window still counts.
         case WM_ACTIVATE:
@@ -164,8 +173,9 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
             watchKeys();
             return FALSE;
         case WM_CTLCOLORSTATIC:
-            return reinterpret_cast<INT_PTR>(
-                keys_.colour(reinterpret_cast<HWND>(lParam), reinterpret_cast<HDC>(wParam)));
+            if (const HBRUSH lit = keys_.colour(reinterpret_cast<HWND>(lParam), reinterpret_cast<HDC>(wParam)))
+                return reinterpret_cast<INT_PTR>(lit);
+            break;
         case WM_TIMER:
             if (wParam == kMinutesTimer) commitMinutes();
             else keys_.message(message, wParam);
@@ -193,7 +203,7 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
             model_.engine.setWindowOpen(false);
             return FALSE;
     }
-    return FALSE;
+    return themeDialogMessage(dialog_, message, wParam, lParam);
 }
 
 void SettingsWindow::loadIcons(UINT dpi) {
@@ -248,6 +258,7 @@ void SettingsWindow::build() {
     showPage(false);
     SendDlgItemMessageW(dialog_, IDC_MINUTES, EM_SETLIMITTEXT, 2, 0);
     fill();
+    followTheme(dialog_);
 
     // Centred on the screen it opens on, now that it has its height.
     RECT window{};
@@ -429,7 +440,7 @@ void SettingsWindow::toggle(size_t index) {
     });
     model_.readLinks();
     changedByUser();
-    if (done && !connected) MessageBoxW(dialog_, tool.connectedNote, L"Tapalight", MB_OK | MB_ICONINFORMATION);
+    if (done && !connected) showMessage(instance_, dialog_, tool.connectedNote, MB_ICONINFORMATION);
     // The app may have quit while the box was up: nothing may be done here after it.
 }
 
@@ -440,7 +451,8 @@ void SettingsWindow::chooseColour(size_t index) {
     choice.hwndOwner = dialog_;
     choice.rgbResult = RGB(before.r, before.g, before.b);
     choice.lpCustColors = custom_;
-    choice.Flags = CC_RGBINIT | CC_FULLOPEN;
+    choice.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ENABLEHOOK;
+    choice.lpfnHook = colourDialog;
     if (!ChooseColorW(&choice) || !dialog_) return;  // cancelled, or closed from the tray meanwhile
     Look &look = model_.config.looks.*kRows[index].second;
     look.r = GetRValue(choice.rgbResult);
@@ -456,19 +468,7 @@ void SettingsWindow::drawColour(const DRAWITEMSTRUCT &item) {
     const int row = static_cast<int>(item.CtlID) - IDC_COLOUR;
     if (row < 0 || row >= static_cast<int>(std::size(kRows))) return;
     const Look &look = model_.config.looks.*kRows[row].second;
-    RECT r = item.rcItem;
-    FillRect(item.hDC, &r, GetSysColorBrush(COLOR_BTNFACE));
-    DrawEdge(item.hDC, &r, item.itemState & ODS_SELECTED ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT | BF_ADJUST);
-    const int inset = std::max(2, static_cast<int>(r.bottom - r.top) / 7);
-    InflateRect(&r, -inset, -inset);
-    SetDCBrushColor(item.hDC, RGB(look.r, look.g, look.b));
-    FillRect(item.hDC, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    FrameRect(item.hDC, &r, GetSysColorBrush(COLOR_BTNSHADOW));
-    if (item.itemState & ODS_FOCUS && !(item.itemState & ODS_NOFOCUSRECT)) {
-        InflateRect(&r, 1, 1);
-        SetTextColor(item.hDC, RGB(0, 0, 0));
-        DrawFocusRect(item.hDC, &r);
-    }
+    drawSwatch(item, RGB(look.r, look.g, look.b));
 }
 
 }  // namespace tl

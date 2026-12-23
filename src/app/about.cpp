@@ -2,7 +2,9 @@
 
 #include <commctrl.h>
 
+#include "app/message.h"
 #include "app/resource.h"
+#include "app/theme.h"
 #include "app/version.h"
 #include "core/text.h"
 
@@ -36,6 +38,7 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_INITDIALOG:
             loadIcon(dialog, *about);
             SetDlgItemTextW(dialog, IDC_ABOUTNAME, L"Tapalight " TL_VERSION);
+            followTheme(dialog);
             return TRUE;
         case WM_DPICHANGED:
             PostMessageW(dialog, kScaled, 0, 0);
@@ -48,17 +51,16 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
             return TRUE;
         case WM_NOTIFY: {
             const auto &note = *reinterpret_cast<const NMHDR *>(lParam);
-            if (note.code != static_cast<UINT>(NM_CLICK) && note.code != static_cast<UINT>(NM_RETURN)) return FALSE;
+            if (note.code != static_cast<UINT>(NM_CLICK) && note.code != static_cast<UINT>(NM_RETURN)) break;
             const std::string link = note.idFrom == IDC_SOURCE    ? TL_SOURCE_LINK
                                      : note.idFrom == IDC_SUPPORT ? TL_SUPPORT_LINK
                                                                   : "";
             if (!link.empty() && !about->open(link))
-                MessageBoxW(dialog, (L"This could not be opened: " + wide(link)).c_str(), L"Tapalight",
-                            MB_OK | MB_ICONWARNING);
+                showMessage(about->instance, dialog, L"This could not be opened: " + wide(link), MB_ICONWARNING);
             return TRUE;
         }
     }
-    return FALSE;
+    return themeDialogMessage(dialog, message, wParam, lParam);
 }
 
 }  // namespace
