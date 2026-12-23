@@ -91,7 +91,7 @@ TEST(window_problem_says_each_thing_once) {
 
 TEST(action_text_has_the_group_first) {
     CHECK(action_text(findAction("own", Kind::Key)) == L"Keep its own function");
-    CHECK(action_text(findAction("ai-stop", Kind::Key)) == L"AI: Stop");
+    CHECK(action_text(findAction("ai-stop", Kind::Key)) == L"AI: Stop or reject (Esc)");
     CHECK(action_text(findAction("scroll", Kind::Turn)) == L"Keyboard: Scroll");
 }
 

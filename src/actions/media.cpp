@@ -26,7 +26,7 @@ constexpr Action kActions[] = {
      .press = sendKeys<previous>},
     {.id = "media-mute", .name = L"Mute", .group = kGroup, .kind = Kind::Key, .keys = mute, .press = sendKeys<mute>},
     {.id = "volume", .name = L"Volume", .group = kGroup, .kind = Kind::Turn, .keys = volume,
-     .press = sendKeys<volume>},
+     .press = sendKeys<volume>, .caption = L"Volume", .common = 3},
     {.id = "tracks", .name = L"Previous and next track", .group = kGroup, .kind = Kind::Turn, .keys = tracks,
      .press = sendKeys<tracks>},
 };

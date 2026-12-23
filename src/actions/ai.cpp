@@ -114,6 +114,12 @@ void stop(const Call &call) {
     if (call.world.front()) tap(call.world, {{VK_ESCAPE}});
 }
 
+// One Enter for each press, and from Tapalight: a key that the keypad sends repeats while it is held, and would
+// approve one thing after another.
+void accept(const Call &call) {
+    if (call.world.front()) tap(call.world, {{VK_RETURN}});
+}
+
 // Both do nothing for a tool that this version does not know, or that has no app.
 bool hasApp(const Tool &tool) { return tool.app != nullptr; }
 void openApp(const Call &call) {
@@ -153,11 +159,16 @@ void startDictating(const Call &call) { call.memory.dictating.press(call.world, 
 void stopDictating(const Call &call) { call.memory.dictating.release(call.world); }
 
 constexpr Action kActions[] = {
-    {.id = "ai-attention", .name = L"Go to the session that needs you", .group = kGroup, .kind = Kind::Key,
-     .press = attention},
+    {.id = "ai-accept", .name = L"Accept or send (Enter)", .group = kGroup, .kind = Kind::Key, .press = accept,
+     .warning = L"Accept presses Enter, in an AI app or a terminal only. Read what it approves.",
+     .caption = L"Accept", .common = 1},
+    {.id = "ai-stop", .name = L"Stop or reject (Esc)", .group = kGroup, .kind = Kind::Key, .press = stop,
+     .caption = L"Stop", .common = 2},
     {.id = "ai-dictate", .name = L"Dictate (hold to talk)", .group = kGroup, .kind = Kind::Key,
-     .detail = Detail::Dictation, .press = startDictating, .release = stopDictating, .sent = sentToDictate},
-    {.id = "ai-stop", .name = L"Stop", .group = kGroup, .kind = Kind::Key, .press = stop},
+     .detail = Detail::Dictation, .press = startDictating, .release = stopDictating, .sent = sentToDictate,
+     .caption = L"Dictate", .common = 3},
+    {.id = "ai-attention", .name = L"Go to the session that needs you", .group = kGroup, .kind = Kind::Key,
+     .press = attention, .caption = L"Go to session", .common = 4},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
@@ -166,7 +177,7 @@ constexpr Action kActions[] = {
     {.id = "lights-clear", .name = L"Clear a finished light", .group = kGroup, .kind = Kind::Key,
      .press = clearLights},
     {.id = "sessions", .name = L"Step through the AI sessions", .group = kGroup, .kind = Kind::Turn,
-     .press = stepSessions},
+     .press = stepSessions, .caption = L"Sessions", .common = 2},
 };
 
 }  // namespace

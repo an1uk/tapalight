@@ -140,6 +140,8 @@ struct Action {
     void (*release)(const Call &) = nullptr;  // nullptr if it has nothing to let go
     const wchar_t *warning = L"";
     Sent (*sent)(const tl::Dictation &, const Scene &) = nullptr;  // if its key depends on the app in front
+    const wchar_t *caption = L"";  // what a keycap in the window shows for it; its name if this is empty
+    int common = 0;  // its place in the short list of its kind, from 1; 0 if it is only among all the others
 };
 
 std::span<const Action *const> allActions();  // in the order shown, those of a group together

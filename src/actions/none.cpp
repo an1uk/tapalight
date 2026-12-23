@@ -7,13 +7,13 @@ namespace {
 
 void nothing(const Call &) {}
 
-constexpr const wchar_t *kOwn = L"Keep its own function", *kNone = L"Nothing";
+constexpr const wchar_t *kOwn = L"Keep its own function", *kOwnShort = L"Its own", *kNone = L"Nothing";
 
 constexpr Action kActions[] = {
-    {.id = "own", .name = kOwn, .group = L"", .kind = Kind::Key, .press = nothing},
-    {.id = "none", .name = kNone, .group = L"", .kind = Kind::Key, .press = nothing},
-    {.id = "own", .name = kOwn, .group = L"", .kind = Kind::Turn, .press = nothing},
-    {.id = "none", .name = kNone, .group = L"", .kind = Kind::Turn, .press = nothing},
+    {.id = "own", .name = kOwn, .group = L"", .kind = Kind::Key, .press = nothing, .caption = kOwnShort},
+    {.id = "none", .name = kNone, .group = L"", .kind = Kind::Key, .press = nothing, .caption = kNone},
+    {.id = "own", .name = kOwn, .group = L"", .kind = Kind::Turn, .press = nothing, .caption = kOwnShort},
+    {.id = "none", .name = kNone, .group = L"", .kind = Kind::Turn, .press = nothing, .caption = kNone},
 };
 
 }  // namespace

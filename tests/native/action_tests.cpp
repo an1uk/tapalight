@@ -49,7 +49,7 @@ TEST(Action_ids_are_unique_and_every_action_is_whole) {
         CHECK(action->warning);
         CHECK(action->press);
     }
-    for (const char *id : {"own", "none", "ai-attention", "ai-dictate", "ai-stop", "ai-open", "ai-new",
+    for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-open", "ai-new",
                            "lights-pause", "lights-clear", "shortcut", "copy",
                            "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
                            "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
@@ -88,6 +88,58 @@ TEST(Details_and_warnings) {
     CHECK(findAction("copy", Kind::Key).detail == Detail::None);
     CHECK(findAction("enter", Kind::Key).warning == std::wstring(L"Enter can approve something you have not read."));
     CHECK(findAction("copy", Kind::Key).warning == std::wstring());
+    CHECK(findAction("ai-accept", Kind::Key).warning ==
+          std::wstring(L"Accept presses Enter, in an AI app or a terminal only. Read what it approves."));
+    CHECK(findAction("ai-accept", Kind::Key).detail == Detail::None);
+}
+
+TEST(The_common_actions_say_what_they_press) {
+    CHECK(findAction("ai-accept", Kind::Key).name == std::wstring(L"Accept or send (Enter)"));
+    CHECK(findAction("ai-stop", Kind::Key).name == std::wstring(L"Stop or reject (Esc)"));
+}
+
+namespace {
+
+// The ids of the short list of that kind, in its order.
+std::vector<std::string_view> shortList(Kind kind) {
+    std::vector<const Action *> common;
+    for (const Action *action : allActions())
+        if (action->kind == kind && action->common) common.push_back(action);
+    std::ranges::sort(common, {}, &Action::common);
+    std::vector<std::string_view> ids;
+    for (const Action *action : common) ids.push_back(action->id);
+    return ids;
+}
+
+}  // namespace
+
+TEST(The_short_list_of_each_kind_is_what_such_keypads_do) {
+    CHECK(shortList(Kind::Key) == std::vector<std::string_view>{"ai-accept", "ai-stop", "ai-dictate", "ai-attention"});
+    CHECK(shortList(Kind::Turn) == std::vector<std::string_view>{"scroll", "sessions", "volume"});
+}
+
+TEST(The_places_in_a_short_list_are_1_to_5_with_none_twice) {
+    for (const Kind kind : {Kind::Key, Kind::Turn}) {
+        std::vector<int> places;
+        for (const Action *action : allActions())
+            if (action->kind == kind && action->common) places.push_back(action->common);
+        std::ranges::sort(places);
+        CHECK(places.size() <= 5);
+        for (size_t i = 0; i < places.size(); i++) CHECK(places[i] == static_cast<int>(i) + 1);
+    }
+}
+
+TEST(A_caption_fits_a_keycap) {
+    for (const Action *action : allActions()) {
+        REQUIRE(action->caption);
+        const std::wstring caption = action->caption;
+        CHECK(caption.size() <= 14);
+        // One that is common, or that a control has before anything is chosen, has a caption of its own.
+        if (action->common || action->id == "own" || action->id == "none") CHECK(!caption.empty());
+    }
+    CHECK(findAction("ai-accept", Kind::Key).caption == std::wstring(L"Accept"));
+    CHECK(findAction("ai-attention", Kind::Key).caption == std::wstring(L"Go to session"));
+    CHECK(findAction("copy", Kind::Key).caption == std::wstring());  // its name is short enough
 }
 
 TEST(Only_dictation_has_something_to_let_go) {
@@ -198,6 +250,15 @@ TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
     for (const Place &app : {at::claude, at::codex, at::terminal}) {
         r.world.inFront = app;
         CHECK(r.pressed("ai-stop") == tapped("Esc"));
+    }
+}
+
+TEST(Accept_sends_one_Enter_to_an_AI_app_or_a_terminal_only) {
+    Rig r;
+    CHECK(r.pressed("ai-accept").empty());
+    for (const Place &app : {at::claude, at::codex, at::terminal}) {
+        r.world.inFront = app;
+        CHECK(r.pressed("ai-accept") == tapped("Enter"));
     }
 }
 
@@ -692,6 +753,18 @@ TEST(What_each_control_asks_of_the_keypad) {
     CHECK(at(Control::Press).keys.empty());
     CHECK(at(Control::TurnLeft).keys == std::vector{media(11)} && at(Control::TurnLeft).now == media(11));
     CHECK(at(Control::TurnRight).keys == std::vector{media(10)} && at(Control::TurnRight).now == media(10));
+}
+
+TEST(The_keypad_is_never_lent_Enter_to_accept_as_a_held_key_repeats) {
+    const Action &accept = findAction("ai-accept", Kind::Key);
+    CHECK(!accept.keys && !accept.sent && !accept.release);
+    Keys keys;
+    keys.left.action = "ai-accept";
+    const int left = static_cast<int>(Control::Left);
+    for (const Place &front : {at::none, at::claude, at::codex, at::terminal}) {
+        const KeyWish wish = wishesFor(keys, scene(front))[left];
+        CHECK(wish.keys == std::vector{neutralKey(left)} && wish.now == neutralKey(left));
+    }
 }
 
 namespace {
