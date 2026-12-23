@@ -52,7 +52,7 @@ END
     EDITTEXT IDC_SHORTCUT + n, 75, y, 158, 13, ES_AUTOHSCROLL
 #define PRESS_IT "Click in a box and press the shortcut. For Tab, Esc or one that Windows keeps for itself, type its name instead."
 
-IDD_SETTINGS DIALOGEX 0, 0, 260, 288
+IDD_SETTINGS DIALOGEX 0, 0, 260, 285
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Tapalight"
 FONT 9, "Segoe UI"
@@ -66,9 +66,9 @@ BEGIN
     // after a list is its height when it is open. The caps of the picture are made when the window opens.
     LTEXT "Layout", IDC_LAYOUTLABEL, 7, 41, 30, 9
     COMBOBOX IDC_LAYOUT, 39, 39, 214, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    CONTROL "Keypad", IDC_PICTURE, KEYPAD_CLASS, WS_CLIPCHILDREN, 7, 55, 246, 58, WS_EX_CONTROLPARENT
-    LTEXT "", IDC_KEYHINT, 7, 116, 246, 9, SS_NOPREFIX
-    LTEXT "", IDC_KEYTITLE, 7, 128, 246, 9, SS_NOPREFIX
+    CONTROL "Keypad", IDC_PICTURE, KEYPAD_CLASS, WS_CLIPCHILDREN, 7, 54, 246, 58, WS_EX_CONTROLPARENT
+    LTEXT "", IDC_KEYHINT, 7, 114, 246, 9, SS_NOPREFIX
+    LTEXT "", IDC_KEYTITLE, 7, 125, 246, 9, SS_NOPREFIX
     KEY_CHOICE(0, WS_GROUP | WS_TABSTOP)
     KEY_CHOICE(1, 0)
     KEY_CHOICE(2, 0)
@@ -76,21 +76,21 @@ BEGIN
     KEY_CHOICE(4, 0)
     KEY_CHOICE(5, 0)
     KEY_CHOICE(6, 0)
-    COMBOBOX IDC_KEYOTHER, KEY_OTHER_LEFT, KEY_LAST_CHOICE - 1, 127, 200, \
+    COMBOBOX IDC_KEYOTHER, KEY_OTHER_LEFT, KEY_LAST_CHOICE - 1, 140, 200, \
         CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
-    PUSHBUTTON "Set up...", IDC_KEYMORE, KEY_MORE_LEFT, KEY_LAST_CHOICE - 2, 46, 13
+    PUSHBUTTON "Set up...", IDC_KEYMORE, KEY_MORE_LEFT, KEY_LAST_CHOICE - 2, 38, 13
     LTEXT "", IDC_KEYWARNING, KEY_WARNING_LEFT, KEY_LAST_CHOICE + KEY_CHOICE_STEP + 2, 246, 18, SS_NOPREFIX
     LTEXT "Changes are temporary: quitting Tapalight brings your own keys back. Quit Tapalight before using a keypad configurator. F19 to F24 are taken from every keyboard while in use.", \
-        IDC_KEYNOTE, 7, 201, 246, 26
+        IDC_KEYNOTE, 7, 198, 246, 26
     // While a layout is offered: a line in place of the list of layouts, and two buttons in place of the choices.
     LTEXT "Not on yet. This is the layout most people use with AI coding tools.", IDC_OFFER, 7, 41, 246, 9
-    PUSHBUTTON "Use this layout", IDC_USELAYOUT, 7, 118, 80, 14
-    PUSHBUTTON "Choose my own", IDC_CHOOSEOWN, 91, 118, 80, 14
+    PUSHBUTTON "Use this layout", IDC_USELAYOUT, 7, 116, 80, 14
+    PUSHBUTTON "Choose my own", IDC_CHOOSEOWN, 91, 116, 80, 14
 
     // The page "AI tools": a note, and the list with the rest of it, which scrolls if there are more tools than fit.
     LTEXT "Every AI tool Tapalight works with is listed, whether or not you have it. Tapalight does not look for what is installed; it reads only the settings file of each tool, to see whether it is connected.", \
         IDC_TOOLSNOTE, 7, 39, 246, 26
-    CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 68, 246, 159, WS_EX_CONTROLPARENT
+    CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 68, 246, 156, WS_EX_CONTROLPARENT
 
     // The page "Status lights".
     LOOK_ROW(0, 39, "Working", "Working colour")
@@ -105,10 +105,10 @@ BEGIN
         IDC_SWEEPNOTE, 7, 130, 246, 26
     // Everything that is wrong, scrollable; hidden while nothing is, and lower if the screen is. It and what is
     // under it move when its height changes.
-    EDITTEXT IDC_PROBLEM, 7, 230, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
-    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 270, 110, 10
-    PUSHBUTTON "About", IDC_ABOUT, 141, 268, 54, 14
-    PUSHBUTTON "Close", IDCANCEL, 199, 268, 54, 14
+    EDITTEXT IDC_PROBLEM, 7, 227, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE
+    AUTOCHECKBOX "Start with Windows", IDC_STARTUP, 7, 267, 110, 10
+    PUSHBUTTON "About", IDC_ABOUT, 141, 265, 54, 14
+    PUSHBUTTON "Close", IDCANCEL, 199, 265, 54, 14
 END
 
 IDD_SHORTCUT DIALOGEX 10, 30, 240, 112

@@ -135,9 +135,11 @@ Choosing a layout keeps the dictation shortcuts, as the two buttons did.
   changes anything. Neither is the window's default button: Enter in this window presses what has the focus, on
   every page, and a default here would be pressed from the other two.
   Choosing "My keypad's own keys" later does not bring the offer back until the window is opened again **(call)**.
-- The page is 39 dialog units higher than the five rows were. The other pages grow with it, and the list of AI
-  tools shows more rows. With the choices one under the other it was 71 higher, which a 1080-line screen at 175 %
-  and a 768-line one at 125 % have no room for (worked out from the sizes at 100, 125 and 150 %, not tried).
+- The page is 36 dialog units higher than the five rows were. The other pages grow with it, and the list of AI
+  tools shows more rows. With the choices one under the other it was 71 higher. As built the window is 947 pixels
+  high at 150 %, which a 1080-line screen has room for; at 175 % there it is within a few pixels of fitting, one
+  way or the other (worked out from the sizes at 100, 125 and 150 %, not tried), and at 200 % it does not fit, as
+  it did up to 0.5.
 - Colours are those of the dark windows while Windows is dark, and Windows' own otherwise: a cap is drawn as a box
   to type in is, so in high contrast its edge and words are the ones the user's scheme keeps readable.
 

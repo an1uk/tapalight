@@ -61,14 +61,14 @@
 #define IDC_KEYCAP 180
 #define IDC_KEYS_END 185
 // Where the choices are, in dialog units: the first, and from one to the next.
-#define KEY_CHOICE_TOP 139
+#define KEY_CHOICE_TOP 136
 #define KEY_CHOICE_STEP 10
 #define KEY_CHOICE_LEFT 11
 #define KEY_CHOICE_WIDTH 121
 #define KEY_CHOICE_ACROSS 123
-#define KEY_ELSE_WIDTH 62
-#define KEY_OTHER_LEFT 76
-#define KEY_MORE_LEFT 207
+#define KEY_ELSE_WIDTH 60
+#define KEY_OTHER_LEFT 72
+#define KEY_MORE_LEFT 215
 #define KEY_WARNING_LEFT 7
 
 // Made at run time in the list of tools, IDC_TOOL_SPAN for each.
