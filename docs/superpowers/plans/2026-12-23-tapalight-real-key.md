@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Holding the dictation key while Claude is in front makes the keypad itself send Right Ctrl.
+**Goal:** The keypad itself sends every key that a configured action stands for; above all Right Ctrl while Claude is in front.
 
 **Architecture:** `AiApp` gains `bool realKeyOnly`. The engine, which owns the keypad, is told of a new front app by a WinEvent hook and lends each dictating control either its neutral key or the app's shortcut. `KeypadKeys` recognises both as its own.
 
@@ -36,10 +36,18 @@
 
 - [ ] Failing tests first, for every line of the spec section and of Review Focus. Implement. Unit tests, full build and e2e pass. Commit.
 
-### Task 2: Words, version
+### Task 2: Every action that is a plain key
+
+**Files:** `src/actions/*` (an action says which key it is; the engine asks, and names no action), `src/core/{chord,packets,keypad_keys}.{h,cpp}`, `src/app/{engine,hands,binding_dialog}.{h,cpp}`, tests, `tests/e2e.py`.
+
+- Follow the table in the spec, "The same for every action that is a plain key". Media record: mode byte 0x10 = 3, 0x14 = code, 0x15 to 0x17 = 0.
+- Tests to have: each row of the table; a layout where the letters lie elsewhere (AZERTY: Ctrl+Z, Ctrl+A) and a change of layout; a shortcut the keypad cannot send is still sent by Tapalight, once and not twice; no action is done both by the keypad and by Tapalight, also around a change of settings; a held Stop gives one Esc; the keys of 0.3.1's config.json need no change by the user.
+- [ ] Failing tests first. Implement. Unit tests, full build and e2e pass. Commit.
+
+### Task 3: Words, version
 
 **Files:** `src/app/{binding_dialog,labels}.cpp`, `src/tools/claude_code.cpp`, `src/app/version.h` (0.3.2), `README.md`, tests.
 
 - Claude's note: `In Claude, open Settings, Desktop app, Quick write and turn on "Dictate anywhere". Hold the key while you speak.`
-- README: the same path, why the keypad sends this key itself, that going to Claude takes one press and dictating the next, and what was seen on 2026-12-23: words appear in Claude with the key from the keypad, and nothing happens with one from a program.
+- README: which actions the keypad sends and which Tapalight sends, in a few words; that a held key repeats; the same path, why the keypad sends this key itself, that going to Claude takes one press and dictating the next, and what was seen on 2026-12-23: words appear in Claude with the key from the keypad, and nothing happens with one from a program.
 - [ ] Unit tests, full build and e2e pass; look at pictures of the dialog. Commit.

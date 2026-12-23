@@ -220,3 +220,26 @@ owner asked for this: "make the app make the fiio to send the right ctrl keypres
   held, dictates. Tapalight sends no software key that such an app would ignore.
 - A shortcut that the keypad cannot send is refused in the dialog, with the reason.
 - The dialog and the README give the whole path to the setting, and say that the key has to be held while speaking.
+
+### The same for every action that is a plain key
+The owner then asked: "make all configurations so they send the actual key necessary". So a control whose action is
+nothing but a key is lent that key itself, and Tapalight sends nothing for it.
+
+| Action | Sent by |
+|---|---|
+| Play, next, previous, mute, volume, tracks | the keypad, as a media key |
+| Copy, paste, undo, screenshot, Enter, tabs, undo and redo, show the desktop, Windows' dictation, the user's own shortcuts | the keypad, as a shortcut |
+| Dictation where a key is held (Claude, a terminal) | the keypad, while that app is in front |
+| Dictation where one tap starts it and another ends it (Codex) | Tapalight, because the release has to send the second tap |
+| Stop | Tapalight: only an AI app or a terminal may get Esc, and exactly one, as a held key repeats and two mean something else in Claude Code |
+| Scroll, zoom | Tapalight: they are the mouse wheel |
+| Going to a session or an app, opening, locking, the lights | Tapalight: they are no keys |
+
+- These assignments, dictation apart, do not depend on the app in front, so changing apps writes nothing for them.
+- **A shortcut that the keypad cannot send** (more than one key besides the modifiers, or a key without a USB code) is
+  sent by Tapalight as before. Only an app that hears nothing but real keys has it refused in the dialog.
+- **Letters go by the user's keyboard layout.** The keypad sends a position on the keyboard, not a letter, so the
+  position is looked up in the layout in use, and again when the layout changes.
+- A held key now repeats as on any keyboard. The README says so.
+- The keypad's own assignment stays where it already sends the wanted key. Only the exact record that the chosen
+  action needs may be written; the media codes are those seen in the owner's own assignments: 8, 10, 11, 12, 14, 15.
