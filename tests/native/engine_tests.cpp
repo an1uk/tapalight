@@ -149,7 +149,7 @@ constexpr unsigned kThree = 1u << static_cast<int>(Control::Left) | 1u << static
 
 Config suggested() {
     Config config;
-    config.keys = suggestedKeys();
+    config.keys = findLayout("sessions")->keys;
     return config;
 }
 
@@ -387,7 +387,7 @@ TEST(engine_lends_keys_for_the_chosen_actions_and_gives_them_back) {
     auto e = engine(pad, dir.path);
     e->setConfig(suggested());
     REQUIRE(taken(*e, kThree));
-    CHECK(e->snapshot().keys == suggestedKeys());
+    CHECK(e->snapshot().keys == findLayout("sessions")->keys);
     CHECK(assigned(dir.path));
     e->setConfig({});  // every action removed
     REQUIRE(taken(*e, 0));
@@ -452,7 +452,7 @@ TEST(engine_gives_back_the_keys_of_one_that_was_killed) {
         auto pad = std::make_shared<Pad>();
         const auto own = pad->port.keys;
         // What a killed one leaves: neutral keys on the keypad, and the user's own on file.
-        KeypadKeys(dir.path).apply(pad->port, wishesFor(suggestedKeys()));
+        KeypadKeys(dir.path).apply(pad->port, wishesFor(findLayout("sessions")->keys));
         REQUIRE(pad->port.keys != own);
         if (stillWanted) saveConfig(dir.path, suggested());
         auto e = engine(pad, dir.path);

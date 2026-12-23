@@ -155,7 +155,8 @@ bool KeysPage::command(int id, int code) {
     Keys &keys = model_.config.keys;
     if (id == IDC_SUGGESTED || id == IDC_OWNKEYS) {
         const Dictation dictation = keys.dictation;
-        keys = id == IDC_SUGGESTED ? suggestedKeys() : Keys{};
+        // What this button has always set, until the page has the list of layouts.
+        keys = id == IDC_SUGGESTED ? findLayout("sessions")->keys : Keys{};
         keys.dictation = dictation;
         store();
     } else if (id >= IDC_KEYMORE && id < IDC_KEYMORE + kCount) {

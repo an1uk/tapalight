@@ -2,7 +2,9 @@
 #pragma once
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
+#include <string_view>
 
 #include "core/looks.h"
 
@@ -35,8 +37,17 @@ struct Keys {
     bool operator==(const Keys &) const = default;
 };
 
-// What the window offers. No control does any of it until the user chooses it.
-Keys suggestedKeys();
+// A choice for the whole keypad. No control does any of it until the user chooses it.
+struct Layout {
+    std::string_view id;
+    const wchar_t *name;
+    Keys keys;
+};
+// The first is the one the window offers.
+std::span<const Layout> layouts();
+const Layout *findLayout(std::string_view id);  // nullptr if there is none
+// The layout whose five actions those are, whatever the shortcuts for dictation; nullptr for the user's own choice.
+const Layout *layoutOf(const Keys &keys);
 
 constexpr size_t kLongestText = 2000;  // bytes in one string of the keys: beyond any path or address
 

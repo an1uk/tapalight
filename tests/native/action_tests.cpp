@@ -71,11 +71,21 @@ TEST(An_unknown_action_is_the_controls_own_function) {
     CHECK(findAction("ai-stop", Kind::Turn).id == "own");
 }
 
-TEST(The_suggested_actions_exist) {
-    const Keys keys = suggestedKeys();
-    for (const Binding *binding : {&keys.left, &keys.middle, &keys.right, &keys.press})
-        CHECK(findAction(binding->action, Kind::Key).id == binding->action);
-    CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
+TEST(The_actions_of_every_layout_exist) {
+    for (const Layout &layout : layouts()) {
+        const Keys &keys = layout.keys;
+        for (const Binding *binding : {&keys.left, &keys.middle, &keys.right, &keys.press})
+            CHECK(findAction(binding->action, Kind::Key).id == binding->action);
+        CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
+    }
+}
+
+TEST(A_layout_asks_nothing_of_the_user) {
+    for (const Layout &layout : layouts())
+        for (int key = 0; key < kKeys; key++) {
+            const Detail detail = actionOf(layout.keys, key).detail;
+            CHECK(detail == Detail::None || detail == Detail::Dictation);  // which works as each tool has it
+        }
 }
 
 TEST(Details_and_warnings) {
@@ -744,7 +754,7 @@ constexpr KeypadKey kNeutral = {kKeyboardMode, 0, 0x6F};  // F20, the middle key
 
 TEST(What_each_control_asks_of_the_keypad) {
     for (const KeyWish &wish : wishesFor({}, scene(at::none))) CHECK(wish.keys.empty());
-    Keys keys = suggestedKeys();
+    Keys keys = findLayout("sessions")->keys;
     keys.left.action = "from-a-later-version";
     keys.middle.action = "none";
     keys.right.action = "volume";  // the dial's
