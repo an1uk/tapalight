@@ -49,7 +49,8 @@ TEST(Action_ids_are_unique_and_every_action_is_whole) {
         CHECK(action->warning);
         CHECK(action->press);
     }
-    for (const char *id : {"own", "none", "ai-attention", "ai-dictate", "ai-stop", "ai-open", "ai-new",
+    for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-mode", "ai-open",
+                           "ai-new",
                            "lights-pause", "lights-clear", "shortcut", "copy",
                            "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
                            "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
@@ -70,11 +71,21 @@ TEST(An_unknown_action_is_the_controls_own_function) {
     CHECK(findAction("ai-stop", Kind::Turn).id == "own");
 }
 
-TEST(The_suggested_actions_exist) {
-    const Keys keys = suggestedKeys();
-    for (const Binding *binding : {&keys.left, &keys.middle, &keys.right, &keys.press})
-        CHECK(findAction(binding->action, Kind::Key).id == binding->action);
-    CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
+TEST(The_actions_of_every_layout_exist) {
+    for (const Layout &layout : layouts()) {
+        const Keys &keys = layout.keys;
+        for (const Binding *binding : {&keys.left, &keys.middle, &keys.right, &keys.press})
+            CHECK(findAction(binding->action, Kind::Key).id == binding->action);
+        CHECK(findAction(keys.turn.action, Kind::Turn).id == keys.turn.action);
+    }
+}
+
+TEST(A_layout_asks_nothing_of_the_user) {
+    for (const Layout &layout : layouts())
+        for (int key = 0; key < kKeys; key++) {
+            const Detail detail = actionOf(layout.keys, key).detail;
+            CHECK(detail == Detail::None || detail == Detail::Dictation);  // which works as each tool has it
+        }
 }
 
 TEST(Details_and_warnings) {
@@ -88,6 +99,66 @@ TEST(Details_and_warnings) {
     CHECK(findAction("copy", Kind::Key).detail == Detail::None);
     CHECK(findAction("enter", Kind::Key).warning == std::wstring(L"Enter can approve something you have not read."));
     CHECK(findAction("copy", Kind::Key).warning == std::wstring());
+    CHECK(findAction("ai-accept", Kind::Key).warning ==
+          std::wstring(L"Accept presses Enter, in an AI app or a terminal only. Read what it approves."));
+    CHECK(findAction("ai-accept", Kind::Key).detail == Detail::None);
+}
+
+TEST(The_common_actions_say_what_they_press) {
+    CHECK(findAction("ai-accept", Kind::Key).name == std::wstring(L"Accept or send (Enter)"));
+    CHECK(findAction("ai-stop", Kind::Key).name == std::wstring(L"Stop or reject (Esc)"));
+    // Its key is each tool's own, so the name gives none.
+    CHECK(findAction("ai-mode", Kind::Key).name == std::wstring(L"Switch mode"));
+    CHECK(findAction("ai-mode", Kind::Key).caption == std::wstring(L"Mode"));
+}
+
+namespace {
+
+// The ids of the short list of that kind, in its order.
+std::vector<std::string_view> shortList(Kind kind) {
+    std::vector<const Action *> common;
+    for (const Action *action : allActions())
+        if (action->kind == kind && action->common) common.push_back(action);
+    std::ranges::sort(common, {}, &Action::common);
+    std::vector<std::string_view> ids;
+    for (const Action *action : common) ids.push_back(action->id);
+    return ids;
+}
+
+}  // namespace
+
+TEST(The_short_list_of_each_kind_is_what_such_keypads_do) {
+    CHECK(shortList(Kind::Key) == std::vector<std::string_view>{"ai-accept", "ai-stop", "ai-dictate", "ai-attention",
+                                                                    "ai-mode"});
+    CHECK(shortList(Kind::Turn) == std::vector<std::string_view>{"scroll", "sessions", "volume"});
+}
+
+TEST(The_places_in_a_short_list_are_1_to_5_with_none_twice) {
+    for (const Kind kind : {Kind::Key, Kind::Turn}) {
+        std::vector<int> places;
+        for (const Action *action : allActions())
+            if (action->kind == kind && action->common) places.push_back(action->common);
+        std::ranges::sort(places);
+        CHECK(places.size() <= 5);
+        for (size_t i = 0; i < places.size(); i++) CHECK(places[i] == static_cast<int>(i) + 1);
+    }
+}
+
+TEST(A_caption_fits_a_keycap) {
+    for (const Action *action : allActions()) {
+        REQUIRE(action->caption);
+        const std::wstring caption = action->caption;
+        CHECK(caption.size() <= 14);
+        // And the name of any other is short enough to stand on one itself.
+        if (caption.empty()) CHECK(std::wstring(action->name).size() <= 14);
+        // One that is common, or that a control has before anything is chosen, has a caption of its own.
+        if (action->common || action->id == "own" || action->id == "none") CHECK(!caption.empty());
+        // The choices stand two side by side, so the name of one has half the width of the page.
+        if (action->common || action->id == "own") CHECK(std::wstring(action->name).size() <= 34);
+    }
+    CHECK(findAction("ai-accept", Kind::Key).caption == std::wstring(L"Accept"));
+    CHECK(findAction("ai-attention", Kind::Key).caption == std::wstring(L"Go to session"));
+    CHECK(findAction("copy", Kind::Key).caption == std::wstring());  // its name is short enough
 }
 
 TEST(Only_dictation_has_something_to_let_go) {
@@ -198,6 +269,15 @@ TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
     for (const Place &app : {at::claude, at::codex, at::terminal}) {
         r.world.inFront = app;
         CHECK(r.pressed("ai-stop") == tapped("Esc"));
+    }
+}
+
+TEST(Accept_sends_one_Enter_to_an_AI_app_or_a_terminal_only) {
+    Rig r;
+    CHECK(r.pressed("ai-accept").empty());
+    for (const Place &app : {at::claude, at::codex, at::terminal}) {
+        r.world.inFront = app;
+        CHECK(r.pressed("ai-accept") == tapped("Enter"));
     }
 }
 
@@ -678,7 +758,7 @@ constexpr KeypadKey kNeutral = {kKeyboardMode, 0, 0x6F};  // F20, the middle key
 
 TEST(What_each_control_asks_of_the_keypad) {
     for (const KeyWish &wish : wishesFor({}, scene(at::none))) CHECK(wish.keys.empty());
-    Keys keys = suggestedKeys();
+    Keys keys = findLayout("sessions")->keys;
     keys.left.action = "from-a-later-version";
     keys.middle.action = "none";
     keys.right.action = "volume";  // the dial's
@@ -692,6 +772,18 @@ TEST(What_each_control_asks_of_the_keypad) {
     CHECK(at(Control::Press).keys.empty());
     CHECK(at(Control::TurnLeft).keys == std::vector{media(11)} && at(Control::TurnLeft).now == media(11));
     CHECK(at(Control::TurnRight).keys == std::vector{media(10)} && at(Control::TurnRight).now == media(10));
+}
+
+TEST(The_keypad_is_never_lent_Enter_to_accept_as_a_held_key_repeats) {
+    const Action &accept = findAction("ai-accept", Kind::Key);
+    CHECK(!accept.keys && !accept.sent && !accept.release);
+    Keys keys;
+    keys.left.action = "ai-accept";
+    const int left = static_cast<int>(Control::Left);
+    for (const Place &front : {at::none, at::claude, at::codex, at::terminal}) {
+        const KeyWish wish = wishesFor(keys, scene(front))[left];
+        CHECK(wish.keys == std::vector{neutralKey(left)} && wish.now == neutralKey(left));
+    }
 }
 
 namespace {
@@ -1072,4 +1164,60 @@ TEST(Two_apps_still_listening_are_each_told_to_stop) {
     r.tick(4);
     CHECK(r.world.take() == tapped("F9"));
     CHECK(!r.memory.dictating.owes());
+}
+
+TEST(Switch_mode_sends_the_key_that_the_tool_in_front_has_for_it) {
+    Rig r;
+    CHECK(r.pressed("ai-mode").empty());  // nothing in front that could take it
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode") == tapped("Shift+Tab"));  // Claude Code's, the only tool that has one there
+    for (const Place &app : {at::claude, at::codex}) {  // neither app is known to have one
+        r.world.inFront = app;
+        CHECK(r.pressed("ai-mode").empty());
+    }
+    const Action &mode = findAction("ai-mode", Kind::Key);
+    CHECK(!mode.keys && !mode.sent);  // one for each press: a held key would run through the modes
+}
+
+TEST(Switch_mode_in_an_app_sends_that_apps_own_key) {
+    AiApp app{.name = L"Plain", .programs = kPlainPrograms};
+    app.modeKey = "Alt+M";
+    const Tool plain = toolWith(kPlain, &app);
+    const OtherTools with({&plain, findTool("claude")});
+    Rig r;
+    r.world.inFront = Place("plain");
+    CHECK(r.pressed("ai-mode") == tapped("Alt+M"));
+}
+
+TEST(Switch_mode_in_a_terminal_is_for_the_tool_heard_from_last_that_has_a_key) {
+    Tool first = toolWith(kFirst), second = toolWith(kSecond);
+    const Tool bare = toolWith(kBare);
+    first.modeKey = "Alt+M";
+    second.modeKey = "Shift+Tab";
+    const OtherTools with({&bare, &first, &second});
+    Rig r;
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode") == tapped("Alt+M"));  // none was heard from: the first that has one
+    r.world.all = {{"first", "a", Status::Running, 1}, {"second", "b", Status::Running, 2},
+                   {"bare", "c", Status::Running, 3}};
+    CHECK(r.pressed("ai-mode") == tapped("Shift+Tab"));
+}
+
+TEST(Switch_mode_does_nothing_where_no_tool_has_a_key) {
+    const Tool bare = toolWith(kBare);
+    const OtherTools with({&bare});
+    Rig r;
+    r.world.inFront = at::terminal;
+    CHECK(r.pressed("ai-mode").empty());
+}
+
+TEST(Switch_mode_never_sends_Enter_or_what_it_cannot_read) {
+    for (const char *key : {"Enter", "Ctrl+Enter", "no key at all", ""}) {
+        Tool first = toolWith(kFirst);
+        first.modeKey = key;
+        const OtherTools with({&first});
+        Rig r;
+        r.world.inFront = at::terminal;
+        CHECK(r.pressed("ai-mode").empty());
+    }
 }

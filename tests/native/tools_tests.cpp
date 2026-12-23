@@ -62,11 +62,13 @@ TEST(What_a_tool_says_of_its_app_can_be_used) {
             return chord && chordText(*chord) == text;
         };
         CHECK(!tool->terminalDictation || dictates(tool->terminalDictation));
+        CHECK(!tool->modeKey || dictates(tool->modeKey));
         const AiApp *app = tool->app;
         if (!app) continue;
         CHECK(app->name && *app->name);
         for (const auto program : app->programs) CHECK(program.ends_with(L".exe") && findProgram(program));
         CHECK(!app->dictation || dictates(app->dictation));
+        CHECK(!app->modeKey || dictates(app->modeKey));
         // The hook cuts any other id, and the link would then lead nowhere.
         CHECK(!app->sessionLink || tool->hook->wholeSession);
         for (const char *link : {app->waitingLink, app->newLink, app->sessionLink})
@@ -112,4 +114,14 @@ TEST(A_tool_with_nothing_optional_is_never_found_by_program_or_link) {
     CHECK(!findProgram(L""));
     CHECK(linkScheme("claude://code/new").empty());
     for (const Action *action : allActions()) CHECK(!action->offers || !action->offers(bare));
+}
+
+TEST(Only_Claude_Code_in_a_terminal_is_known_to_switch_mode_by_a_key) {
+    for (const Tool *tool : allTools()) {
+        const bool claude = tool->hook->id == "claude";
+        CHECK((tool->modeKey != nullptr) == claude);
+        CHECK(!tool->app || !tool->app->modeKey);
+    }
+    const char *key = findTool("claude")->modeKey;
+    CHECK(key && key == std::string("Shift+Tab"));
 }

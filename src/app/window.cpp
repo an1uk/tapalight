@@ -20,10 +20,20 @@
 namespace tl {
 namespace {
 
-constexpr std::pair<Status, Look Looks::*> kRows[] = {{Status::Running, &Looks::running},
-                                                      {Status::Attention, &Looks::attention},
-                                                      {Status::Done, &Looks::done},
-                                                      {Status::Failed, &Looks::failed}};
+constexpr Status kRows[] = {Status::Running, Status::Attention, Status::Done, Status::Failed};
+
+// The look of a row, in the same order. Each by its name: CodeQL cannot read a member that is reached through a
+// pointer to it, and holds what comes of that to be unset.
+template <typename AllLooks>
+auto &lookOf(AllLooks &looks, size_t row) {
+    switch (row) {
+        case 0: return looks.running;
+        case 1: return looks.attention;
+        case 2: return looks.done;
+        default: return looks.failed;
+    }
+}
+
 // The styles of a look, in the order of the list that offers them.
 struct Style {
     const wchar_t *name;
@@ -151,6 +161,7 @@ void SettingsWindow::open() {
     const INITCOMMONCONTROLSEX tabs{sizeof tabs, ICC_TAB_CLASSES};
     InitCommonControlsEx(&tabs);
     ToolList::registerClass(instance_);
+    KeysPage::registerClasses(instance_);
     if (!CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, proc,
                             reinterpret_cast<LPARAM>(this)))
         return;
@@ -211,10 +222,6 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_SIZE:  // minimised, or back again
             watchKeys();
             return FALSE;
-        case WM_CTLCOLORSTATIC:
-            if (const HBRUSH lit = keys_.colour(reinterpret_cast<HWND>(lParam), reinterpret_cast<HDC>(wParam)))
-                return reinterpret_cast<INT_PTR>(lit);
-            break;
         case WM_TIMER:
             if (wParam == kMinutesTimer) commitMinutes();
             else keys_.message(message, wParam);
@@ -261,10 +268,11 @@ void SettingsWindow::nameButtons(bool name) {
     auto names = tools_.buttonNames();
     for (const auto &[id, text] : KeysPage::buttonNames()) names.emplace_back(item(id), text);
     for (size_t i = 0; i < std::size(kRows); i++)
-        names.emplace_back(item(IDC_TRY + static_cast<int>(i)), L"Try " + status_text(kRows[i].first, false));
-    // A list is otherwise called after what stands before it, which here is the colour.
+        names.emplace_back(item(IDC_TRY + static_cast<int>(i)), L"Try " + status_text(kRows[i], false));
+    // A list is otherwise called after what stands before it, which here is the colour, and on the page of the keys
+    // nothing that names it.
     for (size_t i = 0; i < std::size(kRows); i++)
-        names.emplace_back(item(IDC_STYLE + static_cast<int>(i)), status_text(kRows[i].first, false) + L" style");
+        names.emplace_back(item(IDC_STYLE + static_cast<int>(i)), status_text(kRows[i], false) + L" style");
     IAccPropServices *services = nullptr;
     if (FAILED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_IAccPropServices,
                                 reinterpret_cast<void **>(&services))))
@@ -327,11 +335,12 @@ void SettingsWindow::showPage(int page) {
     watchKeys();
 }
 
-// The note about sweeps is there only while a look sweeps.
+// The note about sweeps is there only while a look sweeps, and the page of the keys knows about its own.
 bool SettingsWindow::shownOnItsPage(int id) const {
+    if (id >= IDC_KEYS && id < IDC_KEYS_END) return keys_.shows(id);
     if (id != IDC_SWEEPNOTE) return true;
-    for (const auto &row : kRows)
-        if ((model_.config.looks.*row.second).sweep) return true;
+    for (size_t row = 0; row < std::size(kRows); row++)
+        if (lookOf(model_.config.looks, row).sweep) return true;
     return false;
 }
 
@@ -373,7 +382,7 @@ void SettingsWindow::fill() {
     KillTimer(dialog_, kMinutesTimer);  // the box is about to show what is in force
     filling_ = true;
     for (size_t i = 0; i < std::size(kRows); i++) {
-        const Look &look = model_.config.looks.*kRows[i].second;
+        const Look &look = lookOf(model_.config.looks, i);
         int chosen = 0;
         for (int style = 0; style < static_cast<int>(std::size(kStyles)); style++)
             if (kStyles[style].mode == look.mode && kStyles[style].sweep == look.sweep) chosen = style;
@@ -443,7 +452,7 @@ void SettingsWindow::command(int id, int code) {
     if (id >= IDC_STYLE && id < IDC_STYLE + static_cast<int>(std::size(kRows))) {
         const LRESULT chosen = SendDlgItemMessageW(dialog_, id, CB_GETCURSEL, 0, 0);
         if (filling_ || code != CBN_SELCHANGE || chosen < 0 || chosen >= static_cast<LRESULT>(std::size(kStyles))) return;
-        Look &look = config.looks.*kRows[id - IDC_STYLE].second;
+        Look &look = lookOf(config.looks, static_cast<size_t>(id - IDC_STYLE));
         look.mode = kStyles[chosen].mode;
         look.sweep = kStyles[chosen].sweep;
         model_.configChanged();
@@ -486,7 +495,7 @@ void SettingsWindow::command(int id, int code) {
         if (preset < std::size(kPresets))
             setColour(static_cast<size_t>((id - IDC_PRESET) / kPresetSpan), kPresets[preset].colour);
     } else if (id >= IDC_TRY && id < IDC_TRY + static_cast<int>(std::size(kRows))) {
-        model_.engine.preview(kRows[id - IDC_TRY].first);
+        model_.engine.preview(kRows[id - IDC_TRY]);
     } else if (id == IDC_ABOUT) {
         showAbout(instance_, dialog_, model_.open);  // the app may have quit meanwhile, as after a message box
     } else if (const auto tool = tools_.toolOf(id)) {
@@ -513,7 +522,7 @@ void SettingsWindow::toggle(size_t index) {
 }
 
 void SettingsWindow::colourMenu(size_t index) {
-    const Look &look = model_.config.looks.*kRows[index].second;
+    const Look &look = lookOf(model_.config.looks, static_cast<size_t>(index));
     const COLORREF now = RGB(look.r, look.g, look.b);
     const HMENU menu = CreatePopupMenu();
     if (!menu) return;
@@ -558,7 +567,7 @@ void SettingsWindow::colourMenu(size_t index) {
 }
 
 void SettingsWindow::setColour(size_t index, COLORREF colour) {
-    Look &look = model_.config.looks.*kRows[index].second;
+    Look &look = lookOf(model_.config.looks, static_cast<size_t>(index));
     look.r = GetRValue(colour);
     look.g = GetGValue(colour);
     look.b = GetBValue(colour);
@@ -568,7 +577,7 @@ void SettingsWindow::setColour(size_t index, COLORREF colour) {
 }
 
 void SettingsWindow::chooseColour(size_t index) {
-    const Look before = model_.config.looks.*kRows[index].second;
+    const Look before = lookOf(model_.config.looks, static_cast<size_t>(index));
     CHOOSECOLORW choice{};
     choice.lStructSize = sizeof choice;
     choice.hwndOwner = dialog_;
@@ -584,7 +593,7 @@ void SettingsWindow::chooseColour(size_t index) {
 void SettingsWindow::drawColour(const DRAWITEMSTRUCT &item) {
     const int row = static_cast<int>(item.CtlID) - IDC_COLOUR;
     if (row < 0 || row >= static_cast<int>(std::size(kRows))) return;
-    const Look &look = model_.config.looks.*kRows[row].second;
+    const Look &look = lookOf(model_.config.looks, static_cast<size_t>(row));
     drawSwatch(item, RGB(look.r, look.g, look.b));
 }
 

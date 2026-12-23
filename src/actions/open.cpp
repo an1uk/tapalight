@@ -16,7 +16,7 @@ void target(const Call &call) {
 
 constexpr Action kActions[] = {
     {.id = "open", .name = L"An app, file, folder or web page", .group = L"Open", .kind = Kind::Key,
-     .detail = Detail::Target, .press = target},
+     .detail = Detail::Target, .press = target, .caption = L"Open"},
 };
 
 }  // namespace

@@ -238,8 +238,14 @@ user32.IsWindowVisible.argtypes = user32.IsWindowEnabled.argtypes = [wintypes.HW
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x8000 + 10
 STATUS, MINUTES, PROBLEM, DEFAULTS, STYLE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
     102, 106, 109, 108, 140, 201, 202, 206
-STARTUP, TABS, KEY_ACTION, KEY_MORE, KEY_HINT, KEY_WARNING, SUGGESTED, OWN_KEYS = \
-    110, 111, 165, 170, 175, 176, 178, 179
+STARTUP, TABS = 110, 111
+# The page of the keys: the list of layouts, the picture of the keypad with its five controls, and under it what the
+# control that is selected can do: a few choices, then a list of all the others.
+LAYOUT, PICTURE, KEY_HINT, KEY_TITLE, KEY_CHOICE, KEY_CHOICES, KEY_OTHER, KEY_MORE, KEY_WARNING = \
+    161, 162, 163, 164, 165, 7, 172, 173, 174
+OFFER, USE_LAYOUT, CHOOSE_OWN, KEYCAP, BM_GETCHECK = 176, 177, 178, 180, 0xF0
+VIBE, SESSIONS, OWN_KEYS, CUSTOM = "Vibe coding (recommended)", "Sessions and volume", "My keypad's own keys", "Custom"
+CAPS = ("Left key", "Middle key", "Right key", "Dial press", "Dial turn")
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
 ABOUT_ICON = 320
 TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
@@ -250,6 +256,7 @@ STYLES = ["Solid", "Pulse", "Sweep", "Sweep there and back"]
 FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
 WM_VSCROLL, WM_MOUSEWHEEL, WM_NEXTDLGCTL, SB_TOP, SB_BOTTOM = 0x115, 0x20A, 0x28, 6, 7
 VK_TAB, VK_RETURN, VK_PRIOR, VK_NEXT, VK_END, VK_HOME, VK_UP, VK_DOWN = 0x09, 0x0D, 0x21, 0x22, 0x23, 0x24, 0x26, 0x28
+VK_LEFT, VK_RIGHT = 0x25, 0x27
 WM_ACTIVATE, WM_ACTIVATEAPP, WM_KEYDOWN, WM_COMMAND = 0x06, 0x1C, 0x100, 0x111
 TCM_GETITEMCOUNT, TCM_SETCURFOCUS = 0x1304, 0x1330
 CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, CB_FINDSTRINGEXACT, CBN_SELCHANGE = \
@@ -399,6 +406,33 @@ class Window:
         user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None), ctypes.byref(info))
         user32.PostMessageW(info.focus, WM_KEYDOWN, key, 1)
 
+    def put_focus(self, control, arrow=0):
+        """Gives a control the focus as Windows itself would, or as it does for an arrow key: there it also clicks
+        a choice that is not marked, the key still being down. 0 as the control takes the focus away."""
+        mine, theirs = kernel32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(wintypes.HWND(self.dialog), None)
+        user32.PeekMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0, 0)  # this thread is to have a queue to share
+        if not user32.AttachThreadInput(mine, theirs, True):
+            fail("the test could not share the window's keyboard")
+        try:
+            keys = (ctypes.c_ubyte * 256)()
+            user32.GetKeyboardState(keys)
+            for key in (VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN):
+                keys[key] = 0x80 if key == arrow else 0
+            user32.SetKeyboardState(keys)
+            user32.SetFocus(wintypes.HWND(control))
+            if arrow and not user32.SendMessageW(wintypes.HWND(control), BM_GETCHECK, 0, 0):
+                user32.SendMessageW(wintypes.HWND(control), BM_CLICK, 1, 0)
+            keys[arrow] = 0
+            user32.SetKeyboardState(keys)
+        finally:
+            user32.AttachThreadInput(mine, theirs, False)
+
+    def away_and_back(self):
+        """Another window comes to the front and this one again: Windows keeps the focus for it, and gives it back."""
+        user32.SendMessageW(self.dialog, WM_ACTIVATE, 0, 0)
+        self.put_focus(0)
+        user32.SendMessageW(self.dialog, WM_ACTIVATE, 1, 0)
+
     def text(self, ident):
         return text_of(self.item(ident))
 
@@ -411,6 +445,52 @@ class Window:
 
     def turn_to(self, page):
         user32.SendMessageW(self.item(TABS), TCM_SETCURFOCUS, page, 0)
+
+    def cap(self, control):
+        """One of the five controls in the picture of the keypad, in the order of CAPS."""
+        return user32.GetDlgItem(self.item(PICTURE), KEYCAP + control)
+
+    def caps(self):
+        """What each control of the picture says it does."""
+        return [text_of(self.cap(control)) for control in range(len(CAPS))]
+
+    def select(self, control):
+        """A click on that control of the picture. One that is offered only is first taken as it is."""
+        user32.SendMessageW(self.item(CHOOSE_OWN), BM_CLICK, 0, 0)
+        user32.SendMessageW(self.cap(control), BM_CLICK, 0, 0)
+
+    def choices(self):
+        """The few choices for the control that is selected, each with whether it is the one in force."""
+        found = [(self.text(KEY_CHOICE + i), user32.SendMessageW(self.item(KEY_CHOICE + i), BM_GETCHECK, 0, 0) == 1)
+                 for i in range(KEY_CHOICES)]
+        return [choice for choice in found if choice[0]]
+
+    def choose(self, control, name):
+        """A click on one of the few choices for that control."""
+        self.select(control)
+        for i in range(KEY_CHOICES):
+            if self.text(KEY_CHOICE + i) == name:
+                return user32.PostMessageW(self.item(KEY_CHOICE + i), BM_CLICK, 0, 0)
+        fail("%s has no choice called %s" % (CAPS[control], name))
+
+    def take(self, ident, name):
+        """Marks that line of a list that is closed, as a letter typed in it does."""
+        box, text = self.item(ident), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        if index < 0:
+            fail("there is no line called " + name)
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(self.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | ident, box)
+        return index
+
+    def pick(self, control, name):
+        """For that control, one of the actions that are in the list of all the others."""
+        self.select(control)
+        return self.take(KEY_OTHER, name)
+
+    def set_layout(self, name):
+        user32.SendMessageW(self.item(CHOOSE_OWN), BM_CLICK, 0, 0)
+        return self.take(LAYOUT, name)
 
     def style(self, row):
         """The style chosen for that status, by name."""
@@ -480,7 +560,7 @@ user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HANDLE, wintypes.UINT]
 user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 WM_SETTINGCHANGE, WM_CONTEXTMENU, WM_CANCELMODE, WM_CHANGEUISTATE, WM_THEMECHANGED = 0x1A, 0x7B, 0x1F, 0x127, 0x31A
 SPI_SETHIGHCONTRAST, COLOR_HIGHLIGHT = 0x43, 13
-COLOUR, TRY, KEY_NAME = 130, 150, 160
+COLOUR, TRY = 130, 150
 EDGE, MARKED = 0x9B9B9B, 0x005FB8  # as theme.h has them
 
 
@@ -1013,8 +1093,7 @@ def upgrade_tests(app, started):
     time.sleep(1)
     window.open()
     check(window.text(MINUTES) == "5", "and its minutes")
-    check(all(window.text(KEY_ACTION + row) == "Keep its own function" for row in range(5)),
-          "every control keeps its own function")
+    check(window.text(LAYOUT) == OWN_KEYS, "every control keeps its own function")
     window.close()
     check(not os.path.exists(os.path.join(app.data, "keys.json")) and app.done() == [],
           "no key is lent and none does anything")
@@ -1060,6 +1139,12 @@ def upgrade_from_0_3_tests(app, started):
 def page_tests(app, started):
     """The "Keys and dial" page and its dialogs. Keys and focus are only said to be, by messages to the test copy."""
     assigned, done = app.assigned, app.done
+    rows = ("Left", "Middle", "Right", "Press", "Turn")
+    vibe = ["Accept or send (Enter)", "Dictate (hold to talk)", "Stop or reject (Esc)",
+            "Go to the session that needs you", "Scroll"]
+    for_a_key = ["Accept or send (Enter)", "Stop or reject (Esc)", "Dictate (hold to talk)",
+                 "Go to the session that needs you", "Switch mode", "Keep its own function", "Something else"]
+    for_a_turn = ["Scroll", "Step through the AI sessions", "Volume", "Keep its own function", "Something else"]
 
     def shows(ident):
         return bool(user32.IsWindowVisible(window.item(ident)))
@@ -1071,17 +1156,23 @@ def page_tests(app, started):
         within(2, lambda: "Keys" in config_of(app))  # it may be being replaced
         return config_of(app).get("Keys", {}).get(row, {"Action": None})
 
-    def selected(row):
-        return user32.SendMessageW(window.item(KEY_ACTION + row), CB_GETCURSEL, 0, 0)
+    def actions():
+        return [chosen(row)["Action"] for row in rows]
 
-    def choose(row, name):
-        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
-        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
-        if index < 0:
-            fail("there is no action called " + name)
-        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
-        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
-        return index
+    def in_force():
+        """The one of the few choices that is marked."""
+        return [name for name, marked in window.choices() if marked]
+
+    def layouts():
+        box = window.item(LAYOUT)
+        return user32.SendMessageW(box, CB_GETCOUNT, 0, 0), window.text(LAYOUT)
+
+    def selected():
+        return user32.SendMessageW(window.item(KEY_OTHER), CB_GETCURSEL, 0, 0)
+
+    def offered():
+        return shows(OFFER) and shows(USE_LAYOUT) and shows(CHOOSE_OWN) and not shows(LAYOUT) \
+            and not shows(KEY_CHOICE) and not shows(KEY_OTHER) and not shows(KEY_MORE) and not shows(KEY_TITLE)
 
     def details(what):
         check(within(5, lambda: window.dialogs()[1]), what)
@@ -1110,33 +1201,173 @@ def page_tests(app, started):
     window = Window(process)
     window.open()
     check(user32.SendMessageW(window.item(TABS), TCM_GETITEMCOUNT, 0, 0) == 3 and shows(STYLE) and shows(DEFAULTS)
-          and not shows(SUGGESTED) and not shows(CLAUDE_BUTTON), "the window opens on the first of three pages")
+          and not shows(PICTURE) and not shows(CLAUDE_BUTTON), "the window opens on the first of three pages")
     check(not shows(TOOLS_NOTE), "what is said about the list of tools is not on the first page")
     turn_to(TOOLS_PAGE)
     check(shows(TOOLS_NOTE) and "does not look for what is installed" in window.text(TOOLS_NOTE),
           "the page of the tools says that none is looked for")
-    check(shows(CLAUDE_BUTTON) and shows(TOOL_LIST) and not shows(STYLE) and not shows(DEFAULTS) and not shows(SUGGESTED)
+    check(shows(CLAUDE_BUTTON) and shows(TOOL_LIST) and not shows(STYLE) and not shows(DEFAULTS) and not shows(PICTURE)
           and shows(STATUS) and shows(STARTUP) and shows(ABOUT), "the AI tools have a page of their own")
     turn_to(KEYS_PAGE)
-    check(shows(SUGGESTED) and shows(KEY_ACTION) and not shows(STYLE) and not shows(CLAUDE_BUTTON)
-          and shows(STATUS) and shows(STARTUP), "the keys page takes the place of the lights page")
-    check(not user32.IsWindowEnabled(window.item(KEY_MORE)) and assigned() is None, "every control is its own at first")
+    check(shows(PICTURE) and not shows(STYLE) and not shows(CLAUDE_BUTTON) and shows(STATUS) and shows(STARTUP),
+          "the keys page takes the place of the lights page")
 
-    window.click(SUGGESTED)
-    check(within(5, lambda: config_of(app).get("Keys")), "the suggested layout is stored")
-    check([chosen(row)["Action"] for row in ("Left", "Middle", "Right", "Press", "Turn")] ==
-          ["ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"], "as the design has it")
+    # With every control still its own, the layout most used is offered, and nothing is done about it.
+    check(offered(), "at first a layout is offered, in place of the choices")
+    check(window.caps() == ["%s: %s (offered, not on yet)" % cap for cap in zip(CAPS, vibe)],
+          "the picture says what each control would do, and that it does not yet")
+    check(assigned() is None and "Keys" not in config_of(app), "showing it chooses and lends nothing")
+    window.click(CHOOSE_OWN)
+    check(within(5, lambda: shows(LAYOUT) and shows(KEY_CHOICE) and shows(KEY_OTHER) and shows(KEY_MORE)
+                 and not shows(OFFER) and not shows(USE_LAYOUT) and not shows(CHOOSE_OWN)),
+          '"Choose my own" brings the choices in its place')
+    check(layouts() == (3, OWN_KEYS) and window.caps() == [cap + ": Keep its own function" for cap in CAPS],
+          "with every control its own, as the list of layouts and the picture say")
+    check(window.text(KEY_TITLE) == "Left key" and [name for name, _ in window.choices()] == for_a_key
+          and in_force() == ["Keep its own function"], "the left key is the one to set, from what a key is mostly for")
+    check(not user32.IsWindowEnabled(window.item(KEY_MORE)) and assigned() is None and "Keys" not in config_of(app),
+          "and still nothing is chosen or lent")
+
+    def place(choice):
+        return rect(window.item(KEY_CHOICE + choice))
+
+    # Side by side, so that the window is no higher than a small screen has room for.
+    check(place(0).top < place(1).top < place(2).top and [place(i).top for i in (3, 4, 5)] == [place(i).top for i in range(3)]
+          and place(3).left >= place(0).right and place(6).left == place(0).left and place(6).top > place(2).top
+          and place(6).top < place(2).bottom + place(2).bottom - place(2).top
+          and abs(rect(window.item(KEY_OTHER)).top - place(6).top) < place(6).bottom - place(6).top
+          and rect(window.item(KEY_OTHER)).left >= place(6).right,
+          "the choices stand in two columns of three, with the list of all the others under them")
+
+    window.select(4)
+    check(window.text(KEY_TITLE) == "Dial turn" and [name for name, _ in window.choices()] == for_a_turn
+          and in_force() == ["Keep its own function"] and not shows(KEY_CHOICE + 5),
+          "a click on the dial's ring brings what a turn is mostly for")
+    check(place(0).top < place(1).top and [place(2).top, place(3).top] == [place(0).top, place(1).top]
+          and place(4).left == place(0).left and place(1).top < place(4).top < place(1).bottom + place(1).bottom - place(1).top,
+          "in two columns of two, the list close under them")
+    for control in range(4):
+        window.select(control)
+        check(window.text(KEY_TITLE) == CAPS[control] and [name for name, _ in window.choices()] == for_a_key
+              and shows(KEY_CHOICE + 6), "and one on the %s what it can do" % CAPS[control].lower())
+    whole = rect(window.item(PICTURE))
+    places = [rect(window.cap(control)) for control in range(5)]
+    check(all(whole.left <= r.left < r.right <= whole.right and whole.top <= r.top < r.bottom <= whole.bottom
+              for r in places) and all(a.right <= b.left for a, b in zip(places[:3], places[1:4])),
+          "the controls are side by side within the picture")
+    for scale in other_scales(window.dialog):
+        places = [rect(window.cap(control)) for control in range(5)]
+        check(fits(window.dialog) and all(a.right <= b.left for a, b in zip(places[:3], places[1:4]))
+              and places[4].right <= rect(window.item(PICTURE)).right, "at %d %% too, and the window fits" % scale)
+
+    # By the keyboard alone.
+    user32.SendMessageW(window.dialog, WM_NEXTDLGCTL, window.cap(0), 1)
+    check(window.focus() == KEYCAP and window.text(KEY_TITLE) == "Left key", "the focus on a control selects it")
+    window.key(VK_RIGHT)
+    check(within(3, lambda: window.focus() == KEYCAP + 1 and window.text(KEY_TITLE) == "Middle key"),
+          "an arrow key goes to the next one")
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == KEY_CHOICE + 5), "and Tab from there to the choice in force")
+
+    # Dictation works with each tool's own shortcut, so nothing is asked.
+    window.choose(1, "Dictate (hold to talk)")
+    check(within(5, lambda: chosen("Middle")["Action"] == "ai-dictate"), "a choice is stored")
+    time.sleep(0.5)
+    check(not window.dialogs()[1] and in_force() == ["Dictate (hold to talk)"], "dictation without a question")
+    check(within(5, lambda: assigned() is True) and user32.IsWindowEnabled(window.item(KEY_MORE)),
+          "its key is lent, and its details can be set up")
+    check(layouts() == (4, CUSTOM) and window.caps()[1] == "Middle key: Dictate (hold to talk)",
+          "the layout is then the user's own, and the picture shows the choice")
+    window.choose(1, "Keep its own function")
+    check(within(5, lambda: actions() == ["own"] * 5 and assigned() is False), "its own function gives the key back")
+    check(layouts() == (3, OWN_KEYS), "and there is no layout of the user's own any more")
+
+    # The layout offered, at one click.
+    window.close()
+    window.open()
+    turn_to(KEYS_PAGE)
+    check(offered() and "Keys" in config_of(app), "opened with every control its own again, the layout is offered again")
+    window.click(USE_LAYOUT)
+    check(within(5, lambda: actions() == ["ai-accept", "ai-dictate", "ai-stop", "ai-attention", "scroll"]),
+          '"Use this layout" stores it, as the design has it')
     check(within(5, lambda: assigned() is True), "and its keys are lent")
-    check(user32.IsWindowEnabled(window.item(KEY_MORE + 1)), "dictation has details to give")
+    check(within(3, lambda: shows(LAYOUT) and shows(KEY_CHOICE) and not shows(OFFER) and not shows(USE_LAYOUT))
+          and layouts() == (3, VIBE), "the page shows it by its name")
+    check(window.caps() == ["%s: %s" % cap for cap in zip(CAPS, vibe)], "and the picture what each control does now")
+    check(in_force() == ["Accept or send (Enter)"] and "Read what it approves" in window.text(KEY_WARNING),
+          "the left key accepts, which comes with what to know about it")
+    window.select(1)
+    check(in_force() == ["Dictate (hold to talk)"] and user32.IsWindowEnabled(window.item(KEY_MORE)),
+          "dictation has details to give")
+    window.select(4)
+    check(in_force() == ["Scroll"] and not user32.IsWindowEnabled(window.item(KEY_MORE)), "scrolling has none")
 
+    # The focus alone chooses nothing. A choice that gets it says it was clicked, and Windows gives the focus back
+    # to where it was each time the window returns to the front.
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+    window.select(0)
+    window.put_focus(window.item(KEY_CHOICE))
+    check(window.focus() == KEY_CHOICE and in_force() == ["Accept or send (Enter)"], "the focus on the choice in force")
+    press(process, MIDDLE)
+    check(within(5, lambda: window.text(KEY_TITLE) == "Middle key") and in_force() == ["Dictate (hold to talk)"],
+          "and a key pressed on the keypad, which is then the one to set")
+    check(within(3, lambda: window.focus() == KEY_CHOICE + 2), "the focus goes to what that one does")
+    window.away_and_back()
+    time.sleep(0.3)
+    check(actions()[:3] == ["ai-accept", "ai-dictate", "ai-stop"] and in_force() == ["Dictate (hold to talk)"],
+          "another window in front and back again changes no key")
+    window.put_focus(window.cap(0))
+    check(within(3, lambda: window.text(KEY_TITLE) == "Left key"), "the focus on a control of the picture")
+    press(process, RIGHT)
+    check(within(5, lambda: window.text(KEY_TITLE) == "Right key" and window.focus() == KEYCAP + 2),
+          "goes with a key pressed on the keypad too")
+    window.away_and_back()
+    time.sleep(0.3)
+    check(window.text(KEY_TITLE) == "Right key", "so that it is still the one to set afterwards")
+    # An arrow key that comes to a choice may be on its way to another.
+    window.select(0)
+    window.put_focus(window.item(KEY_CHOICE))
+    window.put_focus(window.item(KEY_CHOICE + 1), VK_DOWN)
+    time.sleep(0.2)
+    check(actions()[0] == "ai-accept" and in_force() == ["Stop or reject (Esc)"], "a choice reached by an arrow key waits")
+    window.put_focus(window.item(KEY_CHOICE + 3), VK_DOWN)
+    check(within(3, lambda: actions()[0] == "ai-attention"), "and the one the arrows stop at is taken")
+    time.sleep(0.3)
+    check(actions()[0] == "ai-attention" and done() == [], "that one alone, and nothing is pressed for it")
+    window.choose(0, "Accept or send (Enter)")
+    check(within(5, lambda: actions()[0] == "ai-accept"), "a click takes a choice at once")
+    user32.SendMessageW(window.item(KEY_CHOICE + 6), BM_CLICK, 0, 0)
+    check(within(3, lambda: user32.SendMessageW(window.item(KEY_OTHER), 0x157, 0, 0))  # CB_GETDROPPEDSTATE
+          and in_force() == ["Something else"] and window.focus() == KEY_OTHER,
+          '"Something else" opens the list of all the rest')
+    user32.SendMessageW(window.item(KEY_OTHER), CB_SHOWDROPDOWN, 0, 0)  # closed again, nothing taken
+    check(within(3, lambda: in_force() == ["Accept or send (Enter)"]) and actions()[0] == "ai-accept",
+          "and closed with nothing taken from it, the key is as it was")
+    time.sleep(1.2)  # the key that was shown is no longer lit
+
     check(within(5, lambda: press(process, RIGHT) or window.text(KEY_HINT) == "That was the right key."),
           "a key pressed while the page is in front is shown")
+    check(window.text(KEY_TITLE) == "Right key" and in_force() == ["Stop or reject (Esc)"],
+          "and is the one to set now")
     check(done() == [], "and its action is not done")
     check(within(5, lambda: window.text(KEY_HINT).startswith("Press a key")), "it is shown for a moment only")
+    check(window.text(KEY_TITLE) == "Right key", "and stays the one to set")
     user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
     check(within(5, lambda: press(process, RIGHT) or done()[:2] == ["down Esc", "up Esc"]),
           "with another app in front it acts")
+    time.sleep(0.5)
+    before = len(done())
+    press(process, LEFT)
+    check(within(5, lambda: len(done()) > before) and not time.sleep(0.5)
+          and done()[before:] == ["down Enter", "up Enter"],
+          "and the left key presses Enter once for a press, an AI app being in front")
+    app.write("front.txt", "")
+    time.sleep(0.5)
+    before = len(done())
+    press(process, LEFT)
+    time.sleep(0.5)
+    check(len(done()) == before, "which it does not with any other program in front")
+    app.write("front.txt", "claude")
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
     time.sleep(0.3)
     before = len(done())
@@ -1153,8 +1384,11 @@ def page_tests(app, started):
 
     window.open()
     turn_to(1)
-    choose(0, "Keyboard: Copy")
-    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list is stored")
+    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (3, VIBE), "a layout in use is not offered again")
+    window.pick(0, "Keyboard: Copy")
+    check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list of all the others is stored")
+    check(in_force() == ["Something else"] and layouts() == (4, CUSTOM) and window.caps()[0] == "Left key: Copy",
+          "it is something else, in a layout of the user's own")
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
     check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70)),
           "the keypad sends no plain key while the page is in front")
@@ -1163,7 +1397,7 @@ def page_tests(app, started):
     user32.SendMessageW(window.dialog, WM_ACTIVATEAPP, 0, 0)
     check(within(5, lambda: app.sends(LEFT) == layer(1, 0x06)), "and sends it again with another app in front")
     # As the arrow keys, Enter and Esc do in the open list.
-    box = window.item(KEY_ACTION)
+    box = window.item(KEY_OTHER)
     for key, action, what in ((0x1B, "copy", "leaving the open list with Esc changes nothing"),
                               (0x0D, "paste", "Enter takes what is marked in it")):
         user32.SendMessageW(box, CB_SHOWDROPDOWN, 1, 0)
@@ -1173,17 +1407,18 @@ def page_tests(app, started):
         user32.SendMessageW(box, WM_KEYDOWN, key, 1)
         check(within(3, lambda: chosen("Left")["Action"] == action), what)
         time.sleep(0.3)
-    choose(0, "Keyboard: Copy")
+    window.pick(0, "Keyboard: Copy")
     check(within(5, lambda: chosen("Left")["Action"] == "copy"), "and it can be chosen back")
-    choose(3, "Keyboard: Enter")
+    window.pick(3, "Keyboard: Enter")
     check(within(5, lambda: "have not read" in window.text(KEY_WARNING)), "Enter comes with its warning")
-    old = selected(0)
-    choose(0, "Keyboard: A shortcut of your own")
+    window.select(0)
+    old = selected()
+    window.pick(0, "Keyboard: A shortcut of your own")
     dialog = details("an action that needs a shortcut asks for it")
     push(dialog, IDCANCEL)
-    check(gone() and within(5, lambda: selected(0) == old) and chosen("Left")["Action"] == "copy",
+    check(gone() and within(5, lambda: selected() == old) and chosen("Left")["Action"] == "copy",
           "cancelling puts the old choice back")
-    choose(0, "Keyboard: A shortcut of your own")
+    window.pick(0, "Keyboard: A shortcut of your own")
     dialog = details("it asks again")
     box = user32.GetDlgItem(dialog, SHORTCUT)
     user32.SendMessageW(box, WM_KEYDOWN, 0x11, 0x1D << 16 | 1)
@@ -1197,8 +1432,10 @@ def page_tests(app, started):
     push(dialog, IDOK)
     check(gone() and within(5, lambda: chosen("Left") == {"Action": "shortcut", "Value": "Ctrl+Esc", "Value2": ""}),
           "a shortcut that was typed is stored")
+    check(within(3, lambda: window.caps()[0] == "Left key: A shortcut of your own: Ctrl+Esc"),
+          "and the picture says which")
 
-    choose(0, "AI: Open an AI app")
+    window.pick(0, "AI: Open an AI app")
     dialog = details("an action for one AI app asks which")
     names = user32.GetDlgItem(dialog, TOOL_CHOICE)
     check(user32.SendMessageW(names, CB_GETCOUNT, 0, 0) == 2 and read(dialog, TOOL_CHOICE) == "Claude",
@@ -1207,22 +1444,23 @@ def page_tests(app, started):
     push(dialog, IDOK)
     check(gone() and within(5, lambda: chosen("Left") == {"Action": "ai-open", "Value": "codex", "Value2": ""}),
           "and the one chosen is stored")
-    check(within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Codex"), "and shown on the page")
+    check(within(3, lambda: window.text(KEY_OTHER) == "AI: Open an AI app: Codex"
+                 and window.caps()[0] == "Left key: Open an AI app: Codex"), "and shown on the page")
     window.click(KEY_MORE)
     dialog = details("its details can be opened again")
     check(read(dialog, TOOL_CHOICE) == "Codex", "and show that one")
     user32.SendMessageW(user32.GetDlgItem(dialog, TOOL_CHOICE), CB_SETCURSEL, 0, 0)
     push(dialog, IDOK)
-    check(gone() and within(3, lambda: window.text(KEY_ACTION) == "AI: Open an AI app: Claude"),
+    check(gone() and within(3, lambda: window.text(KEY_OTHER) == "AI: Open an AI app: Claude"),
           "the page follows a change there")
-    choose(0, "Keyboard: Copy")
+    window.pick(0, "Keyboard: Copy")
     check(within(5, lambda: chosen("Left")["Action"] == "copy"), "another action takes its place")
-    choose(0, "AI: Open an AI app")
+    window.pick(0, "AI: Open an AI app")
     details("whose name in the list is the plain one again")
     push(window.dialogs()[1][0], IDCANCEL)
     check(gone(), "and closed")
 
-    choose(4, "Keyboard: Two shortcuts of your own")
+    window.pick(4, "Keyboard: Two shortcuts of your own")
     dialog = details("the dial's own shortcuts are asked for")
     put(dialog, SHORTCUT, "Ctrl+Minus")
     put(dialog, SHORTCUT + 1, "Ctrl+Plus")
@@ -1230,7 +1468,7 @@ def page_tests(app, started):
     check(gone() and within(5, lambda: chosen("Turn") ==
                             {"Action": "shortcuts", "Value": "Ctrl+Minus", "Value2": "Ctrl+Plus"}), "both are stored")
 
-    choose(3, "Open: An app, file, folder or web page")
+    window.pick(3, "Open: An app, file, folder or web page")
     dialog = details("something to open is asked for")
     put(dialog, TARGET, "javascript:x")
     push(dialog, IDOK)
@@ -1240,7 +1478,8 @@ def page_tests(app, started):
     push(dialog, IDOK)
     check(gone() and within(5, lambda: chosen("Press")["Value"] == "https://example.com/"), "a web page is stored")
 
-    window.click(KEY_MORE + 1)
+    window.select(1)
+    window.click(KEY_MORE)
     dialog = details("the details of dictation open")
     asked = Dialog(window, dialog)
     check(asked.choices(TOOL_CHOICE) == ["Claude Code", "Codex"] and asked.text(TOOL_CHOICE) == "Claude Code"
@@ -1270,7 +1509,7 @@ def page_tests(app, started):
     asked.push(IDCANCEL)
     check(gone() and "F9" not in json.dumps(config_of(app)), "cancelling drops what was typed for every tool")
 
-    window.click(KEY_MORE + 1)
+    window.click(KEY_MORE)
     asked = window.ask("they open again")
     check([asked.text(SHORTCUT + i) for i in range(2)] == ["RightCtrl", "Space"], "as they were")
     asked.put(SHORTCUT + 1, "F9")
@@ -1284,22 +1523,27 @@ def page_tests(app, started):
     changed = {"Apps": {"codex": "Ctrl+Shift+M"}, "Terminals": {"claude": "F9"}, "Where": "claude"}
     check(gone() and within(5, lambda: chosen("Dictation") == changed), "OK stores what was changed for both")
 
-    window.click(SUGGESTED)
-    check(within(5, lambda: chosen("Left")["Action"] == "ai-attention") and chosen("Dictation") == changed,
-          "the suggested layout keeps the dictation settings")
-    window.click(OWN_KEYS)
-    check(within(5, lambda: all(chosen(row)["Action"] == "own" for row in ("Left", "Middle", "Right", "Press", "Turn")))
-          and within(5, lambda: assigned() is False), "the user's own keys are brought back")
+    # A whole layout from the list of them.
+    window.set_layout(SESSIONS)
+    check(within(5, lambda: actions() == ["ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"])
+          and chosen("Dictation") == changed, "another layout takes the place of all five, and keeps the dictation settings")
+    check(within(3, lambda: layouts() == (3, SESSIONS)), "the user's own is no longer in the list")
+    window.set_layout(OWN_KEYS)
+    check(within(5, lambda: actions() == ["own"] * 5) and within(5, lambda: assigned() is False),
+          "the user's own keys are brought back")
     check(chosen("Dictation") == changed, "which keeps the dictation settings too")
+    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (3, OWN_KEYS),
+          "and nothing is offered in the middle of that")
 
     keys = os.path.join(app.data, "keys.json")
     os.remove(keys)
     os.mkdir(keys)  # it can be neither read nor written now
-    window.click(SUGGESTED)
+    window.set_layout(VIBE)
     check(within(8, lambda: "keys.json" in window.text(PROBLEM)), "a problem with the keys is shown in the window")
-    window.click(OWN_KEYS)
+    window.set_layout(OWN_KEYS)
+    check(within(5, lambda: actions() == ["own"] * 5), "and the layout can be left again")
     os.rmdir(keys)
-    choose(0, "Keyboard: A shortcut of your own")
+    window.pick(0, "Keyboard: A shortcut of your own")
     details("a question that is left open")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
     check(chosen("Left")["Action"] == "own", "and nothing was chosen")
@@ -1522,14 +1766,8 @@ def scale_tests(window, order):
 def many_dialog_tests(app, window):
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
 
-    def pick(row, name):
-        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
-        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
-        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
-        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
-
     dogwood = "Dogwood Assistant for Very Large Projects"
-    pick(0, "AI: Open an AI app")
+    window.pick(0, "AI: Open an AI app")
     asked = window.ask("which AI app to open is asked")
     check(asked.choices(TOOL_CHOICE) == ["Aspen", "Claude", "Codex", dogwood, "Elder", "Ivy", "Kauri", "Larch", "Rowan",
                                          "Studio (Gorse for Studio)", "Studio (Hazel for Studio)"],
@@ -1538,15 +1776,17 @@ def many_dialog_tests(app, window):
     asked.push(IDOK)
     check(asked.gone() and within(5, lambda: config_of(app).get("Keys")), "it can be chosen")
     check(config_of(app)["Keys"]["Left"] == {"Action": "ai-open", "Value": "hazel", "Value2": ""}, "and is stored")
-    pick(2, "AI: New AI session")
+    window.pick(2, "AI: New AI session")
     asked = window.ask("which tool is to have a new session is asked")
     check("Elder" not in asked.choices(TOOL_CHOICE) and "Kauri" not in asked.choices(TOOL_CHOICE)
           and "Ivy" in asked.choices(TOOL_CHOICE), "of those that have a link for it")
     asked.push(IDCANCEL)
     check(asked.gone(), "it can be cancelled")
 
-    pick(1, "AI: Dictate (hold to talk)")
-    asked = window.ask("dictation asks for its shortcuts")
+    window.choose(1, "Dictate (hold to talk)")
+    check(within(5, lambda: config_of(app)["Keys"]["Middle"]["Action"] == "ai-dictate"), "dictation is chosen")
+    window.click(KEY_MORE)
+    asked = window.ask("and its shortcuts can be set up")
     check(asked.choices(TOOL_CHOICE) == ["Aspen", "Cedar Code", "Claude Code", "Codex", dogwood, "Gorse for Studio",
                                          "Hazel for Studio", "Kauri", "Nutmeg", "Rowan"],
           "of the tools that can listen")
@@ -1620,7 +1860,11 @@ def theme_tests(app, started):
                     found.append(what + " cannot be read, %.1f" % best)
             if dark and kind in ("Edit", "ComboBox") or dark and kind == "Button" and "&" not in text_of(control):
                 outside = ground(whole)
-                edge = max(contrast(outside, p) for p in rows[len(rows) // 2][:len(rows[0]) // 8 + 4])
+                # Along the middle of the left side, not at one point of it: the edge of a key that is only
+                # offered is dashed, 18 pixels of it and then 6 of none, and where those fall goes by the scale.
+                middle, reach = len(rows) // 2, min(12, len(rows) // 4)
+                edge = max(contrast(outside, p) for row in rows[middle - reach:middle + reach + 1]
+                           for p in row[:len(rows[0]) // 8 + 4])
                 if edge < 3:
                     found.append(what + " has no edge to be seen, %.1f" % edge)
         return found
@@ -1642,12 +1886,6 @@ def theme_tests(app, started):
         print("--  a picture differed; told \"%s\" again" % setting, flush=True)
         tell(setting, how)
         return same(handle, picture)
-
-    def pick(row, name):
-        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
-        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
-        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
-        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
 
     def boxes():
         """Each window there is, by name, open while it is this generator's turn."""
@@ -1679,16 +1917,30 @@ def theme_tests(app, started):
         check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Disconnect"), "the message had come with connecting")
         window.click(CLAUDE_BUTTON)  # disconnects again
         check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Connect"), "and it disconnects again")
-        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+        # The keys page: what is offered when the window opens with every control its own, then a layout in use.
+        window.close()
+        window.open()
+        window.turn_to(KEYS_PAGE)
+        check(user32.IsWindowVisible(window.item(USE_LAYOUT)), "a layout is offered")
+        yield "the keys page with its offer", window.dialog
+        window.click(USE_LAYOUT)
+        check(within(5, lambda: user32.IsWindowVisible(window.item(LAYOUT)) and window.text(LAYOUT) == VIBE
+                     and app.assigned() is True), "and taken")
         yield "the keys page", window.dialog
-        for row, name in ((0, "Keyboard: A shortcut of your own"), (4, "Keyboard: Two shortcuts of your own"),
-                          (3, "Open: An app, file, folder or web page"), (0, "AI: Open an AI app"),
-                          (1, "AI: Dictate (hold to talk)")):
-            pick(row, name)
+        for control, name in ((0, "Keyboard: A shortcut of your own"), (4, "Keyboard: Two shortcuts of your own"),
+                              (3, "Open: An app, file, folder or web page"), (0, "AI: Open an AI app"),
+                              (1, "AI: Dictate (hold to talk)")):
+            if control == 1:  # which is in the layout, and asks nothing until its details are wanted
+                window.select(control)
+                window.click(KEY_MORE)
+            else:
+                window.pick(control, name)
             asked = window.ask('the details of "%s" open' % name)
             yield name, asked.handle
             asked.push(IDCANCEL)
             check(asked.gone(), "and close")
+        window.set_layout(OWN_KEYS)
+        check(within(5, lambda: app.assigned() is False), "the keys are given back, to be offered the next time")
 
     window.open()
     light = {}
@@ -1727,24 +1979,29 @@ def theme_tests(app, started):
             found.append("%06X" % ground([row[wide:-wide] for row in rows[high:-high]]))
         return found
 
+    def face():
+        """The middle of the right key in the picture, where its words are."""
+        rows = Picture(window.dialog, process.pid).part(window.cap(2))
+        return [row[len(row) // 6:-(len(row) // 6)] for row in rows[len(rows) // 6:-(len(rows) // 6)]]
+
     def lit():
-        """The background of the name of the right key, just after a press of it."""
+        """Its colour just after a press of it, and whether its words can be read on that."""
         user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
         press(process, RIGHT)
-        rows = Picture(window.dialog, process.pid).part(window.item(KEY_NAME + 2))
+        rows = face()
         return ground(rows), max(contrast(ground(rows), p) for row in rows for p in row) > 4  # in light the system's
 
     system = user32.GetSysColor(COLOR_HIGHLIGHT)
     highlight = (system & 0xFF) << 16 | system & 0xFF00 | system >> 16
     with open(os.path.join(app.codex, "hooks.json"), "w", encoding="utf-8") as f:
         f.write("not json tapalight-hook")
-    window.click(SUGGESTED)
+    window.set_layout(VIBE)
     check(within(5, lambda: app.assigned() is True), "keys are lent")
     for setting, marked in (("light", highlight), ("dark", MARKED)):
         tell(setting)
         user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
         check(within(5, lambda: lit() == (marked, True)), "a key that is pressed stands out, " + setting)
-        check(within(5, lambda: ground(look(window.dialog).part(window.item(KEY_NAME + 2))) != marked), "for a moment")
+        check(within(5, lambda: ground(face()) != marked), "for a moment")
         user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
         check(within(4, lambda: swatches() == lights), "the colours are those of the lights: %s" % swatches())
         check(within(8, lambda: user32.IsWindowVisible(window.item(PROBLEM))), "a problem is shown")
@@ -1752,11 +2009,11 @@ def theme_tests(app, started):
     check(within(4, lambda: ground(look(window.dialog).part(window.item(PROBLEM))[:1]) == EDGE), "and its own edge")
     os.remove(os.path.join(app.codex, "hooks.json"))
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
-    window.click(OWN_KEYS)
+    window.set_layout(OWN_KEYS)
     check(within(5, lambda: app.assigned() is False), "the keys are given back")
 
     # What was typed, chosen and in use stays.
-    pick(3, "Open: An app, file, folder or web page")
+    window.pick(3, "Open: An app, file, folder or web page")
     asked = window.ask("a dialog to type in")
     asked.put(TARGET, "https://example.com/half")
     user32.SendMessageW(asked.handle, WM_NEXTDLGCTL, asked.item(TARGET), 1)
@@ -1770,7 +2027,7 @@ def theme_tests(app, started):
     check(asked.gone(), "it closes")
 
     # A list that is open.
-    box = window.item(KEY_ACTION)
+    box = window.item(KEY_OTHER)
     user32.SendMessageW(box, CB_SHOWDROPDOWN, 1, 0)
     opened = [w for w in windows(process.pid, "ComboLBox") if user32.IsWindowVisible(w)]
     check(len(opened) == 1, "a list opens")

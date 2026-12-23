@@ -36,6 +36,10 @@ std::wstring app_name(const Tool &tool);
 std::wstring action_text(const Action &action);
 // The same for one that was chosen, with the app it is for if it is for one.
 std::wstring chosen_text(const Action &action, const Binding &binding);
+// What a keycap in the picture of the keypad shows for it: a word or two.
+std::wstring cap_text(const Action &action, const Binding &binding);
+// What a screen reader calls that keycap: the control, then all of what it does.
+std::wstring cap_name(std::wstring_view control, const Action &action, const Binding &binding);
 // Which control was pressed, 0 to 5 in the keypad's own order.
 std::wstring pressed_text(int key);
 // Why a typed or recorded shortcut cannot be used; empty if it can.

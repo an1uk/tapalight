@@ -153,14 +153,37 @@ void setShortcut(Dictation &dictation, const std::string &tool, bool inTerminal,
     if (!known || shortcutOf(dictation, *known, inTerminal) != shortcut) changed.emplace(tool, shortcut);
 }
 
-Keys suggestedKeys() {
-    Keys keys;
-    keys.left.action = "ai-attention";
-    keys.middle.action = "ai-dictate";
-    keys.right.action = "ai-stop";
-    keys.press.action = "media-mute";
-    keys.turn.action = "volume";
-    return keys;
+std::span<const Layout> layouts() {
+    const auto keys = [](const char *left, const char *middle, const char *right, const char *press,
+                         const char *turn) {
+        Keys all;
+        all.left.action = left;
+        all.middle.action = middle;
+        all.right.action = right;
+        all.press.action = press;
+        all.turn.action = turn;
+        return all;
+    };
+    static const Layout all[] = {
+        {"vibe", L"Vibe coding (recommended)", keys("ai-accept", "ai-dictate", "ai-stop", "ai-attention", "scroll")},
+        {"sessions", L"Sessions and volume", keys("ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume")},
+        {"own", L"My keypad's own keys", Keys{}},
+    };
+    return all;
+}
+
+const Layout *findLayout(std::string_view id) {
+    for (const Layout &layout : layouts())
+        if (layout.id == id) return &layout;
+    return nullptr;
+}
+
+const Layout *layoutOf(const Keys &keys) {
+    Keys plain = keys;
+    plain.dictation = {};
+    for (const Layout &layout : layouts())
+        if (layout.keys == plain) return &layout;
+    return nullptr;
 }
 
 Config loadConfig(const std::filesystem::path &folder, std::string *problem) {

@@ -36,17 +36,40 @@
 #define IDC_PICKCOLOUR 500
 #define IDC_PRESET 510
 
-// The page "Keys and dial": from IDC_KEYS up to IDC_KEYS_END. The first three are one for each of its five rows.
+// The page "Keys and dial": from IDC_KEYS up to IDC_KEYS_END.
 #define IDC_KEYS 160
-#define IDC_KEYNAME 160
-#define IDC_KEYACTION 165
-#define IDC_KEYMORE 170
-#define IDC_KEYHINT 175
-#define IDC_KEYWARNING 176
-#define IDC_KEYNOTE 177
-#define IDC_SUGGESTED 178
-#define IDC_OWNKEYS 179
-#define IDC_KEYS_END 180
+#define IDC_LAYOUTLABEL 160
+#define IDC_LAYOUT 161
+#define IDC_PICTURE 162
+#define IDC_KEYHINT 163
+#define IDC_KEYTITLE 164
+// What the control that is being set can do, in two columns: KEY_CHOICES places, of which those not needed are
+// hidden. The last one in use is "Something else", under both, with the list of all the rest and the button for its
+// details beside it, and under it what there is to warn of. The page puts each where it belongs.
+#define IDC_KEYCHOICE 165
+#define KEY_CHOICES 7
+#define IDC_KEYOTHER 172
+#define IDC_KEYMORE 173
+#define IDC_KEYWARNING 174
+#define IDC_KEYNOTE 175
+// In place of the choices while the window offers a layout.
+#define IDC_OFFER 176
+#define IDC_USELAYOUT 177
+#define IDC_CHOOSEOWN 178
+// The keycaps, made at run time in the picture: KeypadPicture::kControls of them.
+#define KEYPAD_CLASS "Tapalight.Keypad"
+#define IDC_KEYCAP 180
+#define IDC_KEYS_END 185
+// Where the choices are, in dialog units: the first, and from one to the next.
+#define KEY_CHOICE_TOP 136
+#define KEY_CHOICE_STEP 10
+#define KEY_CHOICE_LEFT 11
+#define KEY_CHOICE_WIDTH 121
+#define KEY_CHOICE_ACROSS 123
+#define KEY_ELSE_WIDTH 60
+#define KEY_OTHER_LEFT 72
+#define KEY_MORE_LEFT 215
+#define KEY_WARNING_LEFT 7
 
 // Made at run time in the list of tools, IDC_TOOL_SPAN for each.
 #define TOOL_LIST_CLASS "Tapalight.Tools"

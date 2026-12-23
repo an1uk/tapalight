@@ -29,7 +29,7 @@ Chord shortcuts(const Binding &binding, bool right) { return chordOf(right ? bin
 
 constexpr Action kActions[] = {
     {.id = "shortcut", .name = L"A shortcut of your own", .group = kGroup, .kind = Kind::Key,
-     .detail = Detail::Shortcut, .keys = shortcut, .press = sendKeys<shortcut>},
+     .detail = Detail::Shortcut, .keys = shortcut, .press = sendKeys<shortcut>, .caption = L"Shortcut"},
     {.id = "copy", .name = L"Copy", .group = kGroup, .kind = Kind::Key, .keys = copy, .press = sendKeys<copy>},
     {.id = "paste", .name = L"Paste", .group = kGroup, .kind = Kind::Key, .keys = paste, .press = sendKeys<paste>},
     {.id = "undo", .name = L"Undo", .group = kGroup, .kind = Kind::Key, .keys = undo, .press = sendKeys<undo>},
@@ -37,13 +37,14 @@ constexpr Action kActions[] = {
      .press = sendKeys<screenshot>},
     {.id = "enter", .name = L"Enter", .group = kGroup, .kind = Kind::Key, .keys = enter, .press = sendKeys<enter>,
      .warning = L"Enter can approve something you have not read."},
-    {.id = "scroll", .name = L"Scroll", .group = kGroup, .kind = Kind::Turn, .press = scroll},
+    {.id = "scroll", .name = L"Scroll", .group = kGroup, .kind = Kind::Turn, .press = scroll, .caption = L"Scroll",
+     .common = 1},
     {.id = "zoom", .name = L"Zoom", .group = kGroup, .kind = Kind::Turn, .press = zoom},
     {.id = "tabs", .name = L"Switch tabs", .group = kGroup, .kind = Kind::Turn, .keys = tabs, .press = sendKeys<tabs>},
     {.id = "undo-redo", .name = L"Undo and redo", .group = kGroup, .kind = Kind::Turn, .keys = undoRedo,
      .press = sendKeys<undoRedo>},
     {.id = "shortcuts", .name = L"Two shortcuts of your own", .group = kGroup, .kind = Kind::Turn,
-     .detail = Detail::TwoShortcuts, .keys = shortcuts, .press = sendKeys<shortcuts>},
+     .detail = Detail::TwoShortcuts, .keys = shortcuts, .press = sendKeys<shortcuts>, .caption = L"Shortcuts"},
 };
 
 }  // namespace

@@ -168,14 +168,61 @@ TEST(a_string_of_the_keys_longer_than_2000_bytes_reads_as_absent) {
     CHECK(keys(over) == Keys{});
 }
 
-TEST(the_suggested_layout) {
-    const Keys keys = suggestedKeys();
-    CHECK(keys.left == Binding{"ai-attention", "", ""});
-    CHECK(keys.middle == Binding{"ai-dictate", "", ""});
-    CHECK(keys.right == Binding{"ai-stop", "", ""});
-    CHECK(keys.press == Binding{"media-mute", "", ""});
-    CHECK(keys.turn == Binding{"volume", "", ""});
-    CHECK(keys.dictation == Dictation{});
+namespace {
+
+Keys keysOf(const char *left, const char *middle, const char *right, const char *press, const char *turn) {
+    Keys keys;
+    keys.left.action = left;
+    keys.middle.action = middle;
+    keys.right.action = right;
+    keys.press.action = press;
+    keys.turn.action = turn;
+    return keys;
+}
+
+}  // namespace
+
+TEST(the_layout_offered_is_what_vibe_coding_keypads_do) {
+    REQUIRE(!layouts().empty());
+    const Layout &offered = layouts().front();
+    CHECK(offered.id == "vibe");
+    CHECK(offered.name == std::wstring(L"Vibe coding (recommended)"));
+    CHECK(offered.keys == keysOf("ai-accept", "ai-dictate", "ai-stop", "ai-attention", "scroll"));
+}
+
+TEST(the_other_layouts_are_what_was_suggested_before_and_the_keypads_own) {
+    REQUIRE(layouts().size() == 3);
+    CHECK(layouts()[1].id == "sessions" && layouts()[1].name == std::wstring(L"Sessions and volume"));
+    CHECK(layouts()[1].keys == keysOf("ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"));
+    CHECK(layouts()[2].id == "own" && layouts()[2].name == std::wstring(L"My keypad's own keys"));
+    CHECK(layouts()[2].keys == Keys{});
+}
+
+TEST(a_layout_is_found_by_its_id) {
+    for (const Layout &layout : layouts()) CHECK(findLayout(layout.id) == &layout);
+    CHECK(!findLayout("") && !findLayout("Vibe") && !findLayout("custom"));
+}
+
+TEST(the_layout_in_force_is_worked_out_from_the_five_actions) {
+    for (const Layout &layout : layouts()) {
+        CHECK(layoutOf(layout.keys) == &layout);
+        Keys keys = layout.keys;  // the shortcuts for dictation are not part of a layout
+        keys.dictation.where = "last";
+        keys.dictation.apps["codex"] = "Ctrl+Shift+E";
+        CHECK(layoutOf(keys) == &layout);
+    }
+}
+
+TEST(keys_of_the_users_own_choice_are_no_layout) {
+    for (const Layout &layout : layouts())
+        for (Binding Keys::*control : {&Keys::left, &Keys::middle, &Keys::right, &Keys::press, &Keys::turn}) {
+            Keys keys = layout.keys;
+            (keys.*control).action = "none";
+            CHECK(!layoutOf(keys));
+            keys = layout.keys;
+            (keys.*control).value = "something";  // an action that was told more is another one
+            CHECK(!layoutOf(keys));
+        }
 }
 
 TEST(missing_file_gives_defaults) {

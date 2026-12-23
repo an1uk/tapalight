@@ -91,7 +91,7 @@ TEST(window_problem_says_each_thing_once) {
 
 TEST(action_text_has_the_group_first) {
     CHECK(action_text(findAction("own", Kind::Key)) == L"Keep its own function");
-    CHECK(action_text(findAction("ai-stop", Kind::Key)) == L"AI: Stop");
+    CHECK(action_text(findAction("ai-stop", Kind::Key)) == L"AI: Stop or reject (Esc)");
     CHECK(action_text(findAction("scroll", Kind::Turn)) == L"Keyboard: Scroll");
 }
 
@@ -101,6 +101,26 @@ TEST(chosen_text_says_which_app_an_action_is_for) {
     CHECK(chosen_text(open, {"ai-open", "claude", ""}) == L"AI: Open an AI app: Claude");
     CHECK(chosen_text(open, {"ai-open", "from-a-later-version", ""}) == L"AI: Open an AI app");
     CHECK(chosen_text(copy, {"copy", "codex", ""}) == L"Keyboard: Copy");
+}
+
+TEST(cap_text_is_what_a_keycap_has_room_for) {
+    const Action &shortcut = findAction("shortcut", Kind::Key);
+    CHECK(cap_text(findAction("ai-accept", Kind::Key), {"ai-accept", "", ""}) == L"Accept");
+    CHECK(cap_text(findAction("copy", Kind::Key), {"copy", "", ""}) == L"Copy");
+    CHECK(cap_text(findAction("own", Kind::Turn), {}) == L"Its own");
+    CHECK(cap_text(shortcut, {"shortcut", "Ctrl+K", ""}) == L"Ctrl+K");  // which says more than "Shortcut"
+    CHECK(cap_text(shortcut, {"shortcut", "", ""}) == L"Shortcut");
+    CHECK(cap_text(findAction("shortcuts", Kind::Turn), {"shortcuts", "Ctrl+Minus", "Ctrl+Plus"}) == L"Shortcuts");
+}
+
+TEST(cap_name_tells_a_screen_reader_which_control_does_what) {
+    CHECK(cap_name(L"Left key", findAction("ai-accept", Kind::Key), {"ai-accept", "", ""}) ==
+          L"Left key: Accept or send (Enter)");
+    CHECK(cap_name(L"Dial press", findAction("ai-open", Kind::Key), {"ai-open", "codex", ""}) ==
+          L"Dial press: Open an AI app: Codex");
+    CHECK(cap_name(L"Right key", findAction("shortcut", Kind::Key), {"shortcut", "Ctrl+K", ""}) ==
+          L"Right key: A shortcut of your own: Ctrl+K");
+    CHECK(cap_name(L"Dial turn", findAction("own", Kind::Turn), {}) == L"Dial turn: Keep its own function");
 }
 
 TEST(pressed_text_names_each_control) {

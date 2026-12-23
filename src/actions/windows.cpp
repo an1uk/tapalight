@@ -16,9 +16,9 @@ Chord dictation(const Binding &, bool) { return {{VK_LWIN, 'H'}}; }
 constexpr Action kActions[] = {
     {.id = "win-lock", .name = L"Lock the PC", .group = kGroup, .kind = Kind::Key, .press = lock},
     {.id = "win-desktop", .name = L"Show the desktop", .group = kGroup, .kind = Kind::Key, .keys = desktop,
-     .press = sendKeys<desktop>},
+     .press = sendKeys<desktop>, .caption = L"Desktop"},
     {.id = "win-dictation", .name = L"Windows' own dictation", .group = kGroup, .kind = Kind::Key,
-     .keys = dictation, .press = sendKeys<dictation>},
+     .keys = dictation, .press = sendKeys<dictation>, .caption = L"Win dictation"},
 };
 
 }  // namespace
