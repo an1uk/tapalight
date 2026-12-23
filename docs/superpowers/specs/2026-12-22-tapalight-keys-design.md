@@ -195,7 +195,7 @@ GitHub repository and to ko-fi.com/an1uk, the latter also as a button in the REA
 ## Addition, 0.3.2: the keypad itself sends Claude's dictation key
 Found on 2026-12-23 with the owner at the keypad. "Dictate anywhere" (Claude 19.39161.7: Settings, Desktop app, Quick
 write) ignores every key press that a program makes, so the Right Ctrl of 0.3.1 did nothing. With the middle key
-assigned Right Ctrl on the keypad, unsaved, Claude's log shows it opening its speech connection at each press. The
+assigned Right Ctrl on the keypad, unsaved, Claude listened while it was held and the words appeared. The
 owner asked for this: "make the app make the fiio to send the right ctrl keypress instead when configured".
 
 - **A tool's file says that its app hears only a real key.** Claude's does. Nothing else names a tool.
@@ -203,9 +203,16 @@ owner asked for this: "make the app make the fiio to send the right ctrl keypres
   most one key, in the keypad's own form. Tapalight then sends nothing for it and hears nothing of it. At all other
   times the control has its neutral key, so that Codex and a terminal are dictated to as before.
 - **Which app is in front** comes from a Windows event (SetWinEventHook, out of context), not from asking often.
-- **Never while the key is down.** The assignment changes only while neither the lent key nor the neutral one is
-  held, or a key could stay down in Windows. If Windows cannot tell, as in front of a program running as
-  administrator, it waits. After a change, a key it had lent that is still down is let go.
+- **Whether the key is held cannot always be known.** Seen on 2026-12-23, twice: 0.4 s into a hold a program, most
+  likely Claude, sends Windows a key-up for Right Ctrl, and the keypad's own release then never shows, neither in
+  GetAsyncKeyState nor in raw input. So Right Ctrl reads as up while the user still holds it and speaks.
+- **A change while the key is held did no harm.** Seen once: the middle key was given F20 two seconds into a hold.
+  Claude listened on for about 4.5 s and gave the words, no F20 came, and no Ctrl stayed down. So the keypad most
+  likely releases what it pressed. Tapalight therefore waits with a change only while Windows shows the lent or the
+  neutral key as down, for at most 2 s, and then makes it. It never takes "up" as proof that the key was let go, and
+  starts nothing, and ends nothing, because of it.
+- **A lent key left down.** If Windows still shows a lent key as down after the keypad has gone, or after a change
+  and those 2 s, Tapalight lets go of it once. It never presses one.
 - **Never saved.** Changing apps writes to the keypad's temporary memory only. The owner's own assignments are on
   file before the first write, and so is each record lent, so that after a crash it is known as ours. Changing apps
   writes nothing to disk.

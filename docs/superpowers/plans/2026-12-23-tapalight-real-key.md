@@ -25,6 +25,7 @@
 - Fast changes between apps, and a change during a write: the last one wins.
 - The user, or a configurator, changes the key while it is lent: never overwritten.
 - Two controls that dictate; dictation on the dial press; the user's own assignment already being Right Ctrl.
+- The key reads as up in Windows while it is held (see the spec): a change of app then, and back to Claude before it is let go. The simulation needs a way to do this.
 - The press that arrives as F20 just before the change to Claude is done: nothing half begun, nothing stuck.
 
 ---
@@ -40,5 +41,5 @@
 **Files:** `src/app/{binding_dialog,labels}.cpp`, `src/tools/claude_code.cpp`, `src/app/version.h` (0.3.2), `README.md`, tests.
 
 - Claude's note: `In Claude, open Settings, Desktop app, Quick write and turn on "Dictate anywhere". Hold the key while you speak.`
-- README: the same path, why the keypad sends this key itself, that going to Claude takes one press and dictating the next, and what was seen on 2026-12-23: Claude reacts to the key from the keypad and not to one from a program; words appearing has not been seen yet.
+- README: the same path, why the keypad sends this key itself, that going to Claude takes one press and dictating the next, and what was seen on 2026-12-23: words appear in Claude with the key from the keypad, and nothing happens with one from a program.
 - [ ] Unit tests, full build and e2e pass; look at pictures of the dialog. Commit.
