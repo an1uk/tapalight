@@ -13,26 +13,27 @@ namespace tl {
 namespace {
 
 struct Row {
-    Binding Keys::*binding;
     Kind kind;
     const wchar_t *name;
 };
 // In the order of the picture's controls.
-constexpr Row kRows[] = {{&Keys::left, Kind::Key, L"Left key"},
-                         {&Keys::middle, Kind::Key, L"Middle key"},
-                         {&Keys::right, Kind::Key, L"Right key"},
-                         {&Keys::press, Kind::Key, L"Dial press"},
-                         {&Keys::turn, Kind::Turn, L"Dial turn"}};
+constexpr Row kRows[] = {{Kind::Key, L"Left key"},
+                         {Kind::Key, L"Middle key"},
+                         {Kind::Key, L"Right key"},
+                         {Kind::Key, L"Dial press"},
+                         {Kind::Turn, L"Dial turn"}};
 
-// What a control is to do. Asked here alone, and by way of the row: CodeQL cannot read a member that is reached
-// through a pointer taken from the table in the same expression, and holds what comes of it to be unset.
-Binding &bound(Keys &keys, int control) {
-    const Row &row = kRows[control];
-    return keys.*row.binding;
-}
-const Binding &bound(const Keys &keys, int control) {
-    const Row &row = kRows[control];
-    return keys.*row.binding;
+// What a control is to do, in the same order. Each by its name: CodeQL cannot read a member that is reached through
+// a pointer to it, and holds what comes of that to be unset.
+template <typename AllKeys>
+auto &bound(AllKeys &keys, int control) {
+    switch (control) {
+        case 0: return keys.left;
+        case 1: return keys.middle;
+        case 2: return keys.right;
+        case 3: return keys.press;
+        default: return keys.turn;
+    }
 }
 
 constexpr int kCount = static_cast<int>(std::size(kRows));
