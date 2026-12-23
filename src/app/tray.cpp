@@ -7,6 +7,7 @@
 #include <cwchar>
 
 #include "app/labels.h"
+#include "app/theme.h"
 #include "tools/tool.h"
 
 namespace tl {
@@ -135,6 +136,7 @@ void Tray::refresh() {
 void Tray::menu(int x, int y) {
     const Snapshot snapshot = model_.engine.snapshot();
     const auto problem = model_.problem(snapshot);
+    refreshTheme();
     const HMENU menu = CreatePopupMenu();
     if (!menu) return;
     const std::wstring status = problem ? menu_text(*problem) : status_text(snapshot.shown, snapshot.paused);

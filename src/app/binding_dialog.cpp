@@ -11,6 +11,7 @@
 #include "app/controls.h"
 #include "app/labels.h"
 #include "app/resource.h"
+#include "app/theme.h"
 #include "core/text.h"
 #include "tools/tool.h"
 
@@ -125,7 +126,7 @@ private:
         try {
             if (message == WM_INITDIALOG) self->build();
             else if (message == WM_COMMAND) self->command(LOWORD(wParam), HIWORD(wParam));
-            else return FALSE;
+            else return themeDialogMessage(dialog, message, wParam, lParam);
             return TRUE;
         } catch (const std::exception &) {
             return FALSE;  // out of memory: this message is lost, the app stays up
@@ -202,6 +203,7 @@ private:
             fillList(item(IDC_WHERE), choices_, dictation_.where);
         }
         if (action_.detail == Detail::Tool) fillList(item(IDC_TOOLCHOICE), choices_, binding_.value);
+        followTheme(dialog_);
     }
 
     void command(int id, int code) {

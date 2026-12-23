@@ -17,9 +17,10 @@ task, dictate to it or stop it.
 These are the default colours; you can change them. When several tasks run at once, the one that needs
 you wins.
 
-## Status: early (0.3)
+## Status: early (0.4)
 
-0.3 adds [actions for the keys and dial](#keys-and-dial); none is on until you choose it. **0.3.2 has been tried by
+0.4 adds dark windows. 0.3 added [actions for the keys and dial](#keys-and-dial); none is on until you choose it. **0.4
+has been tried with a pretend keypad only; 0.3.2 has been tried by
 hand on one real keypad only**: holding a key dictated in Claude, a press elsewhere brought an AI app forward,
 changing apps while holding the key left no Ctrl down, the dial kept its volume and mute, and quitting brought the
 owner's keys back. Lighting the keys and restoring them was confirmed on the same keypad with 0.2, whose installer
@@ -50,7 +51,7 @@ removes the .NET files the old version left, and keeps your connections.
 **Upgrading from 0.2.0:** run the new installer. Your lights, connections and settings stay as they are, and
 every key keeps its own function until you choose an action for it.
 
-**Upgrading from 0.3.0 or 0.3.1:** run the new installer. The actions and dictation shortcuts you chose are kept.
+**Upgrading from 0.3:** run the new installer. The actions and dictation shortcuts you chose are kept.
 
 **Going back to 0.1.0 is not supported.** If you must, uninstall Tapalight and replug the keypad first.
 
@@ -72,6 +73,8 @@ Double-click the tray icon, or right-click it and choose **Settings**. The tray 
   **Clear "Finished" after** takes 1 to 60 minutes and applies to "Failed" too. **Defaults** puts them back.
 - **Start with Windows.**
 - **About:** the version, and links to this page and to Ko-fi, which open in your browser.
+
+The windows are light or dark as Windows is set for apps, and change with it. High contrast is left as it is.
 
 Changes apply and are stored at once. Nothing is ever saved to the keypad.
 
@@ -198,13 +201,13 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
 
 ## Size
 
-Measured on one Windows 11 PC, with 0.3.2 (the hook's time with 0.2.0):
+Measured on one Windows 11 PC, with 0.4.0 (the hook's time with 0.2.0):
 
 | | |
 |---|---|
 | Installer | 2.3 MB |
-| Tapalight's installed files (programs and licences) | 0.94 MB |
-| Private memory, idle, settings window never opened | about 2.2 MB |
+| Tapalight's installed files (programs and licences) | 0.96 MB |
+| Private memory, idle, settings window never opened | about 2.3 MB |
 | Private memory after the window has been closed | about 2.9 MB |
 | Hook program, one run | about 11 ms |
 
@@ -225,6 +228,9 @@ measured on a copy using the pretend keypad.
 - If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
   does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
+- Dark windows need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray menu is
+  Windows' own dim grey (a contrast of 2.7 to 1; the settings window says the same in full), and the small black arrow
+  beside the brightness bar of the colour dialog is hard to see.
 - **Open an AI app** can start Claude and Codex only as they are packaged today; if the app is already open, it is
   brought to the front.
 - On a 1080-pixel-high screen the settings window should fit above the taskbar at up to 200 % scale (calculated, and
@@ -257,13 +263,17 @@ Keys and dial, new in 0.3:
 - Unplugging the keypad while a key is held, and sleep and sign-out with a real keypad.
 - Setting the keys with the SayoDevice configurator instead.
 - The settings window with a screen reader or in high contrast.
+- Dark windows: the change when Windows itself is switched, any Windows but one Windows 11 PC, 200 % scale,
+  the dialogs that choose a file or folder, and a message with Windows' larger text size. The tests tell a test copy
+  that the setting has changed, and look at pictures of all its other windows in light and dark, at 125 %. At 100 and
+  150 % they look only at the first page of the settings window, with 20 tools, in the dark.
 - The two links in **About**, which the tests only record. With more AI tools than the two there are, the window has
   been tried only in a test build with 20, 18 of them invented.
 
 The lights and the program, not tried with 0.2 either:
 
 - Red (failed), a colour you have changed, **Try**, and unplugging the keypad while it is lit.
-- The colour dialog, the tray icon, its tooltip and the first-run balloon.
+- Choosing a colour in the colour dialog, the tray icon, its tooltip and the first-run balloon.
 - Restoring around sleep, sign-out and shutdown.
 - **Start with Windows.**
 - The installer's windows and error prompts (it was trialled silently), and its refusal to install or uninstall

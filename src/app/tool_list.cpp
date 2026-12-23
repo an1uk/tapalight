@@ -7,6 +7,7 @@
 #include "app/controls.h"
 #include "app/labels.h"
 #include "app/resource.h"
+#include "app/theme.h"
 #include "tools/tool.h"
 
 namespace tl {
@@ -260,6 +261,7 @@ LRESULT CALLBACK ToolList::proc(HWND list, UINT message, WPARAM wParam, LPARAM l
             return SendMessageW(GetParent(list), message, wParam, lParam);
         }
     }
+    if (const auto result = themeMessage(list, message, wParam, lParam)) return *result;
     return DefWindowProcW(list, message, wParam, lParam);
 }
 

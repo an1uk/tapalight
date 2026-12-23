@@ -5,7 +5,9 @@ Safe beside an installed, running Tapalight. Every start of the program goes thr
 refuses to run it without --simulate and temporary folders, and nothing that reaches the control pipe is
 sent until the test copy has been seen to serve a pipe of its own.
 """
+import collections
 import ctypes
+import functools
 import json
 import os
 import re
@@ -413,6 +415,109 @@ class Dialog:
 
     def gone(self):
         return within(5, lambda: not self.window.dialogs()[1])
+
+
+# What the test copy's windows look like. Nothing else on the screen is ever looked at.
+gdi32 = ctypes.WinDLL("gdi32")
+for name in ("CreateCompatibleDC", "SelectObject", "CreateDIBSection"):
+    getattr(gdi32, name).restype = wintypes.HANDLE
+gdi32.CreateCompatibleDC.argtypes = gdi32.DeleteDC.argtypes = gdi32.DeleteObject.argtypes = [wintypes.HANDLE]
+gdi32.SelectObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+gdi32.CreateDIBSection.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                   wintypes.HANDLE, wintypes.DWORD]
+user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HANDLE, wintypes.UINT]
+user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+WM_SETTINGCHANGE, WM_CONTEXTMENU, WM_CANCELMODE, WM_CHANGEUISTATE, WM_THEMECHANGED = 0x1A, 0x7B, 0x1F, 0x127, 0x31A
+SPI_SETHIGHCONTRAST, COLOR_HIGHLIGHT = 0x43, 13
+COLOUR, TRY, KEY_NAME = 130, 150, 160
+EDGE, MARKED = 0x9B9B9B, 0x005FB8  # as theme.h has them
+
+
+class Picture:
+    def __init__(self, window, pid):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        if owner.value != pid:
+            fail("refusing to take a picture of another program's window")
+        r = rect(window)
+        self.left, self.top, self.width, self.height = r.left, r.top, r.right - r.left, r.bottom - r.top
+        info = (ctypes.c_int32 * 10)(40, self.width, -self.height, 1 | 32 << 16)
+        bits, dc = ctypes.c_void_p(), gdi32.CreateCompatibleDC(None)
+        bitmap = gdi32.CreateDIBSection(dc, info, 0, ctypes.byref(bits), None, 0)
+        before = gdi32.SelectObject(dc, bitmap)
+        inside = wintypes.POINT()
+        user32.ClientToScreen(wintypes.HWND(window), ctypes.byref(inside))
+        self.edge = inside.x - r.left
+        self.title = inside.y - r.top  # the rows of the title bar, which only the second way below shows as it is
+        parts = []
+        for way, times in ((0, 5), (2, 1)):
+            taken = []
+            for _ in range(times):
+                if not user32.PrintWindow(window, dc, way):
+                    fail("a window of the test copy gave no picture")
+                gdi32.GdiFlush()
+                taken.append(ctypes.string_at(bits, self.width * self.height * 4))
+                time.sleep(0.03)
+            # Now and then the last control is not in it, in light and before there was a dark theme too.
+            parts.append(min(set(taken), key=lambda shot: max(collections.Counter(memoryview(shot).cast("I")).values())))
+        above = self.width * self.title * 4
+        gdi32.SelectObject(dc, before)
+        gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(dc)
+        self.pixels = [pixel & 0xFFFFFF for pixel in memoryview(parts[1][:above] + parts[0][above:]).cast("I")]
+
+    def part(self, control):
+        """The pixels of that control, row by row."""
+        r = rect(control)
+        left, right = max(0, r.left - self.left), min(self.width, r.right - self.left)
+        return [self.pixels[y * self.width + left:y * self.width + right]
+                for y in range(max(0, r.top - self.top), min(self.height, r.bottom - self.top))]
+
+    def differs(self, other):
+        """The share of the pixels that are clearly not the same, but for the title and frame: another window may have
+        come to the front."""
+        if (self.width, self.height) != (other.width, other.height):
+            return 1
+        both = [pair for y in range(self.title, self.height - self.edge)
+                for pair in zip(*(p.pixels[y * p.width + p.edge:(y + 1) * p.width - p.edge] for p in (self, other)))]
+        return sum(a != b and contrast(a, b) > 1.2 for a, b in both) / len(both)
+
+
+@functools.lru_cache(None)
+def lightness(colour):
+    def part(value):
+        value /= 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+    return 0.2126 * part(colour >> 16) + 0.7152 * part(colour >> 8 & 255) + 0.0722 * part(colour & 255)
+
+
+def contrast(a, b):
+    a, b = lightness(a), lightness(b)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def ground(rows):
+    """The colour there is most of."""
+    return collections.Counter(pixel for row in rows for pixel in row).most_common(1)[0][0]
+
+
+def children(window):
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        if user32.IsWindowVisible(child):
+            found.append(child)
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(window), each, 0)
+    return found
+
+
+def class_of(window):
+    kind = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(wintypes.HWND(window), kind, 64)
+    return kind.value
 
 
 def config_of(app):
@@ -1154,7 +1259,12 @@ def list_tests(app, started):
           "all of the list is seen, with no scroll bar")
     check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
     window.click(CODEX_BUTTON)
-    window.ask("connecting shows its note").close()
+    note = window.ask("connecting shows its note")
+    for scale in other_scales(note.handle):
+        there = work_area(user32.MonitorFromWindow(wintypes.HWND(note.handle), 2))
+        place = rect(note.handle)
+        check((place.left, place.top) == (there.left + 20, there.top), "at %d %% it stays where it was put" % scale)
+    note.close()
     check(within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and the button now disconnects")
     check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
     window.close()
@@ -1165,6 +1275,7 @@ def list_tests(app, started):
     window.click(CODEX_BUTTON)
     check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "and it can be disconnected")
 
+    message_place_tests(window)
     about_tests(app, window)
     user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
     check(user32.IsWindowVisible(window.item(ABOUT)) and not user32.IsWindowVisible(window.list()),
@@ -1172,6 +1283,26 @@ def list_tests(app, started):
     window.click(ABOUT)
     window.ask("a box that is left open")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+
+
+def message_place_tests(window):
+    """A message is on the screen of its window, also of one that reaches over to the next. A wrong one shows only
+    where Windows' text is large and two screens are side by side."""
+    before = rect(window.dialog)
+    for monitor in monitors():
+        area, wide = work_area(monitor), rect(window.dialog).right - rect(window.dialog).left
+        move(window.dialog, area.right - wide * 6 // 10, area.top + 20)
+        there = work_area(user32.MonitorFromWindow(wintypes.HWND(window.dialog), 2))
+        window.click(CODEX_BUTTON)
+        note = window.ask("a message over a window at the edge of a screen")
+        place = rect(note.handle)
+        check(abs(place.left + place.right - there.left - there.right) < 8
+              and abs(place.top + place.bottom - there.top - there.bottom) < 8, "is in the middle of that screen")
+        note.close()
+        check(note.gone() and within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and closes")
+        window.click(CODEX_BUTTON)
+        check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "disconnected again")
+    move(window.dialog, before.left, before.top)
 
 
 def about_tests(app, window):
@@ -1377,6 +1508,294 @@ def many_dialog_tests(app, window):
           "OK stores what was changed for each")
 
 
+def theme_tests(app, started):
+    """Light and dark, as theme.txt in the test's folder says it is in Windows. This PC's own setting is not read."""
+    os.mkdir(app.data)
+    app.write("theme.txt", "light")
+    lights = ["1040C0", "FF8000", "20C060", "D01050"]  # none of which is the same with its red and blue swapped
+    app.write("config.json", json.dumps({"Looks": {name: {"Colour": colour, "Pulse": False} for name, colour in zip(
+        ("Running", "Attention", "Done", "Failed"), lights)}}))
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    events = windows(process.pid, "Tapalight.Events")[0]
+
+    colours = ctypes.create_unicode_buffer("ImmersiveColorSet")
+    by_colours = (WM_SETTINGCHANGE, 0, ctypes.addressof(colours))
+    by_contrast, by_style = (WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST, 0), (WM_THEMECHANGED, 0, 0)
+
+    def tell(setting, how=by_colours):
+        """Says to the test copy's own windows that this is now what Windows is set to."""
+        app.write("theme.txt", setting)
+        for to in [events] + windows(process.pid, "#32770"):
+            user32.SendMessageW(to, *how)
+
+    def look(handle):
+        time.sleep(0.4)  # Windows fades some changes
+        return Picture(handle, process.pid)
+
+    def wrong(handle, dark):
+        """What in that window is not as light or dark as it should be, or cannot be read."""
+        picture, found = look(handle), []
+        whole = [picture.pixels[y * picture.width:(y + 1) * picture.width] for y in range(picture.height)]
+        if (lightness(ground(whole)) < 0.1) != dark:
+            found.append("the window")
+        picker = any(class_of(c) == "Static" and user32.GetDlgCtrlID(c) == 0x2C6 for c in children(handle))
+        for control in children(handle):
+            kind, ident, rows = class_of(control), user32.GetDlgCtrlID(control), picture.part(control)
+            if not rows or not rows[0] or COLOUR <= ident < COLOUR + 4 or ident == ABOUT_ICON or \
+                    picker and kind == "Static":
+                continue
+            what = "%s %d %r" % (kind, ident, text_of(control)[:30])
+            colour = ground(rows)
+            if (lightness(colour) < 0.1) != dark:
+                found.append(what + " has the wrong background, %06X" % colour)
+            elif dark and kind in ("Static", "Button", "Edit", "ComboBox", "SysLink") and text_of(control).strip():
+                inner = [row[4:-4] for row in rows[3:-3]] if kind != "Static" else rows
+                best = max(contrast(colour, p) for row in inner for p in row)
+                if best < (4.5 if user32.IsWindowEnabled(control) else 3):
+                    found.append(what + " cannot be read, %.1f" % best)
+            if dark and kind in ("Edit", "ComboBox") or dark and kind == "Button" and "&" not in text_of(control):
+                outside = ground(whole)
+                edge = max(contrast(outside, p) for p in rows[len(rows) // 2][:len(rows[0]) // 8 + 4])
+                if edge < 3:
+                    found.append(what + " has no edge to be seen, %.1f" % edge)
+        return found
+
+    # Both look again for a while: the real mouse may be over the window, or another one come to the front.
+    def is_as(handle, dark, what):
+        if not within(4, lambda: not wrong(handle, dark)):
+            fail(what + ": " + "; ".join(wrong(handle, dark)))
+        check(True, what)
+
+    def same(handle, picture):
+        return within(4, lambda: look(handle).differs(picture) < 0.005)
+
+    def pick(row, name):
+        box, text = window.item(KEY_ACTION + row), ctypes.create_unicode_buffer(name)
+        index = user32.SendMessageW(box, CB_FINDSTRINGEXACT, ctypes.c_size_t(-1).value, ctypes.addressof(text))
+        user32.SendMessageW(box, CB_SETCURSEL, index, 0)
+        user32.PostMessageW(window.dialog, WM_COMMAND, CBN_SELCHANGE << 16 | KEY_ACTION + row, box)
+
+    def boxes():
+        """Each window there is, by name, open while it is this generator's turn."""
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
+        yield "the lights page", window.dialog
+        hooks = os.path.join(app.codex, "hooks.json")
+        with open(hooks, "w", encoding="utf-8") as f:
+            f.write("not json tapalight-hook")
+        check(within(8, lambda: user32.IsWindowVisible(window.item(PROBLEM))), "a problem is shown")
+        yield "the page with a problem", window.dialog
+        os.remove(hooks)
+        check(within(8, lambda: not user32.IsWindowVisible(window.item(PROBLEM))), "and is gone")
+        for name, button in (("About", ABOUT), ("the colour dialog", COLOUR), ("a message", CLAUDE_BUTTON)):
+            window.click(button)
+            asked = window.ask(name + " opens")
+            yield name, asked.handle
+            asked.close()
+            check(asked.gone(), "and closes")
+        window.click(CLAUDE_BUTTON)  # disconnects again
+        check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Connect"), "the message had come with connecting")
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+        yield "the keys page", window.dialog
+        for row, name in ((0, "Keyboard: A shortcut of your own"), (4, "Keyboard: Two shortcuts of your own"),
+                          (3, "Open: An app, file, folder or web page"), (0, "AI: Open an AI app"),
+                          (1, "AI: Dictate (hold to talk)")):
+            pick(row, name)
+            asked = window.ask('the details of "%s" open' % name)
+            yield name, asked.handle
+            asked.push(IDCANCEL)
+            check(asked.gone(), "and close")
+
+    window.open()
+    light = {}
+    for name, handle in boxes():
+        is_as(handle, False, name + " is light")
+        light[name] = look(handle)
+    tell("dark")
+    for name, handle in boxes():
+        is_as(handle, True, name + " is dark")
+        dark = look(handle)
+        titles = [ground([p.pixels[:p.title * p.width]]) for p in (light[name], dark)]
+        if titles[0] == titles[1]:
+            print("--  not checked: its title bar, which has a colour of its own on this PC")
+        else:
+            check(lightness(titles[1]) < 0.1, "and so is its title bar")
+        tell("light")
+        check(same(handle, light[name]), "it is as it was in light once Windows is")
+        tell("dark")
+        for how in (by_contrast, by_style):
+            tell("dark contrast", how)
+            check(same(handle, light[name]), "and in high contrast nothing is of our own")
+            tell("dark", how)
+            check(same(handle, dark), "and dark again")
+
+    # What the box with the problems, the colours and a key just pressed look like in each.
+    def strip():
+        """The scroll bar of the box."""
+        width = user32.GetSystemMetricsForDpi(2, dpi_of(window.dialog))
+        return [row[-width:] for row in look(window.dialog).part(window.item(PROBLEM))]
+
+    def swatches():
+        picture, found = look(window.dialog), []
+        for i in range(4):
+            rows = picture.part(window.item(COLOUR + i))
+            high, wide = len(rows) // 3, len(rows[0]) // 3
+            found.append("%06X" % ground([row[wide:-wide] for row in rows[high:-high]]))
+        return found
+
+    def lit():
+        """The background of the name of the right key, just after a press of it."""
+        user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
+        press(process, RIGHT)
+        rows = Picture(window.dialog, process.pid).part(window.item(KEY_NAME + 2))
+        return ground(rows), max(contrast(ground(rows), p) for row in rows for p in row) > 4  # in light the system's
+
+    system = user32.GetSysColor(COLOR_HIGHLIGHT)
+    highlight = (system & 0xFF) << 16 | system & 0xFF00 | system >> 16
+    with open(os.path.join(app.codex, "hooks.json"), "w", encoding="utf-8") as f:
+        f.write("not json tapalight-hook")
+    window.click(SUGGESTED)
+    check(within(5, lambda: app.assigned() is True), "keys are lent")
+    for setting, marked in (("light", highlight), ("dark", MARKED)):
+        tell(setting)
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+        check(within(5, lambda: lit() == (marked, True)), "a key that is pressed stands out, " + setting)
+        check(within(5, lambda: ground(look(window.dialog).part(window.item(KEY_NAME + 2))) != marked), "for a moment")
+        user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
+        check(within(4, lambda: swatches() == lights), "the colours are those of the lights: %s" % swatches())
+        check(within(8, lambda: user32.IsWindowVisible(window.item(PROBLEM))), "a problem is shown")
+        check(within(4, lambda: (lightness(ground(strip())) < 0.1) == (setting == "dark")), "with its scroll bar")
+    check(within(4, lambda: ground(look(window.dialog).part(window.item(PROBLEM))[:1]) == EDGE), "and its own edge")
+    os.remove(os.path.join(app.codex, "hooks.json"))
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 1, 0)
+    window.click(OWN_KEYS)
+    check(within(5, lambda: app.assigned() is False), "the keys are given back")
+
+    # What was typed, chosen and in use stays.
+    pick(3, "Open: An app, file, folder or web page")
+    asked = window.ask("a dialog to type in")
+    asked.put(TARGET, "https://example.com/half")
+    user32.SendMessageW(asked.handle, WM_NEXTDLGCTL, asked.item(TARGET), 1)
+    for setting in ("light", "dark", "light", "dark"):
+        tell(setting)
+    check(asked.text(TARGET) == "https://example.com/half" and window.focus() == TARGET,
+          "what is typed and the focus stay through quick changes")
+    is_as(asked.handle, True, "and the dialog ends as Windows does")
+    is_as(window.dialog, True, "and the window behind it")
+    asked.push(IDCANCEL)
+    check(asked.gone(), "it closes")
+
+    # A list that is open.
+    box = window.item(KEY_ACTION)
+    user32.SendMessageW(box, CB_SHOWDROPDOWN, 1, 0)
+    opened = [w for w in windows(process.pid, "ComboLBox") if user32.IsWindowVisible(w)]
+    check(len(opened) == 1, "a list opens")
+    for setting, dark in (("dark", True), ("light", False), ("dark", True), ("light", False)):
+        tell(setting)
+        is_as(opened[0], dark, "it is %s" % setting)
+        check(user32.IsWindowVisible(opened[0]), "and still open")
+    user32.SendMessageW(box, CB_SHOWDROPDOWN, 0, 0)
+    is_as(window.dialog, False, "with the list closed all of the window is light")
+    tell("dark")
+
+    # The focus mark, as the keyboard brings it.
+    user32.SendMessageW(window.item(TABS), TCM_SETCURFOCUS, 0, 0)
+
+    def marks(handle, item, idents):
+        user32.SendMessageW(handle, WM_CHANGEUISTATE, 2 | 3 << 16, 0)
+        for ident, other, what in idents:
+            seen = []
+            for control in (other, ident):
+                user32.SendMessageW(handle, WM_NEXTDLGCTL, item(control), 1)
+                seen.append(look(handle).part(item(ident)))
+            marked = sum(contrast(a, b) >= 3 for old, new in zip(*seen) for a, b in zip(old, new))
+            check(marked > 20, "the focus is seen on " + what)
+
+    for setting in ("dark", "light"):
+        tell(setting)
+        marks(window.dialog, window.item, ((TABS, MINUTES, "a tab, " + setting), (PULSE, TABS, "a check box"),
+                                          (CLAUDE_BUTTON, TABS, "a button of the list"), (DEFAULTS, TABS, "a button"),
+                                          (COLOUR, TABS, "a colour")))
+        window.click(ABOUT)
+        about = window.ask("About opens")
+        marks(about.handle, about.item, ((SOURCE_LINK, SUPPORT_LINK, "a link"),))
+        about.close()
+        check(about.gone(), "and closes")
+
+    # Nothing is left behind by changing, and nothing written.
+    tell("dark")
+    listing, traffic = sorted(os.listdir(app.data)), app.lines("keypad.txt")
+    handle = wintypes.HANDLE(int(process._handle))
+    used = [user32.GetGuiResources(handle, kind) for kind in (0, 1)]
+    for _ in range(25):
+        tell("light")
+        tell("dark")
+    time.sleep(0.5)
+    now = [user32.GetGuiResources(handle, kind) for kind in (0, 1)]
+    check(now[0] <= used[0] + 5 and now[1] <= used[1] + 2, "50 changes keep no more in use (%s, %s)" % (used, now))
+    check(sorted(os.listdir(app.data)) == listing and app.lines("keypad.txt") == traffic,
+          "and write nothing, to the disk or the keypad")
+
+    # A change while no window is open.
+    window.close()
+
+    def menu():
+        area = work_area(user32.MonitorFromWindow(wintypes.HWND(events), 1))
+        user32.PostMessageW(events, TRAY, area.top + 40 << 16 | area.left + 40, WM_CONTEXTMENU | 1 << 16)
+        check(within(5, lambda: windows(process.pid, "#32768")), "the tray menu opens")
+        whole = look(windows(process.pid, "#32768")[0])
+        user32.SendMessageW(events, WM_CANCELMODE, 0, 0)
+        check(within(5, lambda: not [w for w in windows(process.pid, "#32768") if user32.IsWindowVisible(w)]),
+              "and closes")
+        return lightness(ground([whole.pixels]))
+
+    for setting in ("light", "dark", "dark contrast", "dark old", "dark"):
+        dark = setting == "dark"
+        tell(setting)
+        check((menu() < 0.1) == dark, 'and was %s with "%s"' % ("dark" if dark else "light", setting))
+        window.open()
+        is_as(window.dialog, dark, "as is the window that opens then")
+        window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for the theme")
+
+
+def many_theme_tests(app, started):
+    """The list of 20, with its scroll bar and scrolled, in the dark."""
+    os.mkdir(app.data)
+    app.write("theme.txt", "dark")
+    process = app.start()
+    started.append(process)
+    window = Window(process)
+    window.open()
+
+    def bar():
+        """The strip of the scroll bar."""
+        rows = Picture(window.dialog, process.pid).part(window.list())
+        return [row[-user32.GetSystemMetricsForDpi(2, dpi_of(window.dialog)):] for row in rows]
+
+    check(scrolls(window) and lightness(ground(bar())) < 0.1, "the scroll bar of the list is dark")
+    for _ in range(15):
+        user32.SendMessageW(window.list(), WM_MOUSEWHEEL, ctypes.c_size_t(-120 << 16).value, 0)
+    time.sleep(0.4)
+    picture = Picture(window.dialog, process.pid)
+    for name, ident in window.tools():
+        if window.seen(ident + BUTTON):
+            rows = picture.part(window.item(ident + BUTTON))
+            if lightness(ground(rows)) > 0.1 or max(contrast(ground(rows), p) for row in rows for p in row) < 4.5:
+                fail("the button of %s is not drawn dark once scrolled" % name)
+    check(lightness(ground(picture.part(window.list()))) < 0.1, "and so are the rows after scrolling")
+    for scale in other_scales(window.dialog):
+        time.sleep(0.4)
+        there = Picture(window.dialog, process.pid)
+        dark = [lightness(ground(there.part(control))) < 0.1 for control in children(window.dialog)
+                if there.part(control) and there.part(control)[0]
+                and not COLOUR <= user32.GetDlgCtrlID(control) < COLOUR + 4]
+        check(all(dark) and lightness(ground(bar())) < 0.1, "all is dark at %d %% too" % scale)
+    window.close()
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the dark copy with 20 tools")
+
+
 def main(exe):
     many = os.path.join(os.path.dirname(os.path.abspath(exe)), "Tapalight-many.exe")
     if not os.path.exists(many):
@@ -1397,6 +1816,8 @@ def main(exe):
         os.mkdir(os.path.join(root, "upgrade3"))
         os.mkdir(os.path.join(root, "list"))
         os.mkdir(os.path.join(root, "twenty"))
+        os.mkdir(os.path.join(root, "theme"))
+        os.mkdir(os.path.join(root, "twentydark"))
         try:
             run_tests(app, started)
             window_tests(App(exe, os.path.join(root, "window")), started)
@@ -1410,6 +1831,8 @@ def main(exe):
             page_tests(App(exe, os.path.join(root, "page")), started)
             list_tests(App(exe, os.path.join(root, "list")), started)
             many_tests(App(many, os.path.join(root, "twenty")), started)
+            theme_tests(App(exe, os.path.join(root, "theme")), started)
+            many_theme_tests(App(many, os.path.join(root, "twentydark")), started)
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:

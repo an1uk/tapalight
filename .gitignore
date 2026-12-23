@@ -5,3 +5,4 @@ dist/
 lighting.json
 old/
 build/
+__pycache__/
