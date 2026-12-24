@@ -287,6 +287,22 @@ TEST(Accept_sends_one_Enter_to_an_AI_app_a_terminal_or_an_editor_only) {
     }
 }
 
+TEST(Accept_presses_nothing_while_a_modifier_is_held) {
+    Rig r;
+    r.world.inFront = at::claude;
+    r.world.modifier = true;  // with Shift it would be a new line, with Ctrl or Alt another answer
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of it and "
+                         "press Accept again.");
+    r.world.modifier = false;
+    CHECK(r.pressed("ai-accept") == tapped("Enter"));
+    CHECK(noticeOf(r) == "");
+    r.world.inFront = at::none;  // where it works is said first
+    r.world.modifier = true;
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.");
+}
+
 TEST(An_editor_is_neither_dictated_to_nor_given_another_mode) {
     Rig r;
     r.world.inFront = at::editor;

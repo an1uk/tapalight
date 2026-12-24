@@ -8,6 +8,9 @@ keys work, the known limits and what nobody has seen yet.
 0.7 says when Codex is still waiting for you to trust Tapalight's hooks, and where in Codex to do that. It has been
 tried with a pretend keypad and made-up Codex files only.
 
+0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key. None of it has been tried
+on a real keypad or with a real AI app.
+
 0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
 Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
 
@@ -123,7 +126,8 @@ While every control is still its own, the page opens with the first of them draw
 layout** set up to 0.5.
 
 - **Accept or send** presses Enter once for each press, and only while an AI app, a terminal, VS Code or Cursor is in
-  front. It approves what is asked there, so read it first. Holding the key does not repeat it.
+  front. It approves what is asked there, so read it first. Holding the key does not repeat it. While you hold Ctrl,
+  Shift, Alt or the Windows key it presses nothing and says so: with one of them Enter is another key.
 - **Stop or reject** presses Esc, in the same places only.
 - **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
   that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
@@ -319,6 +323,10 @@ pressed. What Claude made of them was not noted.
 Tried on 2026-12-24 with 0.6.2 on that keypad, and reported to work: the message that says why a key did nothing, the
 dial's longer scroll, and Accept and Stop in an AI chat in VS Code or Cursor. Which of the two editors, and which chat
 in it, was not noted; other AI chats in them may treat Enter and Esc differently.
+
+Keys, new in 0.7.1:
+
+- Accept with a modifier held on a real keyboard, and with the keypad's own key held to dictate.
 
 Keys and dial, new in 0.6:
 

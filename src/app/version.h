@@ -4,7 +4,7 @@
 
 #define TL_MAJOR 0
 #define TL_MINOR 7
-#define TL_PATCH 0
+#define TL_PATCH 1
 
 #define TL_AS_TEXT(x) #x
 #define TL_TEXT(x) TL_AS_TEXT(x)

@@ -120,6 +120,8 @@ Sent sentToDictate(const Dictation &dictation, const Scene &scene) {
 
 constexpr const char *kNoChat = "Tapalight has heard of no AI chat that is running, waiting for you or just finished.";
 constexpr const char *kNoWindow = "No window was found for that AI chat.";
+constexpr const char *kAcceptHeld = "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of "
+                                    "it and press Accept again.";
 
 void attention(const Call &call) {
     const auto session = mostPressing(call.world.sessions());
@@ -146,8 +148,11 @@ void stop(const Call &call) {
 // One Enter for each press, and from Tapalight: a key that the keypad sends repeats while it is held, and would
 // approve one thing after another.
 void accept(const Call &call) {
-    if (answers(call.world.front())) tap(call.world, {{VK_RETURN}});
-    else call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
+    if (!answers(call.world.front()))
+        call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
+    // With one of them Enter is another key: a new line, or another answer.
+    else if (call.world.modifierHeld()) call.memory.notice = kAcceptHeld;
+    else tap(call.world, {{VK_RETURN}});
 }
 
 // Both do nothing for a tool that this version does not know, or that has no app.
