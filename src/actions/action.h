@@ -117,6 +117,7 @@ struct Call {
     bool right;  // the way the dial turned
     double now;
     Memory &memory;
+    double waited = 0;  // seconds from the press to now, while Tapalight was busy with something else
 };
 
 // What the keypad's keys depend on.

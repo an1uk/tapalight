@@ -17,6 +17,7 @@ constexpr double kWaitForApp = 2;     // seconds for the app to come to the fron
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
 constexpr double kStopOwed = 60;      // seconds; the tap would start an app that has stopped by itself since
+constexpr double kTooLate = 0.5;      // seconds after which Accept no longer acts: what it approves may have changed
 
 // Whether that is where it is to be. Tools may share an app, which is then said to be the first one's.
 bool isAt(const Front &front, const Front &wanted) {
@@ -122,6 +123,8 @@ constexpr const char *kNoChat = "Tapalight has heard of no AI chat that is runni
 constexpr const char *kNoWindow = "No window was found for that AI chat.";
 constexpr const char *kAcceptHeld = "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of "
                                     "it and press Accept again.";
+constexpr const char *kAcceptLate = "Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
+                                    "again if you still mean it.";
 
 void attention(const Call &call) {
     const auto session = mostPressing(call.world.sessions());
@@ -150,6 +153,7 @@ void stop(const Call &call) {
 void accept(const Call &call) {
     if (!answers(call.world.front()))
         call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
+    else if (call.waited > kTooLate) call.memory.notice = kAcceptLate;
     // With one of them Enter is another key: a new line, or another answer.
     else if (call.world.modifierHeld()) call.memory.notice = kAcceptHeld;
     else tap(call.world, {{VK_RETURN}});

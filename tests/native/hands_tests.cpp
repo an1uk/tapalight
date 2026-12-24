@@ -377,6 +377,21 @@ TEST(Bindings_only_show_presses_to_an_observer) {
     CHECK(d.world.take() == tapped("Ctrl+C"));
 }
 
+TEST(Bindings_pass_on_how_long_a_press_waited) {
+    Rig d;
+    Keys keys = chosen();
+    keys.left.action = "ai-accept";
+    d.bindings.set(keys, kAll);
+    d.world.take();
+    d.bindings.pressed(kLeft, 10, 0.6);
+    CHECK(d.world.take() == Log{"tell Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
+                                "again if you still mean it."});
+    d.bindings.pressed(kLeft, 11, 0.1);
+    CHECK(d.world.take() == tapped("Enter"));
+    d.bindings.pressed(kLeft, 12);  // not said: it did not wait
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
 // The thread. Its window is this process's own, and takes no real hotkey.
 
 namespace {
@@ -579,4 +594,44 @@ TEST(Hands_do_not_wait_for_ever_for_something_stuck) {
     hands.stop();
     CHECK(GetTickCount64() - from < 2000);
     CHECK(soon([&] { return *grabbed == 0; }));  // and it lets go as soon as it can
+}
+
+TEST(Hands_know_how_long_a_press_lay_waiting) {
+    struct Counting : Pumping {
+        std::atomic<int> ups = 0;
+        bool up(const tl::Chord &chord) override {
+            const bool done = Pumping::up(chord);
+            ++ups;
+            return done;
+        }
+    };
+    const auto world = std::make_shared<Counting>();
+    Bench b;
+    b.hands.stop();
+    Hands hands(world, [&](HWND) {
+        auto made = std::make_unique<Bench::Pretended>();
+        made->down = b.down;
+        made->grabbed = b.grabbed;
+        return made;
+    });
+    world->inFront = at::claude;
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\x", ""};
+    keys.middle.action = "ai-accept";
+    hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    world->inside = [] { Sleep(700); };  // and it looks at no message meanwhile
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kLeft), 0);
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kMiddle), 0);  // Accept, 0.7 s before its turn
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kRight), 0);   // Stop, which is never too late
+    REQUIRE(soon([&] { return world->ups == 1; }));  // Stop's Esc, the last of them
+    Bench::press(kPress);                            // which does nothing, but waits for the thread
+    CHECK(world->take() == Log{"open C:\\x",
+                               "tell Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
+                               "again if you still mean it.",
+                               "down Esc", "up Esc"});
+    world->inside = [] {};
+    Sleep(600);
+    Bench::press(kMiddle);  // one that another thread sent never lay waiting, however old the last one is
+    CHECK(world->take() == tapped("Enter"));
 }

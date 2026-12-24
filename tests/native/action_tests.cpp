@@ -21,8 +21,9 @@ struct Rig {
     Binding binding;
     Dictation dictation;
     Memory memory;
+    double waited = 0;  // how long the press is said to have waited
 
-    Call call(bool right, double now) { return {world, binding, dictation, right, now, memory}; }
+    Call call(bool right, double now) { return {world, binding, dictation, right, now, memory, waited}; }
     void press(const char *id, double now = 0) { findAction(id, Kind::Key).press(call(false, now)); }
     void release(const char *id, double now = 0) { findAction(id, Kind::Key).release(call(false, now)); }
     Log pressed(const char *id, const char *tool = nullptr) {
@@ -301,6 +302,21 @@ TEST(Accept_presses_nothing_while_a_modifier_is_held) {
     r.world.modifier = true;
     CHECK(r.pressed("ai-accept").empty());
     CHECK(noticeOf(r) == "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.");
+}
+
+TEST(Accept_presses_nothing_for_a_press_that_waited) {
+    Rig r;
+    r.world.inFront = at::claude;
+    r.waited = 0.6;  // what it would approve may not be what was there at the press
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == "Tapalight was busy when you pressed Accept, so it pressed nothing. Press it again if you "
+                         "still mean it.");
+    r.waited = 0.5;
+    CHECK(r.pressed("ai-accept") == tapped("Enter"));
+    CHECK(noticeOf(r) == "");
+    r.waited = 60;  // Stop is better late than never
+    CHECK(r.pressed("ai-stop") == tapped("Esc"));
+    CHECK(noticeOf(r) == "");
 }
 
 TEST(An_editor_is_neither_dictated_to_nor_given_another_mode) {

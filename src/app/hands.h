@@ -31,7 +31,7 @@ public:
     // Takes the keys of the controls that are both in taken (bits) and have an action. If anything is
     // different from before, it lets go of what is held first. Tries again for a key it could not have.
     void set(const Keys &keys, unsigned taken);
-    void pressed(int key, double now);
+    void pressed(int key, double now, double waited = 0);  // waited: how long the press lay unseen
     void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
     void releaseAll();
     bool busy() const { return held_ || memory_.dictating.active(); }

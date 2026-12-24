@@ -22,6 +22,13 @@ constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys 
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
 
+// How long the message being handled lay in the queue, in seconds. One that another thread sent never lay there.
+double waitedInQueue() {
+    if (InSendMessage()) return 0;
+    const LONG waited = static_cast<LONG>(GetTickCount() - static_cast<DWORD>(GetMessageTime()));
+    return waited > 0 ? waited / 1000.0 : 0;  // its clock may be a tick ahead of ours
+}
+
 }  // namespace
 
 void Bindings::set(const Keys &keys, unsigned taken) {
@@ -45,7 +52,7 @@ void Bindings::set(const Keys &keys, unsigned taken) {
     }
 }
 
-void Bindings::pressed(int key, double now) {
+void Bindings::pressed(int key, double now, double waited) {
     // One we do not have was on its way when it was let go, or is no press at all.
     if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
     if (seen_) return seen_(key);
@@ -60,7 +67,7 @@ void Bindings::pressed(int key, double now) {
     if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
     tellHeld();
     action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,
-                  memory_});
+                  memory_, waited});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
     tellWhy(now);
@@ -135,7 +142,7 @@ struct Hands::State {
         switch (message) {
             case WM_HOTKEY:
                 if (wParam < static_cast<WPARAM>(kKeys * kModifiers))
-                    bindings->pressed(static_cast<int>(wParam % kKeys), seconds());
+                    bindings->pressed(static_cast<int>(wParam % kKeys), seconds(), waitedInQueue());
                 break;
             case WM_TIMER:
                 bindings->tick(seconds());
