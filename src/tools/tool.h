@@ -48,7 +48,8 @@ struct Tool {
     // A tool that runs our hooks only once its user has accepted them there says here whether, by its own
     // records, it has: `file` is the settings file the hooks are in. May throw. nullptr: it asks nobody.
     bool (*accepted)(const std::filesystem::path &file, const Tool &tool) = nullptr;
-    const wchar_t *acceptNote = nullptr;  // a short line: what the user is to do there
+    const wchar_t *acceptNote = nullptr;    // a short line: what the user is to do there
+    const wchar_t *acceptedNote = nullptr;  // in place of connectedNote if there is nothing left to accept
     const char *terminalDictation = nullptr;  // the key it listens to in a terminal, while that is held
     const wchar_t *terminalNote = nullptr;    // as dictationNote
     const char *modeKey = nullptr;            // the key that goes to its next mode in a terminal

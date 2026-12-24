@@ -13,6 +13,7 @@ namespace tl {
 namespace {
 
 constexpr UINT kScaled = WM_APP + 24;  // to itself: its scale has changed
+constexpr INT_PTR kOther = 2;          // what the dialog ends with if the second button was chosen
 constexpr int kPoints = 9;             // the size of the dialog's own font
 // In dialog units, for a font of that size.
 constexpr int kMargin = 8, kWidest = 230, kNarrowest = 90, kButtonWidth = 50, kButtonHeight = 14, kFoot = 26;
@@ -20,6 +21,7 @@ constexpr int kMargin = 8, kWidest = 230, kNarrowest = 90, kButtonWidth = 50, kB
 struct Message {
     const std::wstring &text;
     UINT kind;
+    const std::wstring &other;
     HICON icon = nullptr;
     HFONT font = nullptr;
     int foot = 0;  // where the lower part begins, in pixels
@@ -32,7 +34,7 @@ void setFont(HWND dialog, Message &message, UINT dpi) {
     if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, dpi)) return;
     const HFONT font = CreateFontIndirectW(&metrics.lfMessageFont);
     if (!font) return;
-    for (const int id : {IDC_MESSAGETEXT, IDOK})
+    for (const int id : {IDC_MESSAGETEXT, IDC_MESSAGEOTHER, IDOK})
         SendDlgItemMessageW(dialog, id, WM_SETFONT, reinterpret_cast<WPARAM>(font), 0);
     if (message.font) DeleteObject(message.font);
     message.font = font;
@@ -65,18 +67,24 @@ void layOut(HWND dialog, Message &message) {
     const HDC dc = GetDC(dialog);
     const HGDIOBJ before = SelectObject(dc, letters);
     DrawTextW(dc, message.text.c_str(), -1, &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+    SIZE words{};
+    GetTextExtentPoint32W(dc, message.other.c_str(), static_cast<int>(message.other.size()), &words);
     SelectObject(dc, before);
     ReleaseDC(dialog, dc);
     const int left = 2 * gap + size, high = std::max(size, static_cast<int>(text.bottom));
-    const int width = left + std::max(widths.left, text.right) + 2 * gap;
+    // The second button is wider than OK if its words are.
+    const int other = message.other.empty() ? 0 : std::max<int>(button.right, words.cx + 2 * gap);
+    const int buttons = other ? other + button.right + 3 * gap : 0;
+    const int width = std::max(left + static_cast<int>(std::max(widths.left, text.right)) + 2 * gap, buttons);
     message.foot = high + 4 * gap;
     const auto place = [&](int id, int x, int y, int w, int h) {
         SetWindowPos(item(id), nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     };
     place(IDC_MESSAGEICON, gap, 2 * gap + (high - size) / 2, size, size);
     place(IDC_MESSAGETEXT, left, 2 * gap + (high - text.bottom) / 2, width - left - gap, text.bottom);
-    place(IDOK, width - gap - button.right, message.foot + (margin.top - button.bottom) / 2, button.right,
-          button.bottom);
+    const int down = message.foot + (margin.top - button.bottom) / 2, ok = width - gap - button.right;
+    place(IDOK, ok, down, button.right, button.bottom);
+    place(IDC_MESSAGEOTHER, ok - gap - other, down, other, button.bottom);
 
     RECT window{}, inside{};
     GetWindowRect(dialog, &window);
@@ -100,9 +108,10 @@ void centre(HWND dialog) {
 }
 
 // Ctrl+C copies a message, as it does in Windows' own.
-void copy(HWND dialog, const std::wstring &text) {
+void copy(HWND dialog, const Message &message) {
     const std::wstring line = L"---------------------------\r\n";
-    const std::wstring all = line + L"Tapalight\r\n" + line + text + L"\r\n" + line + L"OK   \r\n" + line;
+    const std::wstring buttons = (message.other.empty() ? L"" : message.other + L"   ") + L"OK   \r\n";
+    const std::wstring all = line + L"Tapalight\r\n" + line + message.text + L"\r\n" + line + buttons + line;
     const size_t bytes = (all.size() + 1) * sizeof(wchar_t);
     const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
     if (!memory) return;
@@ -122,7 +131,7 @@ void copy(HWND dialog, const std::wstring &text) {
 LRESULT CALLBACK keys(HWND button, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data) {
     if (message == WM_NCDESTROY) RemoveWindowSubclass(button, keys, id);
     if (message == WM_KEYDOWN && wParam == 'C' && GetKeyState(VK_CONTROL) < 0) {
-        copy(GetParent(button), reinterpret_cast<const Message *>(data)->text);
+        copy(GetParent(button), *reinterpret_cast<const Message *>(data));
         return 0;
     }
     return DefSubclassProc(button, message, wParam, lParam);
@@ -135,12 +144,16 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
         case WM_INITDIALOG:
             SetDlgItemTextW(dialog, IDC_MESSAGETEXT, shown->text.c_str());
-            SetWindowSubclass(GetDlgItem(dialog, IDOK), keys, 0, lParam);
+            SetDlgItemTextW(dialog, IDC_MESSAGEOTHER, shown->other.c_str());
+            for (const int id : {IDC_MESSAGEOTHER, IDOK})
+                SetWindowSubclass(GetDlgItem(dialog, id), keys, 0, static_cast<DWORD_PTR>(lParam));
+            if (!shown->other.empty()) ShowWindow(GetDlgItem(dialog, IDC_MESSAGEOTHER), SW_SHOWNA);
             layOut(dialog, *shown);
             centre(dialog);
             followTheme(dialog);
             MessageBeep(shown->kind);
-            return TRUE;
+            SetFocus(GetDlgItem(dialog, IDOK));  // not the other button, though it comes first: Enter does no more
+            return FALSE;
         case WM_DPICHANGED:
             PostMessageW(dialog, kScaled, 0, 0);
             return FALSE;  // the dialog still has to scale itself
@@ -149,6 +162,7 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
             return TRUE;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDCANCEL || LOWORD(wParam) == IDOK) EndDialog(dialog, 0);
+            if (LOWORD(wParam) == IDC_MESSAGEOTHER) EndDialog(dialog, kOther);
             return TRUE;
         case WM_CTLCOLORSTATIC:
             return reinterpret_cast<INT_PTR>(messageColours(reinterpret_cast<HDC>(wParam)));
@@ -170,11 +184,13 @@ INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
 
 }  // namespace
 
-void showMessage(HINSTANCE instance, HWND owner, const std::wstring &text, UINT kind) {
-    Message message{text, kind};
-    DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_MESSAGE), owner, proc, reinterpret_cast<LPARAM>(&message));
+bool showMessage(HINSTANCE instance, HWND owner, const std::wstring &text, UINT kind, const std::wstring &other) {
+    Message message{text, kind, other};
+    const INT_PTR end =
+        DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_MESSAGE), owner, proc, reinterpret_cast<LPARAM>(&message));
     if (message.icon) DestroyIcon(message.icon);
     if (message.font) DeleteObject(message.font);
+    return end == kOther;
 }
 
 }  // namespace tl

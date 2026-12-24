@@ -1,4 +1,5 @@
 // A tool that runs our hooks only once its user has accepted them. Every file here is in a temporary folder.
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -37,13 +38,19 @@ std::string both() { return table(keyOf(kPath, "session_start")) + table(keyOf(k
 struct Profile {
     TempDir dir;
     fs::path data = dir.path / L"data", home = dir.path / L"home", hook = dir.path / L"tapalight-hook.exe";
-    Connections connections{data, false, [](const wchar_t *) { return std::optional<std::wstring>(); }, home, hook};
+    std::optional<std::wstring> codexHome;
+    Connections connections{data, false, [this](const wchar_t *name) {
+                                return std::wstring_view(name) == L"CODEX_HOME" ? codexHome : std::nullopt;
+                            }, home, hook};
     fs::path hooks = home / L".codex" / L"hooks.json", config = home / L".codex" / L"config.toml";
     Profile() { put(hook, ""); }
-    // What Codex would write on trusting every hook of ours in that file.
-    std::string trustAll() const {
+    // Whether Codex's user is known to have it still to do.
+    bool waits() const { return connections.accepted(codexTool()) == false; }
+    // What Codex would write on trusting every hook of ours in that file, but for those events.
+    std::string trustAll(const std::vector<std::string> &but = {}) const {
         std::string toml = "model = \"some\"\n\n";
         for (const HookPlace &place : ourHooks(hooks)) {
+            if (std::ranges::find(but, place.event) != but.end()) continue;
             std::string event;
             for (const char c : place.event) {
                 if (c >= 'A' && c <= 'Z' && !event.empty()) event += '_';
@@ -125,25 +132,58 @@ TEST(codex_does_not_trust_a_hook_that_is_off_or_has_no_hash) {
 TEST(only_a_tool_that_asks_its_user_can_be_waited_for) {
     CHECK(findTool("claude")->accepted == nullptr);
     REQUIRE(codexTool().accepted != nullptr);
-    CHECK(std::wstring_view(codexTool().acceptNote) == L"In Codex, review and trust the new hooks.");
+    CHECK(std::wstring_view(codexTool().acceptNote) == L"In Codex: Settings > Hooks, or /hooks in a terminal");
 }
 
 TEST(codex_accepts_once_its_settings_say_so) {
     Profile w;
-    CHECK(!w.connections.waiting(codexTool()));  // not connected
+    CHECK(w.connections.accepted(codexTool()) == std::nullopt);  // not connected
     w.connections.connect(codexTool());
     CHECK(!codexTool().accepted(w.hooks, codexTool()));  // no config.toml at all
-    CHECK(w.connections.waiting(codexTool()));
+    CHECK(w.waits());
     put(w.config, "model = \"some\"\n");
-    CHECK(w.connections.waiting(codexTool()));
+    CHECK(w.waits());
     put(w.config, w.trustAll());
     CHECK(codexTool().accepted(w.hooks, codexTool()));
-    CHECK(!w.connections.waiting(codexTool()));
+    CHECK(w.connections.accepted(codexTool()) == true);
     // Connected again, the hooks stand where they stood, so what was trusted still is.
     w.connections.connect(codexTool());
-    CHECK(!w.connections.waiting(codexTool()));
+    CHECK(!w.waits());
     w.connections.disconnect(codexTool());
-    CHECK(!w.connections.waiting(codexTool()));
+    CHECK(!w.waits());
+}
+
+// A Codex that is too old to know an event never asks about it, so its user could not end the wait.
+TEST(codex_is_not_waited_for_over_the_two_events_that_older_ones_do_not_know) {
+    Profile w;
+    w.connections.connect(codexTool());
+    put(w.config, w.trustAll({"SessionEnd", "Interrupt"}));
+    CHECK(!w.waits());
+    for (const std::string_view event : codexTool().events) {
+        if (event == "SessionEnd" || event == "Interrupt") continue;
+        put(w.config, w.trustAll({std::string(event)}));
+        CHECK(w.waits());
+    }
+}
+
+// Codex names the hooks file by where its folder really is if CODEX_HOME is set.
+TEST(codex_may_name_its_folder_otherwise_than_codex_home_does) {
+    Profile w;
+    fs::create_directories(w.home / L".codex");
+    w.codexHome = (w.home / L"elsewhere" / L".." / L".codex").native();
+    w.connections.connect(codexTool());
+    REQUIRE(fs::exists(w.hooks));
+    CHECK(w.waits());
+    w.hooks = fs::canonical(w.home / L".codex") / L"hooks.json";  // the folder for temporary files may have a short name
+    put(w.config, w.trustAll());
+    CHECK(!w.waits());
+}
+
+TEST(a_folder_on_the_network_is_the_same_in_its_long_form) {
+    const std::vector<HookPlace> one{{"Stop", 0, 0}};
+    const std::string shared = "\\\\server\\share\\hooks.json", longer = "\\\\?\\UNC\\server\\share\\hooks.json";
+    CHECK(codex::trusts(table(keyOf(longer, "stop")), L"\\\\server\\share\\hooks.json", one));
+    CHECK(codex::trusts(table(keyOf(shared, "stop")), L"\\\\?\\UNC\\server\\share\\hooks.json", one));
 }
 
 TEST(a_tool_that_asks_nobody_is_never_waited_for) {
@@ -151,14 +191,14 @@ TEST(a_tool_that_asks_nobody_is_never_waited_for) {
     const Tool &claude = *findTool("claude");
     w.connections.connect(claude);
     CHECK(w.connections.linkState(claude).first == Link::Connected);
-    CHECK(!w.connections.waiting(claude));
+    CHECK(w.connections.accepted(claude) == std::nullopt);
 }
 
-TEST(a_settings_file_that_cannot_be_read_is_not_waited_for) {
+TEST(a_settings_file_that_cannot_be_read_says_neither) {
     Profile w;
     w.connections.connect(codexTool());
     fs::create_directories(w.config);  // a folder where the file should be
-    CHECK(!w.connections.waiting(codexTool()));
+    CHECK(w.connections.accepted(codexTool()) == std::nullopt);
 }
 
 TEST(the_row_says_who_is_waited_for_until_it_is_heard_from) {

@@ -98,15 +98,15 @@ bool Connections::reviewsItself(const Tool &tool) const {
     return false;
 }
 
-bool Connections::waiting(const Tool &tool) const {
-    if (!tool.accepted) return false;
+std::optional<bool> Connections::accepted(const Tool &tool) const {
+    if (!tool.accepted) return std::nullopt;
     try {
         for (const fs::path &file : files(tool, load()))
-            if (lookAt(tool, file).first == Link::Connected) return !tool.accepted(file, tool);
+            if (lookAt(tool, file).first == Link::Connected) return tool.accepted(file, tool);
     } catch (const std::exception &) {
-        // Not known, so nobody is told to do anything.
+        // Not to be told just now.
     }
-    return false;
+    return std::nullopt;
 }
 
 std::pair<Link, std::string> Connections::lookAt(const Tool &tool, const fs::path &file) const {

@@ -25,9 +25,9 @@ public:
     // Puts the rows where they belong at the window's present size and scale. The same ones stay in sight, above all
     // the one with the focus.
     void layOut();
-    // Shows how each tool, in the order of allTools(), is connected and when it was last heard from. True if a
-    // button says something else now.
-    bool refresh(const std::vector<std::pair<Link, std::string>> &links,
+    // Shows how each tool, in the order of allTools(), is connected, whether it still waits for its user to accept
+    // the hooks, and when it was last heard from. True if a button says something else now.
+    bool refresh(const std::vector<std::pair<Link, std::string>> &links, const std::vector<std::optional<bool>> &accepted,
                  const std::map<std::string, double> &secondsSinceHeard);
     // The tool whose button has that id. A click on it comes to the window that holds the list, as WM_COMMAND.
     std::optional<size_t> toolOf(int id) const;
@@ -37,8 +37,8 @@ public:
 private:
     struct Row {
         size_t tool;
-        HWND name, state, button, cannot;  // the last is nullptr if there is nothing it cannot report
-        int top, bottom;                   // in pixels, from the top of the first row
+        HWND name, state, button, under;  // the last, a second line, is nullptr if there is never anything to say
+        int top, bottom;                  // in pixels, from the top of the first row
     };
 
     static LRESULT CALLBACK proc(HWND list, UINT message, WPARAM wParam, LPARAM lParam);

@@ -14,7 +14,7 @@ take you to the session that is waiting.
 | Green | Finished |
 | Red | The turn failed |
 
-This is early software (0.6), and its keys have been tried only briefly on one real keypad.
+This is early software (0.7), and its keys have been tried only briefly on one real keypad.
 [docs/details.md](docs/details.md) has what has and has not been tried, the known limits and everything else that
 used to be on this page.
 
@@ -26,7 +26,8 @@ You need Windows 10 (1809) or later, 64-bit, and a FiiO KB1 on firmware `0903`.
    it. It is not code-signed, so Windows SmartScreen warns you: choose *More info*, then *Run anyway*. It needs no
    administrator rights.
 2. **Connect.** Double-click the Tapalight dot by the clock. On **AI tools**, press **Connect** beside Claude Code
-   or Codex. Restart any open Claude sessions; in Codex, trust the new hooks when it asks. The lights now work.
+   or Codex. Restart any open Claude sessions. Codex runs the hooks only once you have trusted them there, under
+   **Settings > Hooks**, or by typing `/hooks` in Codex in a terminal; the row says "Waiting" until you have. The lights now work.
 3. **Set the keys.** On **Keys and dial**, press **Use this layout**:
 
    | Control | What it does |
@@ -61,7 +62,7 @@ Worth knowing:
 - From an AI tool it is told event names, tool names and IDs. Never prompts, commands, file paths or replies.
 - It does not look for which programs are installed. Of each AI tool it reads only the settings file its hooks go
   in, to see whether it is connected, and for Codex also `config.toml` beside it, to see whether you or Codex's own
-  reviewer answers its requests. To bring an AI app or a terminal to the front it looks through the open
+  reviewer answers its requests and whether you have trusted the hooks. To bring an AI app or a terminal to the front it looks through the open
   windows for one, by the program's name, and before it opens a link it asks Windows whether any app opens such
   links.
 - Outside its own folder, `%LOCALAPPDATA%\Tapalight`, it changes only the hook entries in Claude's `settings.json`

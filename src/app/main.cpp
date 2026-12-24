@@ -366,7 +366,7 @@ int run(const Options &options, HINSTANCE instance) {
     Host host{engine.get(), &hands, nullptr, told.get()};
     Tray tray(instance, window, *engine, hands, connections, options.data,
               // One of its own, as the other belongs to the thread of the keys.
-              [own = world()](const std::string &address) { return own->openTarget(address); },
+              [own = world()](const std::string &address) { return own->openLink(address) || own->openTarget(address); },
               [&host] { return host.stop(); }, [window] { PostMessageW(window, kExit, 0, 0); });
     host.tray = &tray;
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&host));

@@ -3,7 +3,10 @@
 What the [README](../README.md) leaves out: how far each version has been tried, the settings one by one, how the
 keys work, the known limits and what nobody has seen yet.
 
-## Status: early (0.6)
+## Status: early (0.7)
+
+0.7 says when Codex is still waiting for you to trust Tapalight's hooks, and where in Codex to do that. It has been
+tried with a pretend keypad and made-up Codex files only.
 
 0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
 Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
@@ -38,7 +41,12 @@ README says. It is **not code-signed**, so Windows SmartScreen will warn you: ch
 administrator rights are needed.
 
 Double-click the Tapalight dot by the clock and press **Connect** beside Claude Code or Codex. Restart any
-open Claude sessions. In Codex, review and trust the new hooks when asked.
+open Claude sessions.
+
+Codex runs Tapalight's hooks only once you have trusted them there. In the Codex app, select **Review hooks** where
+you type, or open **Settings > Hooks**; in a terminal, type `/hooks` in Codex. Trust the hooks that run `tapalight-hook.exe`,
+then start a new chat. Until then the row of Codex says "Waiting for you to trust it in Codex". Tapalight never
+trusts them for you: Codex asks so that no program can add hooks unseen.
 
 **Upgrading from 0.1.0:** run the new installer. It asks the running app to restore your lighting and quit,
 removes the .NET files the old version left, and keeps your connections.
@@ -48,6 +56,11 @@ every key keeps its own function until you choose an action for it.
 
 **Upgrading from 0.3, 0.4 or 0.5:** run the new installer. The actions and dictation shortcuts you chose are kept.
 A key you gave **Stop** still stops; it is now called **Stop or reject**.
+
+**Codex after upgrading to 0.7:** nothing changes until you press **Disconnect** and **Connect** again. Do that only
+if you want Codex to stop saying that it has cut down the time of two hooks (`SessionEnd` and `Interrupt`). By its
+source it should not ask you to trust them again, unless another program's hooks stand after Tapalight's in
+`hooks.json`: Tapalight's then move, and Codex knows them by their place.
 
 **Going back to 0.1.0 is not supported.** If you must, uninstall Tapalight and replug the keypad first.
 
@@ -224,8 +237,8 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
 - **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It does not
   look for which AI tools or other programs are installed: the list of tools is the same on every PC, and of each
   it reads only the settings file its hooks go in, to see whether it is connected. While Codex is connected it also
-  reads `config.toml` beside that file when Codex asks for permission, to see who is to answer. It asks
-  Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
+  reads `config.toml` beside that file: when Codex asks for permission, to see who is to answer, and while the
+  settings window is open, to see whether you have trusted the hooks. It never writes to that file. It asks Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
   which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
@@ -256,6 +269,11 @@ measured on a copy using the pretend keypad.
   requests to Codex's own reviewer (`approvals_reviewer = "auto_review"`), Tapalight shows amber only for one that is
   still open after 5 minutes: one that is waiting for you after all, or an approved command that takes that long. In a
   chat that you have set to ask you instead, amber therefore comes 5 minutes late.
+- Whether you have trusted the hooks is read from Codex's own record in `config.toml`. Tapalight can see that a hook
+  was trusted, but not whether it has changed since. If Codex asks about a hook again, the row can say "Connected"
+  while Codex does not run it. The row does not wait for `SessionEnd` and `Interrupt`, which Codex before 0.150 does
+  not both know. If you trusted the hooks only in a Codex profile (`codex --profile`), or Codex ever keeps that record
+  in another form, the row says "Waiting" until Tapalight first hears from Codex.
 - Codex starts the hook through a shell, which can add noticeably more than the figure above to each tool
   call; this has not been measured in Codex itself.
 - If another program saves Claude's or Codex's settings file within a couple of milliseconds of your
@@ -343,6 +361,9 @@ The lights and the program, not tried with 0.2 either:
   while Tapalight is still running. 0.3.1 has been upgraded to 0.3.2 on one PC; uninstalling 0.3 has not
   been tried.
 - Codex hooks on a real Codex, including whether it keeps trusting them after an upgrade.
+- New in 0.7: the row that waits for Codex, against a real Codex. The names of the places in Codex are from its own
+  page on hooks, read on 2026-12-24, and were not looked up in the app. **Open Codex** in the message was only
+  recorded by the tests, not used.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking

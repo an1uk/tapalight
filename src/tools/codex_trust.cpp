@@ -37,10 +37,15 @@ std::wstring snake(std::string_view event) {
     return name;
 }
 
-// A path or a key as it is compared: Windows takes either slash and either case for the same file.
+// A path or a key as it is compared: Windows takes either slash and either case for the same file, and a longer form.
 std::wstring spelt(std::wstring_view text) {
-    if (text.starts_with(L"\\\\?\\")) text.remove_prefix(4);
     std::wstring same;
+    if (text.starts_with(L"\\\\?\\UNC\\")) {
+        text.remove_prefix(8);
+        same = L"\\\\";
+    } else if (text.starts_with(L"\\\\?\\")) {
+        text.remove_prefix(4);
+    }
     for (const wchar_t c : text) same += c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
     return same;
 }
