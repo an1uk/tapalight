@@ -299,14 +299,15 @@ TEST(a_field_that_only_another_program_writes_silences_the_hook) {
     CHECK(hook::message(R"({"made_by":null,"hook_event_name":"Stop","session_id":"s"})", tool).empty());
     CHECK(hook::message(R"({"hook_event_name":"Stop","made_by":{"a":[1]},"session_id":"s"})", tool).empty());
     // Only at the top: deeper down the same name is the user's own text.
-    CHECK(hook::message(R"({"hook_event_name":"Stop","session_id":"s","tool_input":{"made_by":"x"}})", tool) == passed);
+    CHECK(hook::message(R"({"hook_event_name":"Stop","session_id":"s","tool_input":{"made_by":"x"}})", tool) ==
+          passed);
     // It is that tool's mark and nobody else's.
     CHECK(hook::message(R"({"hook_event_name":"Stop","session_id":"s","made_by":"1.2"})", codex::hook) ==
           R"({"app":"codex","hook_event_name":"Stop","session_id":"s"})");
 }
 
 TEST(cursor_running_claudes_hooks_does_not_speak_as_claude) {
-    // The fields its documentation gives every hook, read on 2026-12-24. It now calls the app Grok Build.
+    // Fields from its documentation, read on 2026-12-24. It now calls the app Grok Build.
     constexpr std::string_view theirs =
         R"({"conversation_id":"c0ffee00-1111-2222-3333-444455556666","generation_id":"g-1","model":"m",)"
         R"("session_id":"c0ffee00-1111-2222-3333-444455556666","hook_event_name":"preToolUse",)"

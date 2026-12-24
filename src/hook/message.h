@@ -86,7 +86,7 @@ inline const HookTool &toolFor(std::wstring_view argument) {
     return claude::hook;
 }
 
-// The message to send for this input, or "" if the input is not one JSON object or is another program's.
+// The message to send for this input, or "" if the input is not one JSON object or bears another program's mark.
 inline std::string message(std::string_view input, const HookTool &tool) {
     Reader r{input};
     if (input.substr(0, 3) == "\xEF\xBB\xBF") r.i = 3;

@@ -307,10 +307,15 @@ TEST(Accept_presses_nothing_while_a_modifier_is_held) {
 TEST(Accept_presses_nothing_for_a_press_that_waited) {
     Rig r;
     r.world.inFront = at::claude;
+    const std::string late = "That press of Accept reached Tapalight more than half a second late, so it pressed "
+                             "nothing. Press it again if you still mean it.";
     r.waited = 0.6;  // what it would approve may not be what was there at the press
     CHECK(r.pressed("ai-accept").empty());
-    CHECK(noticeOf(r) == "Tapalight was busy when you pressed Accept, so it pressed nothing. Press it again if you "
-                         "still mean it.");
+    CHECK(noticeOf(r) == late);
+    r.world.modifier = true;  // that is said first: letting go of a key would not make the press any newer
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == late);
+    r.world.modifier = false;
     r.waited = 0.5;
     CHECK(r.pressed("ai-accept") == tapped("Enter"));
     CHECK(noticeOf(r) == "");

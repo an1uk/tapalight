@@ -123,8 +123,8 @@ constexpr const char *kNoChat = "Tapalight has heard of no AI chat that is runni
 constexpr const char *kNoWindow = "No window was found for that AI chat.";
 constexpr const char *kAcceptHeld = "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of "
                                     "it and press Accept again.";
-constexpr const char *kAcceptLate = "Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
-                                    "again if you still mean it.";
+constexpr const char *kAcceptLate = "That press of Accept reached Tapalight more than half a second late, so it "
+                                    "pressed nothing. Press it again if you still mean it.";
 
 void attention(const Call &call) {
     const auto session = mostPressing(call.world.sessions());
@@ -154,7 +154,7 @@ void accept(const Call &call) {
     if (!answers(call.world.front()))
         call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
     else if (call.waited > kTooLate) call.memory.notice = kAcceptLate;
-    // With one of them Enter is another key: a new line, or another answer.
+    // With Ctrl, Shift, Alt or the Windows key Enter is another key: a new line, or another answer.
     else if (call.world.modifierHeld()) call.memory.notice = kAcceptHeld;
     else tap(call.world, {{VK_RETURN}});
 }

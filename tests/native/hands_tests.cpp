@@ -302,6 +302,18 @@ TEST(Bindings_let_go_of_what_the_keypad_holds_before_another_action) {
     CHECK(d.world.take().empty());
 }
 
+// The key that the keypad holds for Claude's dictation is Ctrl. Accept must not take it for one that the user holds.
+TEST(Bindings_let_go_of_the_keypads_own_key_before_Accept_asks_what_is_held) {
+    Rig d;
+    Keys keys = chosen();
+    keys.left.action = "ai-accept";
+    d.bindings.set(keys, kAll);
+    d.world.take();
+    d.world.lentDown = d.world.lentModifier = true;
+    d.bindings.pressed(kLeft, 1);
+    CHECK(d.world.take() == Log{"let go", "down Enter", "up Enter"});
+}
+
 TEST(Bindings_try_a_release_again_until_Windows_takes_it) {
     Rig d;
     d.dictate(1);
@@ -384,8 +396,8 @@ TEST(Bindings_pass_on_how_long_a_press_waited) {
     d.bindings.set(keys, kAll);
     d.world.take();
     d.bindings.pressed(kLeft, 10, 0.6);
-    CHECK(d.world.take() == Log{"tell Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
-                                "again if you still mean it."});
+    CHECK(d.world.take() == Log{"tell That press of Accept reached Tapalight more than half a second late, so it "
+                                "pressed nothing. Press it again if you still mean it."});
     d.bindings.pressed(kLeft, 11, 0.1);
     CHECK(d.world.take() == tapped("Enter"));
     d.bindings.pressed(kLeft, 12);  // not said: it did not wait
@@ -620,15 +632,20 @@ TEST(Hands_know_how_long_a_press_lay_waiting) {
     keys.middle.action = "ai-accept";
     hands.set(keys, kAll);
     REQUIRE(soon([&] { return *b.grabbed == 5; }));
-    world->inside = [] { Sleep(700); };  // and it looks at no message meanwhile
+    const auto opened = std::make_shared<std::atomic<bool>>(false);
+    world->inside = [opened] {  // and it looks at no message meanwhile
+        while (!*opened) Sleep(10);
+    };
     PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kLeft), 0);
-    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kMiddle), 0);  // Accept, 0.7 s before its turn
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kMiddle), 0);  // Accept
     PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kRight), 0);   // Stop, which is never too late
+    Sleep(700);  // however slow this PC is, Accept has now waited longer than half a second
+    *opened = true;
     REQUIRE(soon([&] { return world->ups == 1; }));  // Stop's Esc, the last of them
     Bench::press(kPress);                            // which does nothing, but waits for the thread
     CHECK(world->take() == Log{"open C:\\x",
-                               "tell Tapalight was busy when you pressed Accept, so it pressed nothing. Press it "
-                               "again if you still mean it.",
+                               "tell That press of Accept reached Tapalight more than half a second late, so it "
+                               "pressed nothing. Press it again if you still mean it.",
                                "down Esc", "up Esc"});
     world->inside = [] {};
     Sleep(600);

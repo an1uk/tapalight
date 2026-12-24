@@ -5,13 +5,12 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.7)
 
+0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
+Tapalight more than half a second late. The hook says nothing for input that bears Cursor's mark. Git Bash's window and
+ConEmu count as terminals. None of it has been tried on a real keypad or with a real AI app.
+
 0.7 says when Codex is still waiting for you to trust Tapalight's hooks, and where in Codex to do that. It has been
 tried with a pretend keypad and made-up Codex files only.
-
-0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key. It also keeps Accept from
-pressing Enter when Tapalight was busy for more than half a second after you pressed it. The hook says nothing when
-Cursor runs it. It counts Git Bash's window and ConEmu as terminals. None of it has been tried on a real keypad or
-with a real AI app.
 
 0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
 Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
@@ -130,8 +129,8 @@ layout** set up to 0.5.
 - **Accept or send** presses Enter once for each press, and only while an AI app, a terminal, VS Code or Cursor is in
   front. It approves what is asked there, so read it first. Holding the key does not repeat it. While you hold Ctrl,
   Shift, Alt or the Windows key it presses nothing and says so: with one of them Enter is another key. It also
-  presses nothing, and says so, if Tapalight was busy for more than half a second after you pressed it, as it can be
-  while it opens something.
+  presses nothing, and says so, if the press reached Tapalight more than half a second late, as it can while Tapalight
+  opens something or the PC is very busy.
 - **Stop or reject** presses Esc, in the same places only.
 - **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
   that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
@@ -251,8 +250,9 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
-  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. The
-  hook knows that by the `cursor_version` in what it is given, and then passes on nothing.
+  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
+  its documentation, which now calls the app Grok Build, what it hands a hook has `cursor_version` in it, and the hook
+  then passes on nothing.
 
 ## Size
 
@@ -305,10 +305,11 @@ measured on a copy using the pretend keypad.
   an AI app or a terminal whatever is asked there, and in VS Code and Cursor wherever the focus is: in a file it
   starts a new line. Dictation and Switch mode do not work in those two.
 - A terminal is known by the program its window belongs to, and by nothing it shows: Windows Terminal, the Windows
-  console, WezTerm, Alacritty, mintty (Git Bash, MSYS2, Cygwin) and ConEmu (Cmder). In any other, Accept and Stop say
-  that they do not work there. With several terminal windows open, Go to the session brings the one used last to the
-  front, whichever the chat is in: look before you press Accept. While a terminal is in front the Dictate key is a
-  held Space, whatever runs there.
+  console, WezTerm, Alacritty, mintty (Git Bash, MSYS2, Cygwin) and ConEmu (Cmder), and any window that PowerShell or
+  the Command Prompt makes itself. One that shows another computer, over SSH say, counts all the same. In any other
+  terminal, Accept and Stop only say where they do work. When Go to the session goes to a terminal, it brings the one
+  used last to the front (or one kept always on top), whichever the chat is in: look before you press Accept. While a
+  terminal is in front the Dictate key is a held Space unless you set another, whatever runs there.
 - A key pressed while Tapalight is still opening something is done when that is finished, or is lost. Accept then
   presses nothing if more than half a second has passed. Stop presses Esc late, or not at all: press it again.
 - Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
@@ -389,7 +390,11 @@ The lights and the program, not tried with 0.2 either:
 - New in 0.7: the row that waits for Codex, against a real Codex. The names of the places in Codex are from its own
   page on hooks, read on 2026-12-24, and were not looked up in the app. **Open Codex** in the message was only
   recorded by the tests, not used.
-- New in 0.7.1: the mark for Cursor is from its documentation and one user's log. It was tried with nothing.
+- New in 0.7.1: the mark for Cursor is from its documentation, which gives it for Cursor's own hooks and does not say
+  what a hook from Claude's file is given. It was tried with made-up input only. If Cursor leaves it out there,
+  Cursor is still shown as Claude.
+- New in 0.7.1: the fuzzing of what an AI tool hands the hook was tried on Windows with a small random driver only.
+  GitHub's fuzzer has not built or run it yet.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking
@@ -402,8 +407,8 @@ of a long list. It is not shipped. One group of the tests with the pretend keypa
 ### Checks on GitHub
 
 Every change is built and tested there: the unit tests, the real app with a pretend keypad, a CodeQL security scan,
-fuzzing of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer there
-and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
+fuzzing of most of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer
+there and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
 
 ### Adding an AI tool
 

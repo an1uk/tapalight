@@ -2,7 +2,7 @@ name: fuzz
 
 # Fuzzes what Tapalight reads from outside itself: JSON settings files, what an AI tool hands the hook, the hook's
 # messages and the keypad's replies (harness in fuzz/), with ClusterFuzzLite under AddressSanitizer and
-# UndefinedBehaviorSanitizer.
+# UndefinedBehaviorSanitizer. Codex's config.toml, which is only read, is not fuzzed.
 # Pull requests fuzz the change; pushes to main and the weekly run fuzz for longer.
 
 on:

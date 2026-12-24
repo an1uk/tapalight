@@ -1,6 +1,6 @@
 // Claude Code and Codex run this for each hook event. It forwards a few allow-listed fields to
-// Tapalight over loopback, and nothing at all when another program that reads their settings runs it. It prints
-// nothing and always exits 0, so it can never block a task.
+// Tapalight over loopback, and nothing at all for input that bears the mark of another program that runs their
+// hooks. It prints nothing and always exits 0, so it can never block a task.
 // C++ because it runs on every tool call: it starts several times faster than a .NET program.
 #include <winsock2.h>
 #include <windows.h>

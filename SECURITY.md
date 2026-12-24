@@ -26,7 +26,8 @@ Only the latest release is supported.
   image is pinned by digest.
 - The code is scanned by CodeQL, and supply-chain practices are checked by OpenSSF Scorecard.
 - What Tapalight reads from outside itself (JSON settings files, what an AI tool hands the hook, the hook's messages,
-  the keypad's replies) is fuzzed with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
+  the keypad's replies) is fuzzed with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer. One
+  thing is not: Codex's `config.toml`, which Tapalight only reads, is read by two small readers of its own.
 
 ## What Tapalight does with your keyboard and keypad
 

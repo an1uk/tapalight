@@ -16,7 +16,8 @@ constexpr std::string_view kEvents[] = {
 
 // The exec form: no shell reads the path. It is also what lets a tool call go on when this program cannot be run:
 // where Git Bash is missing, Claude Code from 2.1.299 may stop the call if a hook that goes through a shell fails
-// (its page on hooks, read on 2026-12-24). So no "onFailure" is written, which older versions do not know.
+// (its page on hooks and its changelog, read on 2026-12-24). So no "onFailure" is written, which older versions do
+// not know.
 Json entry(const std::wstring &hookExe, std::string_view) {
     Json args;
     args.kind = Json::Kind::Array;
