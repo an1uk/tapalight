@@ -118,9 +118,17 @@ bool isEditor(std::wstring_view program) {
     return std::ranges::find(kEditors, program) != std::end(kEditors);
 }
 
+// Local terminals whose window belongs to a program of a fixed name. Each is a place where Accept presses Enter, so
+// one that only reaches other computers stays out. Also listed in docs/details.md.
 bool isTerminal(std::wstring_view program) {
-    constexpr std::wstring_view kTerminals[] = {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe",
-                                                L"cmd.exe", L"wezterm-gui.exe", L"alacritty.exe"};
+    static constexpr std::wstring_view kTerminals[] = {
+        L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe", L"cmd.exe",
+        L"wezterm-gui.exe", L"alacritty.exe", L"mintty.exe", L"conemu64.exe", L"conemu.exe",
+    };
+    // programOf() gives lower case: a capital here would never match.
+    static_assert(std::ranges::none_of(kTerminals, [](std::wstring_view name) {
+        return std::ranges::any_of(name, [](wchar_t c) { return c >= L'A' && c <= L'Z'; });
+    }));
     return std::ranges::find(kTerminals, program) != std::end(kTerminals);
 }
 

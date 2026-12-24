@@ -10,7 +10,8 @@ tried with a pretend keypad and made-up Codex files only.
 
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key. It also keeps Accept from
 pressing Enter when Tapalight was busy for more than half a second after you pressed it. The hook says nothing when
-Cursor runs it. None of it has been tried on a real keypad or with a real AI app.
+Cursor runs it. It counts Git Bash's window and ConEmu as terminals. None of it has been tried on a real keypad or
+with a real AI app.
 
 0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
 Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
@@ -303,6 +304,11 @@ measured on a copy using the pretend keypad.
 - Accept, Stop and Switch mode go by which program is in front, not by what it is showing. Accept presses Enter in
   an AI app or a terminal whatever is asked there, and in VS Code and Cursor wherever the focus is: in a file it
   starts a new line. Dictation and Switch mode do not work in those two.
+- A terminal is known by the program its window belongs to, and by nothing it shows: Windows Terminal, the Windows
+  console, WezTerm, Alacritty, mintty (Git Bash, MSYS2, Cygwin) and ConEmu (Cmder). In any other, Accept and Stop say
+  that they do not work there. With several terminal windows open, Go to the session brings the one used last to the
+  front, whichever the chat is in: look before you press Accept. While a terminal is in front the Dictate key is a
+  held Space, whatever runs there.
 - A key pressed while Tapalight is still opening something is done when that is finished, or is lost. Accept then
   presses nothing if more than half a second has passed. Stop presses Esc late, or not at all: press it again.
 - Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
@@ -336,6 +342,8 @@ Keys, new in 0.7.1:
 
 - Accept with a modifier held on a real keyboard, and with the keypad's own key held to dictate.
 - A late Accept with real keys: that the time Windows gives a press is the moment it was made.
+- Git Bash's window and ConEmu: nothing was tried in either. In Git Bash, Claude Code may need winpty to run at all,
+  and Switch mode and Dictate there are not known to work.
 
 Keys and dial, new in 0.6:
 
