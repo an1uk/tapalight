@@ -1,7 +1,8 @@
 name: fuzz
 
-# Fuzzes what Tapalight reads from outside itself: JSON settings files, the hook's messages and the keypad's
-# replies (harness in fuzz/), with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
+# Fuzzes what Tapalight reads from outside itself: JSON settings files, what an AI tool hands the hook, the hook's
+# messages and the keypad's replies (harness in fuzz/), with ClusterFuzzLite under AddressSanitizer and
+# UndefinedBehaviorSanitizer.
 # Pull requests fuzz the change; pushes to main and the weekly run fuzz for longer.
 
 on:

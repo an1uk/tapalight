@@ -1,5 +1,6 @@
 // What the hook program says about one event: the allow-listed fields of its input, and nothing else.
-// Apart from hook.cpp only so that the tests can give it a tool of their own.
+// Apart from hook.cpp so that the tests can give it a tool of their own, and so that the fuzz target, which is built
+// on Linux, can include it: nothing of Windows may go in here.
 #pragma once
 #include <algorithm>
 #include <cctype>

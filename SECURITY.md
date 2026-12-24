@@ -25,8 +25,8 @@ Only the latest release is supported.
 - All GitHub Actions are pinned to exact commits, the compiler download is pinned by checksum, and the fuzzing
   image is pinned by digest.
 - The code is scanned by CodeQL, and supply-chain practices are checked by OpenSSF Scorecard.
-- What Tapalight reads from outside itself (JSON settings files, the hook's messages, the keypad's replies) is
-  fuzzed with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
+- What Tapalight reads from outside itself (JSON settings files, what an AI tool hands the hook, the hook's messages,
+  the keypad's replies) is fuzzed with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## What Tapalight does with your keyboard and keypad
 

@@ -3,12 +3,15 @@
 #include <winsock2.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <cctype>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "check.h"
 #include "core/json.h"
+#include "core/status.h"
 #include "core/text.h"
 #include "hook/message.h"
 #include "recorder.h"
@@ -249,4 +252,39 @@ TEST(a_codex_session_is_sent_whole_so_that_its_link_finds_it) {
     Memory memory;
     findAction("ai-attention", Kind::Key).press({world, {}, {}, false, 1, memory});
     CHECK(world.take() == Log{"link codex://threads/" + id});
+}
+
+// What fuzz/fuzz_parsers.cpp asks of every input, asked here of a few: the fuzzer runs only on GitHub.
+TEST(whatever_it_is_given_the_hook_says_nothing_or_one_plain_object) {
+    const std::string inputs[] = {
+        "",
+        "{}",
+        "[1,2]",
+        R"({"hook_event_name":"Stop","session_id":"s"})",
+        R"({"hook_event_name":"Stop"})",
+        R"({"session_id":"0123456789abcdef","session_id":"again","turn_id":"t","tool_use_id":"u","agent_id":"a"})",
+        R"({"hook_event_name":"has \" quote","session_id":"sp ace","tool_name":"new\nline","source":""})",
+        R"({"background_tasks":[{},{},{"type":"shell"},{"type":"two words"},7,"x"],"hook_event_name":"Stop"})",
+        R"({"hook_event_name":"Stop","session_id":"s"} trailing)",
+    };
+    int said = 0, events = 0;
+    for (const HookTool &tool : kHookTools)
+        for (const std::string &input : inputs) {
+            const std::string out = hook::message(input, tool);
+            if (out.empty()) continue;
+            ++said;
+            CHECK(out.size() <= 4 * input.size() + 64);  // an empty task of two bytes becomes "unknown"
+            CHECK(std::ranges::all_of(out, [](char c) {
+                return isalnum(static_cast<unsigned char>(c)) ||
+                       std::string_view("_.:-\"{}[],").find(c) != std::string_view::npos;
+            }));
+            auto json = parseJson(out);
+            REQUIRE(json && json->kind == Json::Kind::Object);
+            const auto event = parseEvent(out);
+            CHECK(event.has_value() == (json->find("hook_event_name") && json->find("session_id")));
+            CHECK(!event || event->tool == tool.id);
+            events += event.has_value();
+        }
+    CHECK(said == 12);   // all but the first, the third and the last, for each of the two tools
+    CHECK(events == 2);  // of which only the fourth is an event
 }
