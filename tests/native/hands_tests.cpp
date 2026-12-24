@@ -79,12 +79,45 @@ TEST(Bindings_do_the_action_of_the_control) {
     CHECK(d.world.take() == tapped("Esc"));
     d.bindings.pressed(kTurnLeft, 0);
     d.bindings.pressed(kTurnRight, 0);
-    CHECK(d.world.take() == Log{"wheel 1", "wheel -1"});
+    CHECK(d.world.take() == Log{"wheel 3", "wheel -3"});
     CHECK(!d.bindings.busy());
     for (const int key : {kPress, -1, kKeys, 1000}) d.bindings.pressed(key, 0);
     CHECK(d.world.take().empty());
     d.bindings.set(chosen(), 0);
     d.bindings.pressed(kLeft, 0);  // was already on its way
+    CHECK(d.world.take().empty());
+}
+
+TEST(Bindings_say_why_a_key_did_nothing_but_not_over_and_over) {
+    const Log told{"tell Stop works only while an AI app, a terminal, VS Code or Cursor is in front."};
+    Rig d;
+    d.world.inFront = at::none;
+    d.bindings.pressed(kRight, 100);
+    CHECK(d.world.take() == told);
+    d.bindings.pressed(kRight, 109);
+    CHECK(d.world.take().empty());
+    d.bindings.pressed(kRight, 111);  // counted from when it was last said
+    CHECK(d.world.take() == told);
+    d.world.inFront = at::claude;
+    d.bindings.pressed(kRight, 112);
+    CHECK(d.world.take() == tapped("Esc"));
+
+    Keys keys = chosen();
+    keys.left.action = "ai-attention";
+    keys.press = {"open", "C:\\gone.txt", ""};
+    d.bindings.set(keys, kAll);
+    d.world.inFront = at::none;
+    d.bindings.pressed(kRight, 122);
+    d.bindings.pressed(kLeft, 122);  // another reason is said at once
+    CHECK(d.world.take().size() == 2);
+    d.bindings.pressed(kRight, 123);  // and the first is not said again for that
+    CHECK(d.world.take().empty());
+    d.world.opens = false;
+    d.bindings.pressed(kPress, 123);
+    CHECK(d.world.take() == Log{"open C:\\gone.txt", "tell What you chose to open could not be opened."});
+    CHECK(d.bindings.problem());  // which the window goes on showing
+    d.bindings.setObserver([](int) {});
+    d.bindings.pressed(kRight, 200);
     CHECK(d.world.take().empty());
 }
 
@@ -254,7 +287,7 @@ TEST(Bindings_let_go_before_another_action) {
 // Which they did not press and so do not hold.
 TEST(Bindings_let_go_of_what_the_keypad_holds_before_another_action) {
     Rig d;
-    for (const auto &[key, sent] : {std::pair{kRight, tapped("Esc")}, std::pair{kTurnRight, Log{"wheel -1"}}}) {
+    for (const auto &[key, sent] : {std::pair{kRight, tapped("Esc")}, std::pair{kTurnRight, Log{"wheel -3"}}}) {
         d.world.lentDown = true;
         d.bindings.pressed(key, 1);
         Log wanted{"let go"};  // or it would be Ctrl+Esc, and a zoom

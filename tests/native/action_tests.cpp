@@ -37,6 +37,8 @@ struct Rig {
     void tick(double now) { memory.dictating.tick(world, now); }
 };
 
+std::string noticeOf(Rig &r) { return std::exchange(r.memory.notice, std::nullopt).value_or(""); }
+
 }  // namespace
 
 TEST(Action_ids_are_unique_and_every_action_is_whole) {
@@ -100,7 +102,7 @@ TEST(Details_and_warnings) {
     CHECK(findAction("enter", Kind::Key).warning == std::wstring(L"Enter can approve something you have not read."));
     CHECK(findAction("copy", Kind::Key).warning == std::wstring());
     CHECK(findAction("ai-accept", Kind::Key).warning ==
-          std::wstring(L"Accept presses Enter, in an AI app or a terminal only. Read what it approves."));
+          std::wstring(L"Accept presses Enter in AI apps, terminals, VS Code and Cursor. Read what it approves."));
     CHECK(findAction("ai-accept", Kind::Key).detail == Detail::None);
 }
 
@@ -190,8 +192,8 @@ TEST(Keyboard_actions_send_their_keys) {
 
 TEST(Dial_actions_send_their_keys) {
     Rig r;
-    CHECK(r.turned("scroll", false) == Log{"wheel 1"});
-    CHECK(r.turned("scroll", true) == Log{"wheel -1"});
+    CHECK(r.turned("scroll", false) == Log{"wheel 3"});
+    CHECK(r.turned("scroll", true) == Log{"wheel -3"});
     CHECK(r.turned("zoom", false) == Log{"wheel -1 ctrl"});
     CHECK(r.turned("zoom", true) == Log{"wheel 1 ctrl"});
     CHECK(r.turned("tabs", false) == tapped("Ctrl+Shift+Tab"));
@@ -263,22 +265,96 @@ TEST(What_could_not_be_opened_is_a_problem_that_names_nothing) {
     CHECK(r.memory.problem);
 }
 
-TEST(Stop_sends_Esc_to_an_AI_app_or_a_terminal_only) {
+TEST(Stop_sends_Esc_to_an_AI_app_a_terminal_or_an_editor_only) {
     Rig r;
     CHECK(r.pressed("ai-stop").empty());
-    for (const Place &app : {at::claude, at::codex, at::terminal}) {
+    CHECK(noticeOf(r) == "Stop works only while an AI app, a terminal, VS Code or Cursor is in front.");
+    for (const Place &app : {at::claude, at::codex, at::terminal, at::editor}) {
         r.world.inFront = app;
         CHECK(r.pressed("ai-stop") == tapped("Esc"));
+        CHECK(noticeOf(r) == "");
     }
 }
 
-TEST(Accept_sends_one_Enter_to_an_AI_app_or_a_terminal_only) {
+TEST(Accept_sends_one_Enter_to_an_AI_app_a_terminal_or_an_editor_only) {
     Rig r;
     CHECK(r.pressed("ai-accept").empty());
-    for (const Place &app : {at::claude, at::codex, at::terminal}) {
+    CHECK(noticeOf(r) == "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.");
+    for (const Place &app : {at::claude, at::codex, at::terminal, at::editor}) {
         r.world.inFront = app;
         CHECK(r.pressed("ai-accept") == tapped("Enter"));
+        CHECK(noticeOf(r) == "");
     }
+}
+
+TEST(An_editor_is_neither_dictated_to_nor_given_another_mode) {
+    Rig r;
+    r.world.inFront = at::editor;
+    CHECK(r.pressed("ai-mode").empty());
+    CHECK(noticeOf(r) == "Switch mode has no key for what is in front. So far it works in a terminal only.");
+    r.world.open.clear();
+    r.press("ai-dictate");
+    CHECK(!r.memory.dictating.active());
+    CHECK(r.world.take() == Log{"forward claude", "forward codex"});
+    CHECK(noticeOf(r) == "The app to dictate to was not found. Bring an AI app or a terminal to the front.");
+}
+
+TEST(Going_to_a_session_says_why_nothing_is_seen_to_happen) {
+    const std::string none = "Tapalight has heard of no AI chat that is running, waiting for you or just finished.";
+    const std::string here = "No AI chat is waiting for you, and the app or terminal to go to is already in front.";
+    Rig r;
+    r.pressed("ai-attention");
+    CHECK(noticeOf(r) == none);
+    r.turned("sessions", true);
+    CHECK(noticeOf(r) == none);
+    // Claude has no link to one chat, so with its window in front there is nothing more to do.
+    r.world.all = {{"claude", "c", Status::Running, 1}};
+    r.world.inFront = at::claude;
+    CHECK(r.pressed("ai-attention") == Log{"forward claude"});
+    CHECK(noticeOf(r) == here);
+    r.turned("sessions", true);
+    CHECK(noticeOf(r) == "The app or terminal of that chat is already in front. Tapalight cannot show the chat itself.");
+    r.world.inFront = at::none;  // there is something to see
+    r.pressed("ai-attention");
+    CHECK(noticeOf(r) == "");
+    r.turned("sessions", true);
+    CHECK(noticeOf(r) == "");
+    // One that waits is linked to; if that does not work, it is not said that none waits.
+    r.world.inFront = at::claude;
+    r.world.all = {{"claude", "c", Status::Attention, 1}};
+    r.pressed("ai-attention");
+    CHECK(noticeOf(r) == "");
+    r.world.links = false;
+    r.pressed("ai-attention");
+    CHECK(noticeOf(r) == "A chat needs you. Its app, or a terminal, is already in front.");
+    r.world.open.clear();
+    r.pressed("ai-attention");
+    CHECK(noticeOf(r) == "No window was found for that AI chat.");
+    r.turned("sessions", true);
+    CHECK(noticeOf(r) == "No window was found for that AI chat.");
+}
+
+TEST(Clearing_says_so_if_no_light_is_finished) {
+    Rig r;
+    r.world.all = {{"codex", "x", Status::Running, 1}};
+    r.pressed("lights-clear");
+    CHECK(noticeOf(r) == "There is no finished light to clear.");
+    r.world.all.push_back({"codex", "y", Status::Failed, 1});
+    CHECK(r.pressed("lights-clear") == Log{"clear"});
+    CHECK(noticeOf(r) == "");
+}
+
+TEST(Opening_an_AI_app_that_is_not_there_says_so) {
+    Rig r;
+    r.pressed("ai-open", "claude");
+    CHECK(noticeOf(r) == "");
+    r.world.open.clear();
+    r.world.starts = false;
+    r.pressed("ai-open", "claude");
+    CHECK(noticeOf(r) == "Claude could not be opened.");
+    r.world.links = false;
+    r.pressed("ai-new", "codex");
+    CHECK(noticeOf(r) == "Codex could not be opened.");
 }
 
 TEST(Opening_an_app_starts_it_only_if_it_is_not_there) {

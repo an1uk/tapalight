@@ -19,7 +19,9 @@ Chord undo(const Binding &, bool) { return {{VK_CONTROL, 'Z'}}; }
 Chord screenshot(const Binding &, bool) { return {{VK_LWIN, VK_SHIFT, 'S'}}; }
 Chord enter(const Binding &, bool) { return {{VK_RETURN}}; }
 
-void scroll(const Call &call) { call.world.wheel(call.right ? -1 : 1, false); }  // right is down
+// Three to a click of the dial: with one it was hard to see on a real keypad that anything moved. Right is down.
+constexpr int kScroll = 3;
+void scroll(const Call &call) { call.world.wheel(call.right ? -kScroll : kScroll, false); }
 void zoom(const Call &call) { call.world.wheel(call.right ? 1 : -1, true); }     // right is in
 Chord tabs(const Binding &, bool right) {
     return right ? Chord{{VK_CONTROL, VK_TAB}} : Chord{{VK_CONTROL, VK_SHIFT, VK_TAB}};

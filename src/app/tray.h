@@ -25,6 +25,8 @@ public:
     // True if the message was one of the tray's. Never throws.
     bool message(UINT message, WPARAM wParam, LPARAM lParam);
     void refresh();
+    // Shows a short message beside the clock for a moment. Windows leaves it out where the user wants quiet.
+    void say(const std::wstring &text);
     HWND dialog() const { return window_.handle(); }
     // Takes away the window and the icon, for good.
     void close();

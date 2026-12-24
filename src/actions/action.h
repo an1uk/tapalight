@@ -18,11 +18,13 @@ namespace tl {
 
 struct Tool;
 
-// What is in front: the app of a tool, or a terminal, or neither.
+// What is in front: the app of a tool, or a terminal, or neither. An editor is neither: it has terminals and AI chats
+// within it, but nothing says which part of it has the focus.
 struct Front {
     const Tool *tool = nullptr;
     bool terminal = false;
     std::wstring program = {};  // its file name in lower case, by which it may be the app of other tools too
+    bool editor = false;
     explicit operator bool() const { return tool || terminal; }
 };
 
@@ -41,6 +43,7 @@ struct World {
     virtual bool bringForward(const Tool &tool) = 0;         // false if its app has no window: it is not started
     virtual bool bringTerminalForward() = 0;                 // false if there is none
     virtual bool startApp(const Tool &tool) = 0;
+    virtual void tell(const std::string &text) = 0;  // shows the user a short message, for a moment
     virtual void lockPc() = 0;
     virtual std::vector<SessionInfo> sessions() = 0;
     virtual void togglePause() = 0;
@@ -57,7 +60,8 @@ struct World {
 // one who runs it calls tick() often while it is active, after looking for the release.
 class Dictating {
 public:
-    void press(World &world, const Dictation &dictation, double now);
+    // False if nothing that listens is in front, nor open.
+    bool press(World &world, const Dictation &dictation, double now);
     void release(World &world);
     void tick(World &world, double now);  // begins when the app has come, and ends what has run too long
     bool active() const { return stage_ != Stage::Idle; }
@@ -99,7 +103,8 @@ private:
 struct Memory {
     Dictating dictating;
     std::optional<std::pair<std::string, std::string>> session;  // tool and id of the one the dial opened last
-    std::optional<std::string> problem;  // why the last action could not be done, for the user
+    std::optional<std::string> problem;  // why the last action could not be done, for the window to show
+    std::optional<std::string> notice;   // why the last press did nothing the user can see, to be told at once
 };
 
 enum class Kind { Key, Turn };

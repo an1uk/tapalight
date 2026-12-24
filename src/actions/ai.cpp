@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "actions/action.h"
+#include "core/text.h"
 #include "tools/tool.h"
 
 namespace tl {
@@ -32,16 +33,26 @@ Front bringAppOrTerminal(World &world, const Tool *tool) {
     return app ? app : bringTerminal(world);
 }
 
+// What the user will see of going to a session.
+enum class Went { Linked, Forward, AlreadyThere, Nowhere };
+
+struct Going {
+    Front to;
+    Went went;
+};
+
 // Opens the session by its link, or else its app, or else the terminal it must be in.
-Front openSession(World &world, const SessionInfo &session) {
+Going openSession(World &world, const SessionInfo &session) {
+    const Front before = world.front();
     const Tool *tool = findTool(session.tool);
     if (const AiApp *app = tool ? tool->app : nullptr) {
         std::string link;
         if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
         else if (app->waitingLink && session.status == Status::Attention) link = app->waitingLink;
-        if (!link.empty() && world.openLink(link)) return {tool};
+        if (!link.empty() && world.openLink(link)) return {{tool}, Went::Linked};
     }
-    return bringAppOrTerminal(world, tool);
+    const Front to = bringAppOrTerminal(world, tool);
+    return {to, !to ? Went::Nowhere : isAt(before, to) ? Went::AlreadyThere : Went::Forward};
 }
 
 // The session to go to first. One that is done comes before one that failed, unlike in the lights.
@@ -107,31 +118,53 @@ Sent sentToDictate(const Dictation &dictation, const Scene &scene) {
     return sent;
 }
 
+constexpr const char *kNoChat = "Tapalight has heard of no AI chat that is running, waiting for you or just finished.";
+constexpr const char *kNoWindow = "No window was found for that AI chat.";
+
 void attention(const Call &call) {
-    if (const auto session = mostPressing(call.world.sessions())) openSession(call.world, *session);
+    const auto session = mostPressing(call.world.sessions());
+    if (!session) {
+        call.memory.notice = kNoChat;
+        return;
+    }
+    const Went went = openSession(call.world, *session).went;
+    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
+    if (went == Went::AlreadyThere)
+        call.memory.notice = session->status == Status::Attention
+                                 ? "A chat needs you. Its app, or a terminal, is already in front."
+                                 : "No AI chat is waiting for you, and the app or terminal to go to is already in front.";
 }
 
+// Where Enter and Esc may go. In an editor they may land in the text too: that is all there is to go by.
+bool answers(const Front &front) { return front || front.editor; }
+
 void stop(const Call &call) {
-    if (call.world.front()) tap(call.world, {{VK_ESCAPE}});
+    if (answers(call.world.front())) tap(call.world, {{VK_ESCAPE}});
+    else call.memory.notice = "Stop works only while an AI app, a terminal, VS Code or Cursor is in front.";
 }
 
 // One Enter for each press, and from Tapalight: a key that the keypad sends repeats while it is held, and would
 // approve one thing after another.
 void accept(const Call &call) {
-    if (call.world.front()) tap(call.world, {{VK_RETURN}});
+    if (answers(call.world.front())) tap(call.world, {{VK_RETURN}});
+    else call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
 }
 
 // Both do nothing for a tool that this version does not know, or that has no app.
 bool hasApp(const Tool &tool) { return tool.app != nullptr; }
+void notOpened(const Call &call, const Tool &tool) {
+    call.memory.notice = utf8(tool.app->name) + " could not be opened.";
+}
 void openApp(const Call &call) {
     const Tool *tool = findTool(call.binding.value);
-    if (tool && tool->app && !call.world.bringForward(*tool)) call.world.startApp(*tool);
+    if (tool && tool->app && !call.world.bringForward(*tool) && !call.world.startApp(*tool)) notOpened(call, *tool);
 }
 
 bool hasNewLink(const Tool &tool) { return tool.app && tool.app->newLink; }
 void newSession(const Call &call) {  // no text goes with the link
     const Tool *tool = findTool(call.binding.value);
-    if (tool && hasNewLink(*tool) && !call.world.openLink(tool->app->newLink)) call.world.bringForward(*tool);
+    if (tool && hasNewLink(*tool) && !call.world.openLink(tool->app->newLink) && !call.world.bringForward(*tool))
+        notOpened(call, *tool);
 }
 
 // The key is the tool's own, and one for each press: held, it would run through the modes. Never Enter.
@@ -145,15 +178,25 @@ void mode(const Call &call) {
     }
     const auto chord = parseChord(key ? key : "");
     if (chord && std::ranges::find(chord->keys, VK_RETURN) == chord->keys.end()) tap(call.world, *chord);
+    else call.memory.notice = "Switch mode has no key for what is in front. So far it works in a terminal only.";
 }
 
 void pauseLights(const Call &call) { call.world.togglePause(); }
-void clearLights(const Call &call) { call.world.clearFinished(); }
+void clearLights(const Call &call) {
+    if (std::ranges::none_of(call.world.sessions(), [](const SessionInfo &session) {
+            return session.status == Status::Done || session.status == Status::Failed;
+        }))
+        call.memory.notice = "There is no finished light to clear.";
+    call.world.clearFinished();
+}
 
 // To the next or previous session by tool and id, from the last one opened, which may be gone by now.
 void stepSessions(const Call &call) {
     auto all = call.world.sessions();
-    if (all.empty()) return;
+    if (all.empty()) {
+        call.memory.notice = kNoChat;
+        return;
+    }
     const auto key = [](const SessionInfo &s) { return std::pair(s.tool, s.session); };
     std::ranges::sort(all, {}, key);
     auto &last = call.memory.session;
@@ -166,15 +209,21 @@ void stepSessions(const Call &call) {
         next = std::prev(next == all.begin() ? all.end() : next);
     }
     last = key(*next);
-    openSession(call.world, *next);
+    const Went went = openSession(call.world, *next).went;
+    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
+    if (went == Went::AlreadyThere)
+        call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat itself.";
 }
 
-void startDictating(const Call &call) { call.memory.dictating.press(call.world, call.dictation, call.now); }
+void startDictating(const Call &call) {
+    if (!call.memory.dictating.press(call.world, call.dictation, call.now))
+        call.memory.notice = "The app to dictate to was not found. Bring an AI app or a terminal to the front.";
+}
 void stopDictating(const Call &call) { call.memory.dictating.release(call.world); }
 
 constexpr Action kActions[] = {
     {.id = "ai-accept", .name = L"Accept or send (Enter)", .group = kGroup, .kind = Kind::Key, .press = accept,
-     .warning = L"Accept presses Enter, in an AI app or a terminal only. Read what it approves.",
+     .warning = L"Accept presses Enter in AI apps, terminals, VS Code and Cursor. Read what it approves.",
      .caption = L"Accept", .common = 1},
     {.id = "ai-stop", .name = L"Stop or reject (Esc)", .group = kGroup, .kind = Kind::Key, .press = stop,
      .caption = L"Stop", .common = 2},
@@ -207,16 +256,19 @@ bool safeSessionId(std::string_view id) {
     });
 }
 
-void Dictating::press(World &world, const Dictation &dictation, double now) {
+bool Dictating::press(World &world, const Dictation &dictation, double now) {
     release(world);  // a press that is still on has lost its release
     stage_ = Stage::Waiting;  // so that an app that is still listening is not stopped only to be started again
     const bool settled = settle(world, now);
     stage_ = Stage::Idle;
-    if (!settled) return;
+    if (!settled) return true;
     dictation_ = dictation;
     pressed_ = repeated_ = now;
     place_ = world.front();
-    if (listener(world.sessions(), place_)) return begin(world);
+    if (listener(world.sessions(), place_)) {
+        begin(world);
+        return true;
+    }
     place_ = go(world);
     if (hearsRealKeysOnly(listener({}, place_), place_)) {  // the next press is the keypad's own
         last_ = place_;
@@ -225,6 +277,7 @@ void Dictating::press(World &world, const Dictation &dictation, double now) {
         stage_ = Stage::Waiting;
     }
     waiting_.reset();  // from the first tick, as opening the app may have taken a while
+    return static_cast<bool>(place_);
 }
 
 void Dictating::release(World &world) {
@@ -314,7 +367,7 @@ Front Dictating::go(World &world) const {
         const auto latest = std::ranges::max_element(sessions, {}, &SessionInfo::seen);
         if (latest != sessions.end()) return bringAppOrTerminal(world, findTool(latest->tool));
     } else if (const auto session = mostPressing(sessions)) {
-        return openSession(world, *session);
+        return openSession(world, *session).to;
     }
     // Nothing to tell by: the app dictated to before, or else whichever is there.
     if (const auto [tool, at] = world.lentTo(); tool && (!last_ || at > lastPressed_))

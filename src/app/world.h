@@ -22,9 +22,10 @@ std::shared_ptr<void> watchFront(std::function<void()> changed);
 std::shared_ptr<void> watchSimulatedFront(const std::filesystem::path &folder, std::function<void()> changed);
 
 // The engine is not kept alive: once it is gone, there are no sessions and nothing to pause.
-std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine);
+// tell shows the user a short message; it is called on the thread that does the actions, and must not wait.
+std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine, std::function<void(const std::string &)> tell);
 // Adds a line to actions.txt in that folder for each call. The app in front is the one front.txt there names:
-// a tool's id, or terminal.
+// a tool's id, terminal or editor.
 std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, std::filesystem::path folder);
 
 // F19 to F24 as hotkeys that report to that window.
