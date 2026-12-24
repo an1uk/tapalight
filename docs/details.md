@@ -298,8 +298,9 @@ Seen on 2026-12-24 with 0.6.1 on that keypad, by a script that only listened, wi
 Enter, Stop pressed Esc, the middle key sent Ctrl by itself, and the dial turned the wheel both ways and arrived when
 pressed. What Claude made of them was not noted.
 
-New in 0.6.2: the messages that say why a key did nothing, how far the dial scrolls, and Accept and Stop in VS Code and
-Cursor. The tests only record what would be said and sent.
+Tried on 2026-12-24 with 0.6.2 on that keypad, and reported to work: the message that says why a key did nothing, the
+dial's longer scroll, and Accept and Stop in an AI chat in VS Code or Cursor. Which of the two editors, and which chat
+in it, was not noted; other AI chats in them may treat Enter and Esc differently.
 
 Keys and dial, new in 0.6:
 
@@ -315,7 +316,7 @@ Keys and dial, since 0.3:
 - Copy, paste, your own shortcuts and other keys lent by 0.3.2 on a real keypad, and a lent key on any control but
   the middle one. The dial tried did volume and mute by itself, so nothing was lent to it.
 - How long the keypad takes to change its key when Claude comes to the front; it was not measured.
-- Stop, scroll and zoom with a real keypad.
+- Zoom with a real keypad, and Stop anywhere but in VS Code or Cursor.
 - Dictation in Codex or a terminal, and that the message box has the focus after going to a session. Codex's
   shortcut was read from the installed app and is not documented.
 - The links to sessions. The one for a Claude session that needs you is not documented; without a working link
