@@ -47,6 +47,9 @@ struct Tool {
     const char *terminalDictation = nullptr;  // the key it listens to in a terminal, while that is held
     const wchar_t *terminalNote = nullptr;    // as dictationNote
     const char *modeKey = nullptr;            // the key that goes to its next mode in a terminal
+    // Whether the tool is set to answer its requests for permission itself, by what stands beside its settings file.
+    // nullptr if it never does. May throw FileError.
+    bool (*reviewsItself)(const std::filesystem::path &file) = nullptr;
     // A tool whose settings are not a JSON file of hooks replaces these three.
     void (*connect)(const std::filesystem::path &file, const Tool &tool,
                     const std::filesystem::path &hookExe) = connectHooks;

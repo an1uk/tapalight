@@ -22,6 +22,12 @@ struct Event {
     // Set on a SessionStart whose session may be a short-lived helper: it stays hidden until it
     // proves to be real work.
     bool provisionalHelper = false;
+    // Set on a request whose tool may never say that it was refused: its agent going on to something else, later,
+    // counts as an answer too.
+    bool looseAsk = false;
+    // For a request that something other than the user is expected to answer: it is shown only if it is still open
+    // after this many seconds.
+    double quietFor = 0;
 };
 
 // Nothing for anything that is not a usable message. Never throws, short of running out of memory.
@@ -54,6 +60,8 @@ private:
     };
     struct Ask {
         std::optional<std::string> call, tool, agent;
+        double at = 0, shownFrom = 0;
+        bool loose = false;  // as Event::looseAsk
     };
     struct Session {
         Status state = Status::Idle;
@@ -65,9 +73,13 @@ private:
         std::vector<Call> calls;
         std::vector<Ask> pending;
         bool fork = false, proven = false;
+        std::optional<Status> endedAs;  // its own turn has ended so, and only sub-agents have worked since:
+        std::set<std::string> working;  // these, which have not finished
         bool expired = false;  // its "done" or "failed" counts as seen for good
 
         void set(Status next, double now);
+        void agentWorks(const Event &e);  // to be told before the state changes
+        void answered(double now);  // some asks have just been taken out of pending
     };
     using Key = std::pair<std::string, std::string>;  // tool, session
 

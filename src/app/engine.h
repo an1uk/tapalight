@@ -51,8 +51,11 @@ public:
     // Listens on 127.0.0.1:port and reads config.json from the data folder. Throws PortTaken.
     // changed() is called on the engine thread after anything that may have changed the snapshot; it must
     // not wait for the thread that owns this object.
+    // reviewsItself() is called on a thread of the engine's own for each request for permission: whether that tool
+    // answers those itself.
     Engine(int port, std::filesystem::path data, Connect connect, std::shared_ptr<Desk> desk,
-           std::function<Keypad()> check, std::function<void()> changed);
+           std::function<Keypad()> check, std::function<void()> changed,
+           std::function<bool(const Tool &)> reviewsItself = {});
     ~Engine();
 
     void start();

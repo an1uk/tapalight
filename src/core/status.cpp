@@ -11,6 +11,7 @@ namespace {
 constexpr double StaleTimeout = 1800;      // a running turn with no open call and no events
 constexpr double ForkHide = 15;            // helper forks are gone within seconds
 constexpr double WaitTimeout = 8 * 3600;   // waiting for you, or in a long command, is normally silent
+constexpr double Together = 10;            // commands an agent sends at once start within this of each other
 constexpr size_t MostKept = 500;           // sessions, and forks: far beyond real use, so a flood cannot grow them
 
 // Makes room for one more by dropping the one seen longest ago.
@@ -60,6 +61,21 @@ void StatusBoard::Session::set(Status next, double now) {
     if (next != Status::Attention) pending.clear();
 }
 
+void StatusBoard::Session::agentWorks(const Event &e) {
+    const bool ended = state == Status::Idle || state == Status::Done || state == Status::Failed;
+    if (!e.agent) {
+        endedAs.reset();
+    } else if (ended && turn) {  // without a turn it is not known what the chat itself is at
+        endedAs = state;
+        working.clear();
+    }
+    if (endedAs) working.insert(*e.agent);
+}
+
+void StatusBoard::Session::answered(double now) {
+    if (state == Status::Attention && pending.empty()) set(Status::Running, now);
+}
+
 void StatusBoard::forget(std::string_view tool) {
     std::erase_if(sessions_, [&](const auto &entry) { return entry.first.first == tool; });
 }
@@ -105,6 +121,7 @@ void StatusBoard::handle(const Event &e, double now) {
         }
         s.calls.clear();
         s.pending.clear();
+        s.endedAs.reset();
         s.set(Status::Running, now);
         s.since = now;
         return;
@@ -114,11 +131,18 @@ void StatusBoard::handle(const Event &e, double now) {
     if (e.name == "PreToolUse" || e.name == "PermissionRequest" || e.name == "Elicitation") {
         if (turn) s.stopped.erase(*turn);
         s.proven = true;
+        s.agentWorks(e);
         if (s.state == Status::Idle || s.state == Status::Done || s.state == Status::Failed) {
             if (turn) s.turn = turn;
             s.set(Status::Running, now);
         }
         if (e.name == "PreToolUse") {
+            std::erase_if(s.pending, [&](const Ask &p) {
+                if (!p.loose || p.agent != e.agent || now - p.at < Together) return false;
+                std::erase_if(s.calls, [&](const Call &c) { return c.id == p.call; });
+                return true;
+            });
+            s.answered(now);
             if (e.toolUseId) {
                 std::erase_if(s.calls, [&](const Call &c) { return c.id == *e.toolUseId; });
                 s.calls.push_back({*e.toolUseId, e.toolName, e.agent});
@@ -131,7 +155,7 @@ void StatusBoard::handle(const Event &e, double now) {
             });
             std::optional<std::string> call;
             if (match != s.calls.rend()) call = match->id;
-            s.pending.push_back({call, e.toolName, e.agent});
+            s.pending.push_back({call, e.toolName, e.agent, now, now + e.quietFor, e.looseAsk});
             s.set(Status::Attention, now);
         }
         return;
@@ -147,6 +171,7 @@ void StatusBoard::handle(const Event &e, double now) {
     } else if (e.name == "PostToolUse" || e.name == "PostToolUseFailure" || e.name == "PermissionDenied" ||
                e.name == "PostToolBatch") {
         std::erase_if(s.calls, [&](const Call &c) { return c.id == e.toolUseId; });
+        s.agentWorks(e);
         if (s.state == Status::Idle) {  // started listening part-way through a turn
             if (turn) s.turn = turn;
             s.set(Status::Running, now);
@@ -154,7 +179,18 @@ void StatusBoard::handle(const Event &e, double now) {
             std::erase_if(s.pending, [&](const Ask &p) {
                 return p.call ? p.call == e.toolUseId : !p.tool || (p.tool == e.toolName && p.agent == e.agent);
             });
-            if (s.pending.empty()) s.set(Status::Running, now);
+            s.answered(now);
+        }
+    } else if (e.name == "SubagentStop") {
+        if (e.agent) {  // whatever it asked or ran is over
+            std::erase_if(s.calls, [&](const Call &c) { return c.agent == e.agent; });
+            std::erase_if(s.pending, [&](const Ask &p) { return p.agent == e.agent; });
+            s.answered(now);
+            s.working.erase(*e.agent);
+            if (s.endedAs && s.state == Status::Running && s.working.empty()) {
+                s.set(*s.endedAs, now);
+                s.endedAs.reset();
+            }
         }
     } else if (e.name == "ElicitationResult") {
         if (s.state == Status::Attention) s.set(Status::Running, now);
@@ -178,7 +214,9 @@ void StatusBoard::end(Session &s, const Event &e, double now) {
         return;
     }
     if (e.name == "Stop") s.proven = true;
-    if (s.turn) ended.insert(*s.turn);
+    s.endedAs.reset();
+    // s.turn may be that of a sub-agent, which goes on.
+    if (const auto &turn = e.turn ? e.turn : s.turn) ended.insert(*turn);
     s.calls.clear();
     s.set(e.name == "Stop" ? Status::Done : e.name == "StopFailure" ? Status::Failed : Status::Idle, now);
 }
@@ -196,6 +234,9 @@ Status StatusBoard::visible(const Session &s, double now) const {
         const double limit = s.state == Status::Attention || !s.calls.empty() ? WaitTimeout : StaleTimeout;
         if (now - s.seen > limit) return Status::Idle;
     }
+    if (s.state == Status::Attention &&
+        std::all_of(s.pending.begin(), s.pending.end(), [&](const Ask &p) { return now < p.shownFrom; }))
+        return Status::Running;
     if (s.fork && s.state == Status::Running && !s.proven && now - s.since <= ForkHide) return Status::Idle;
     return s.state;
 }

@@ -5,6 +5,8 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.6)
 
+0.6.1 stops the light staying on "Needs you" after Codex has moved on.
+
 0.6 makes the **Keys and dial** page start from a picture of the keypad, offers the layout that vibe coding keypads
 have, and adds two actions: **Accept or send** and **Switch mode**. 0.5 added lights that sweep across the keypad,
 and gave the AI tools a page of their own. 0.4 added dark windows. 0.3 added actions for the keys and dial; none is
@@ -215,7 +217,8 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   of your lighting and keys, in `%LOCALAPPDATA%\Tapalight`.
 - **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It does not
   look for which AI tools or other programs are installed: the list of tools is the same on every PC, and of each
-  it reads only the settings file its hooks go in, to see whether it is connected. It asks
+  it reads only the settings file its hooks go in, to see whether it is connected. While Codex is connected it also
+  reads `config.toml` beside that file when Codex asks for permission, to see who is to answer. It asks
   Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
   which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
@@ -241,7 +244,12 @@ measured on a copy using the pretend keypad.
 ## Known limits
 
 - Amber stays on until an approved command finishes; neither app reports the approval itself.
-- In Codex, a declined approval and a question asked in plain text both look like "Finished".
+- Codex does not report a declined approval either. Amber then goes when Codex starts its next command, 10 seconds or
+  more after it asked, or ends its turn, which looks like "Finished". So does a question asked in plain text.
+- Codex tells Tapalight of a request before anyone has looked at it, and not who will. If its `config.toml` leaves
+  requests to Codex's own reviewer (`approvals_reviewer = "auto_review"`), Tapalight shows amber only for one that is
+  still open after 5 minutes: one that is waiting for you after all, or an approved command that takes that long. In a
+  chat that you have set to ask you instead, amber therefore comes 5 minutes late.
 - Codex starts the hook through a shell, which can add noticeably more than the figure above to each tool
   call; this has not been measured in Codex itself.
 - If another program saves Claude's or Codex's settings file within a couple of milliseconds of your

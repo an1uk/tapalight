@@ -88,7 +88,7 @@ BEGIN
     PUSHBUTTON "Choose my own", IDC_CHOOSEOWN, 91, 116, 80, 14
 
     // The page "AI tools": a note, and the list with the rest of it, which scrolls if there are more tools than fit.
-    LTEXT "Every AI tool Tapalight works with is listed, whether or not you have it. Tapalight does not look for what is installed; it reads only the settings file of each tool, to see whether it is connected.", \
+    LTEXT "Every AI tool Tapalight works with is listed, whether or not you have it. Tapalight does not look for what is installed; it reads only each tool's settings files, to see how they are set up.", \
         IDC_TOOLSNOTE, 7, 39, 246, 26
     CONTROL "AI tools", IDC_TOOLLIST, TOOL_LIST_CLASS, WS_CLIPCHILDREN | WS_VSCROLL, 7, 68, 246, 156, WS_EX_CONTROLPARENT
 

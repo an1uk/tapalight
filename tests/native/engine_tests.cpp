@@ -98,7 +98,8 @@ struct Around : Desk {
 
 // Port 0 takes any free port.
 std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &data, int port = 0,
-                               std::shared_ptr<Desk> desk = std::make_shared<Around>()) {
+                               std::shared_ptr<Desk> desk = std::make_shared<Around>(),
+                               std::function<bool(const Tool &)> reviewsItself = {}) {
     auto made = std::make_unique<Engine>(
         port, data,
         [pad] {
@@ -111,7 +112,7 @@ std::unique_ptr<Engine> engine(const std::shared_ptr<Pad> &pad, const fs::path &
             ++pad->checks;
             return Keypad::Connected;
         },
-        [] {});
+        [] {}, std::move(reviewsItself));
     made->start();
     return made;
 }
@@ -938,4 +939,35 @@ TEST(engine_never_has_an_action_done_twice) {
     config.keys.left = {"own", "", ""};
     r.e->setConfig(config);
     CHECK(within(2, [&] { return !assigned(r.dir.path); }));
+}
+
+TEST(a_request_that_its_tool_answers_itself_is_not_shown_as_yours) {
+    const auto pad = std::make_shared<Pad>();
+    TempDir dir;
+    int port = 0;
+    closesocket(boundSocket(port));
+    std::atomic<int> asked = 0;
+    auto e = engine(pad, dir.path, port, std::make_shared<Around>(), [&](const Tool &tool) {
+        ++asked;
+        return tool.hook->id == "codex";
+    });
+    int from = 0;
+    const SOCKET s = boundSocket(from);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(static_cast<u_short>(port));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const auto send = [&](const std::string &app, const std::string &name) {
+        const std::string message = "{\"app\":\"" + app + "\",\"hook_event_name\":\"" + name + "\",\"session_id\":\"s\"}";
+        sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr *>(&to), sizeof to);
+    };
+    send("codex", "UserPromptSubmit");
+    REQUIRE(shown(*e, Status::Running));
+    CHECK(asked == 0);  // only a request is worth reading a file for
+    send("codex", "PermissionRequest");
+    REQUIRE(within(2, [&] { return asked == 1; }));
+    CHECK(!within(0.3, [&] { return e->snapshot().shown == Status::Attention; }));
+    send("claude", "PermissionRequest");
+    CHECK(shown(*e, Status::Attention));
+    closesocket(s);
 }

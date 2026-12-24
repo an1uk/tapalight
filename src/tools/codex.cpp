@@ -3,8 +3,10 @@
 
 #include <algorithm>
 
+#include "core/files.h"
 #include "core/text.h"
 #include "tools/codex_path_chars.h"
+#include "tools/codex_review.h"
 #include "tools/tool.h"
 
 namespace tl::codex {
@@ -45,9 +47,18 @@ Json entry(const std::wstring &hookExe) {
     return hook;
 }
 
-// Codex forks short-lived helper sessions, which say so only when they start.
 void translate(Event &e) {
+    // Codex forks short-lived helper sessions, which say so only when they start.
     if (e.name == "SessionStart" && e.source == "fork") e.provisionalHelper = true;
+    // It says nothing when a request is refused, nor when an approved command goes on in the background.
+    if (e.name == "PermissionRequest") e.looseAsk = true;
+    // A sub-agent speaks with the session of the chat it works for, whose own turn these do not begin or end.
+    if (e.agent && e.name == "UserPromptSubmit") e.name = "SubagentStart";
+    if (e.agent && e.name == "Interrupt") e.name = "SubagentStop";
+}
+
+bool reviewsItselfBeside(const std::filesystem::path &file) {
+    return reviewsItself(readFile(file.parent_path() / L"config.toml", true).value_or(""));
 }
 
 constexpr std::wstring_view kPrograms[] = {L"chatgpt.exe", L"codex.exe"};
@@ -80,6 +91,7 @@ extern const Tool tool{
     .connectedNote = L"Codex will ask you to review and trust the new hooks. Until you do, it reports nothing.",
     .shellCommand = true,
     .app = &kApp,
+    .reviewsItself = reviewsItselfBeside,
 };
 
 }  // namespace tl::codex
