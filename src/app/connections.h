@@ -23,6 +23,8 @@ public:
                          std::filesystem::path hookExe = besideThisProgram(L"tapalight-hook.exe"));
 
     std::pair<Link, std::string> linkState(const Tool &tool) const;
+    // Whether that tool answers its requests for permission itself, as far as can be told; false if not.
+    bool reviewsItself(const Tool &tool) const;
     // Both throw SettingsError.
     void connect(const Tool &tool);
     void disconnect(const Tool &tool);

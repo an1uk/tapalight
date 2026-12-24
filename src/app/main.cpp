@@ -309,7 +309,11 @@ int run(const Options &options, HINSTANCE instance) {
             if (to && !told->pending.exchange(true) && !PostMessageW(to, Tray::kChanged, 0, 0)) told->pending = false;
         };
         engine = std::make_shared<Engine>(options.port, options.data, connector(options), deskOf(options),
-                                          checker(options), changed);
+                                          checker(options), changed,
+                                          // Its own, as the window's belong to another thread.
+                                          [own = std::make_shared<Connections>(options.data)](const Tool &tool) {
+                                              return own->reviewsItself(tool);
+                                          });
     } catch (const PortTaken &e) {
         MessageBoxW(nullptr, wide(e.what()).c_str(), L"Tapalight", MB_OK);
         return 1;

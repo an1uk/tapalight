@@ -58,7 +58,8 @@ Worth knowing:
   it lent to the keypad is down, and which keyboard layouts there are.
 - From an AI tool it is told event names, tool names and IDs. Never prompts, commands, file paths or replies.
 - It does not look for which programs are installed. Of each AI tool it reads only the settings file its hooks go
-  in, to see whether it is connected. To bring an AI app or a terminal to the front it looks through the open
+  in, to see whether it is connected, and for Codex also `config.toml` beside it, to see whether you or Codex's own
+  reviewer answers its requests. To bring an AI app or a terminal to the front it looks through the open
   windows for one, by the program's name, and before it opens a link it asks Windows whether any app opens such
   links.
 - Outside its own folder, `%LOCALAPPDATA%\Tapalight`, it changes only the hook entries in Claude's `settings.json`

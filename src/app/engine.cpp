@@ -24,6 +24,7 @@ constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 6
 constexpr double kKeysCheck = 30, kNever = std::numeric_limits<double>::infinity();
 constexpr double kKeyPoll = 0.02;     // while a key that is down holds up a change
 constexpr double kDevicePause = 0.2;  // Windows tells of one change many times over
+constexpr double kReview = 300;       // a tool's own reviewer has long answered by then; Codex's gives up after 90 s
 constexpr double kSettling = 5;       // a keypad just plugged in may take this long to answer
 constexpr auto kAnswer = std::chrono::seconds(8);
 constexpr size_t kMostWaiting = 1000;  // events beyond this are a flood, and are dropped
@@ -47,6 +48,7 @@ struct Engine::State {
     std::pair<const Tool *, double> lentTo{};
     std::function<Keypad()> check;
     std::function<void()> changed;
+    std::function<bool(const Tool &)> reviewsItself;  // the listening thread's alone
     std::optional<Keypad> keypad;
     std::optional<std::string> configProblem, owedProblem;
     double previewEnd = 0, quietUntil = 0, nextCheck = 0, owedChecked = 0;
@@ -240,6 +242,9 @@ struct Engine::State {
             try {
                 auto event = readEvent(std::string_view(buffer.data(), static_cast<size_t>(length)));
                 if (!event) continue;
+                if (event->name == "PermissionRequest" && reviewsItself)
+                    if (const Tool *tool = findTool(event->tool); tool && reviewsItself(*tool))
+                        event->quietFor = kReview;
                 postEvent([this, event = std::move(*event)] {
                     const double now = seconds();
                     board.handle(event, now);
@@ -255,10 +260,12 @@ struct Engine::State {
 };
 
 Engine::Engine(int port, std::filesystem::path data, Connect connect, std::shared_ptr<Desk> desk,
-               std::function<Keypad()> check, std::function<void()> changed)
+               std::function<Keypad()> check, std::function<void()> changed,
+               std::function<bool(const Tool &)> reviewsItself)
     : state_(std::make_shared<State>(data, std::move(connect), std::move(desk))) {
     state_->check = std::move(check);
     state_->changed = std::move(changed);
+    state_->reviewsItself = std::move(reviewsItself);
 
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) throw PortTaken("Windows networking is not available.");

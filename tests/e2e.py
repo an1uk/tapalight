@@ -140,9 +140,9 @@ class App:
         except subprocess.TimeoutExpired:
             fail("%s did not end" % " ".join(options or ["a second copy"]))
 
-    def send(self, event, **fields):
+    def send(self, event, tool="claude", **fields):
         message = dict(hook_event_name=event, session_id="e2e", **fields)
-        subprocess.run([self.hook, "claude"], input=json.dumps(message).encode(), env=self.env,
+        subprocess.run([self.hook, tool], input=json.dumps(message).encode(), env=self.env,
                        timeout=10, check=True)
 
     def lighting(self):
@@ -2289,7 +2289,7 @@ def main(exe, only=()):
     if not os.path.exists(many):
         fail("there is no %s: build.ps1 makes it" % many)
     # Each group by its name, with the program it runs. Each has a folder of its own and can be run alone.
-    groups = (("first", run_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
+    groups = (("first", run_tests, exe), ("codex", codex_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
               ("keys", keys_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
               ("plain", plain_key_tests, exe), ("upgrade", upgrade_tests, exe), ("upgrade3", upgrade_from_0_3_tests, exe),
               ("page", page_tests, exe), ("list", list_tests, exe), ("twenty", many_tests, many),
@@ -2314,6 +2314,32 @@ def main(exe, only=()):
                     process.kill()
                     process.wait(10)
     print("e2e passed" if not only else "e2e passed for " + ", ".join(only) + " only")
+
+
+def codex_tests(app, started):
+    """Codex's requests for permission, where its settings leave them to the user and where they do not."""
+    process = app.start()
+    started.append(process)
+    Window(process)  # once it is there the app listens
+    hook = {"type": "command", "command": app.hook + " codex", "commandWindows": app.hook + " codex", "timeout": 5}
+    with open(os.path.join(app.codex, "hooks.json"), "w", encoding="utf-8") as f:
+        json.dump({"hooks": {event: [{"hooks": [hook]}] for event in (
+            "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop",
+            "SubagentStart", "SubagentStop", "Interrupt")}}, f)
+    for reviewer, amber in (("user", True), ("auto_review", False)):
+        with open(os.path.join(app.codex, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('approvals_reviewer = "%s"\n' % reviewer)
+        app.send("UserPromptSubmit", "codex", turn_id="t1")
+        check(within(10, lambda: app.painted() is True and app.wrote(RUNNING)), "Codex runs, reviewer: " + reviewer)
+        app.send("PreToolUse", "codex", turn_id="t1", tool_name="Bash", tool_use_id="a")
+        app.send("PermissionRequest", "codex", turn_id="t1", tool_name="Bash")
+        check(within(3, lambda: app.wrote(ATTENTION)) == amber,
+              "its request %s" % ("is shown as the user's" if amber else "is not shown as the user's"))
+        app.send("Stop", "codex", turn_id="t1")
+        check(within(5, lambda: app.wrote(DONE)), "and its turn ends")
+        app.send("SessionEnd", "codex")
+        check(within(5, lambda: app.painted() is False), "the user's own lighting comes back")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the copy used for Codex")
 
 
 def run_tests(app, started):

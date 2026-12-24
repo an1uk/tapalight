@@ -87,6 +87,17 @@ std::pair<Link, std::string> Connections::linkState(const Tool &tool) const {
     return answer;
 }
 
+bool Connections::reviewsItself(const Tool &tool) const {
+    if (!tool.reviewsItself) return false;
+    try {
+        for (const fs::path &file : files(tool, load()))
+            if (lookAt(tool, file).first == Link::Connected) return tool.reviewsItself(file);
+    } catch (const std::exception &) {
+        // Not to be told just now: better to show a request too many than to hide one.
+    }
+    return false;
+}
+
 std::pair<Link, std::string> Connections::lookAt(const Tool &tool, const fs::path &file) const {
     // Taken before the read, so that a change made during it is seen the next time. A link has a size and
     // time of its own, not those of the file it leads to, so it is always read.
