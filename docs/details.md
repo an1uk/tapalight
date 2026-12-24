@@ -9,8 +9,8 @@ keys work, the known limits and what nobody has seen yet.
 tried with a pretend keypad and made-up Codex files only.
 
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key. It also keeps Accept from
-pressing Enter when Tapalight was busy for more than half a second after you pressed it. None of it has been tried on
-a real keypad or with a real AI app.
+pressing Enter when Tapalight was busy for more than half a second after you pressed it. The hook says nothing when
+Cursor runs it. None of it has been tried on a real keypad or with a real AI app.
 
 0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
 Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
@@ -250,7 +250,8 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
-  which the link to that session needs.
+  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. The
+  hook knows that by the `cursor_version` in what it is given, and then passes on nothing.
 
 ## Size
 
@@ -308,6 +309,8 @@ measured on a copy using the pretend keypad.
   a chat that is not waiting can only say so.
 - Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
   terminal.
+- Another program that runs the hooks in Claude's `settings.json`, as Devin does by its documentation, is shown as
+  Claude.
 
 ## What is unverified
 
@@ -378,6 +381,7 @@ The lights and the program, not tried with 0.2 either:
 - New in 0.7: the row that waits for Codex, against a real Codex. The names of the places in Codex are from its own
   page on hooks, read on 2026-12-24, and were not looked up in the app. **Open Codex** in the message was only
   recorded by the tests, not used.
+- New in 0.7.1: the mark for Cursor is from its documentation and one user's log. It was tried with nothing.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking
@@ -398,9 +402,10 @@ and drafts a release with its checksum and signed build provenance. [SECURITY.md
 Everything about a tool is in its own files in `src/tools`; nothing in `src/app`, `src/actions` or `src/core` names
 one, but for the part that reads the settings of 0.3.0. To add a tool that takes hooks in a JSON settings file:
 
-1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program. The second
-   says where its settings file is, which events to ask for and what a hook entry looks like. It may also describe the
-   tool's desktop app (its programs, links and dictation shortcut) and its dictation key in a terminal.
+1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program, and the marks of
+   any other program that runs its hooks. The second says where its settings file is, which events to ask for and what a
+   hook entry looks like. It may also describe the tool's desktop app (its programs, links and dictation shortcut) and
+   its dictation key in a terminal.
 2. Add a line for it in `list.h` and one in `all.cpp`.
 
 The window, the actions and the dictation settings then offer it, and leave out what the tool does not have. Tools whose

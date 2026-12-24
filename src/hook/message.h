@@ -86,15 +86,16 @@ inline const HookTool &toolFor(std::wstring_view argument) {
     return claude::hook;
 }
 
-// The message to send for this input, or "" if the input is not one JSON object.
+// The message to send for this input, or "" if the input is not one JSON object or is another program's.
 inline std::string message(std::string_view input, const HookTool &tool) {
     Reader r{input};
     if (input.substr(0, 3) == "\xEF\xBB\xBF") r.i = 3;
     std::map<std::string_view, std::string_view> fields;
     std::vector<std::string_view> tasks;
-    bool has_tasks = false;
+    bool has_tasks = false, foreign = false;
 
     r.object([&](std::string_view key) {
+        if (listed(tool.foreignFields, key)) foreign = true;
         const bool name = key == "hook_event_name" || key == "tool_name" || key == "notification_type" ||
                           key == "source" || key == "reason" || listed(tool.extraNames, key);
         const bool id = key == "session_id" || key == "turn_id" || key == "prompt_id" || key == "tool_use_id" ||
@@ -125,7 +126,7 @@ inline std::string message(std::string_view input, const HookTool &tool) {
         }
     });
     r.space();
-    if (!r.ok || r.i != input.size()) return {};
+    if (!r.ok || r.i != input.size() || foreign) return {};
 
     // Every value passed safe(), so none needs escaping.
     std::string out = "{\"app\":\"";
