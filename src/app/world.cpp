@@ -112,6 +112,12 @@ std::wstring programOf(HWND window) {
     return name;
 }
 
+// Those that have a terminal and AI chats within them.
+bool isEditor(std::wstring_view program) {
+    constexpr std::wstring_view kEditors[] = {L"code.exe", L"code - insiders.exe", L"cursor.exe"};
+    return std::ranges::find(kEditors, program) != std::end(kEditors);
+}
+
 bool isTerminal(std::wstring_view program) {
     constexpr std::wstring_view kTerminals[] = {L"windowsterminal.exe", L"conhost.exe", L"powershell.exe", L"pwsh.exe",
                                                 L"cmd.exe", L"wezterm-gui.exe", L"alacritty.exe"};
@@ -121,7 +127,7 @@ bool isTerminal(std::wstring_view program) {
 Front frontOf(HWND window) {
     const std::wstring program = window ? programOf(window) : L"";
     const Tool *tool = findProgram(program);
-    return {tool, !tool && isTerminal(program), program};
+    return {tool, !tool && isTerminal(program), program, !tool && isEditor(program)};
 }
 
 struct Search {
@@ -204,7 +210,9 @@ bool frontHearsUs() {
 }
 
 struct RealWorld : EngineWorld {
-    using EngineWorld::EngineWorld;
+    std::function<void(const std::string &)> show;
+    RealWorld(std::weak_ptr<Engine> e, std::function<void(const std::string &)> s)
+        : EngineWorld(std::move(e)), show(std::move(s)) {}
 
     void down(const tl::Chord &chord) override {
         std::vector<INPUT> inputs;
@@ -257,6 +265,7 @@ struct RealWorld : EngineWorld {
     bool startApp(const Tool &tool) override {
         return tool.app && tool.app->startId && shellOpen(L"shell:AppsFolder\\" + std::wstring(tool.app->startId));
     }
+    void tell(const std::string &text) override { show(text); }
     void lockPc() override { LockWorkStation(); }
 };
 
@@ -364,7 +373,8 @@ std::string wordIn(const fs::path &file) {
 Front simulatedFront(const fs::path &folder) {
     const std::string text = wordIn(folder / L"front.txt");
     const Tool *tool = findTool(text);
-    return {tool, text == "terminal", tool && tool->app ? std::wstring(tool->app->programs.front()) : L""};
+    return {tool, text == "terminal", tool && tool->app ? std::wstring(tool->app->programs.front()) : L"",
+            text == "editor"};
 }
 
 struct SimulatedDesk : Desk {
@@ -441,6 +451,7 @@ struct SimulatedWorld : EngineWorld {
     bool bringForward(const Tool &tool) override { return say("forward " + std::string(tool.hook->id)); }
     bool bringTerminalForward() override { return say("forward terminal"); }
     bool startApp(const Tool &tool) override { return say("start " + std::string(tool.hook->id)); }
+    void tell(const std::string &text) override { say("tell " + text); }
     void lockPc() override { say("lock"); }
     void togglePause() override {
         say("pause");
@@ -487,7 +498,9 @@ std::shared_ptr<void> watchSimulatedFront(const fs::path &folder, std::function<
     return std::make_shared<FolderWatch>(folder, std::move(changed));
 }
 
-std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine) { return std::make_shared<RealWorld>(std::move(engine)); }
+std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine, std::function<void(const std::string &)> tell) {
+    return std::make_shared<RealWorld>(std::move(engine), std::move(tell));
+}
 
 std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, fs::path folder) {
     return std::make_shared<SimulatedWorld>(std::move(engine), std::move(folder));

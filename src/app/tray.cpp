@@ -112,6 +112,16 @@ void Tray::modify() {
     if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) add();
 }
 
+void Tray::say(const std::wstring &text) {
+    if (closed_ || !added_) return;
+    NOTIFYICONDATAW info = data();
+    info.uFlags = NIF_INFO | NIF_REALTIME | NIF_SHOWTIP;  // now or never: later it would puzzle
+    info.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    put(info.szInfoTitle, L"Tapalight");
+    put(info.szInfo, text);
+    Shell_NotifyIconW(NIM_MODIFY, &info);
+}
+
 void Tray::refresh() {
     if (closed_) return;
     if (!added_) add();

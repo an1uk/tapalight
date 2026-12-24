@@ -14,7 +14,7 @@ using namespace tl;
 
 using Log = std::vector<std::string>;
 
-// Where a test says it is: a tool's id, "terminal", or nothing. Its program is the tool's first, or the one given.
+// Where a test says it is: a tool's id, "terminal", "editor", or nothing. Its program is the tool's first, or the one given.
 struct Place {
     std::string name;
     std::wstring program;
@@ -22,11 +22,11 @@ struct Place {
     operator Front() const {
         const Tool *tool = findTool(name);
         const bool first = program.empty() && tool && tool->app;
-        return {tool, name == "terminal", first ? std::wstring(tool->app->programs.front()) : program};
+        return {tool, name == "terminal", first ? std::wstring(tool->app->programs.front()) : program, name == "editor"};
     }
 };
 namespace at {
-inline const Place none = "", claude = "claude", codex = "codex", terminal = "terminal";
+inline const Place none = "", claude = "claude", codex = "codex", terminal = "terminal", editor = "editor";
 }
 
 struct Recorder : World {
@@ -35,6 +35,7 @@ struct Recorder : World {
     unsigned process = 1;                                       // of what is in front
     bool modifier = false;                                      // whether the user holds one
     bool links = true;                                          // whether links open
+    bool starts = true;                                         // whether apps can be started
     bool opens = true;                                          // whether targets do
     bool delivers = true;                                       // whether Windows takes the release of a key
     std::set<std::string> open{"claude", "codex", "terminal"};  // what can be brought forward
@@ -66,8 +67,9 @@ struct Recorder : World {
     bool bringTerminalForward() override { return forward("terminal"); }
     bool startApp(const Tool &tool) override {
         log.push_back("start " + std::string(tool.hook->id));
-        return true;
+        return starts;
     }
+    void tell(const std::string &text) override { log.push_back("tell " + text); }
     void lockPc() override { log.push_back("lock"); }
     std::vector<SessionInfo> sessions() override { return all; }
     void togglePause() override { log.push_back("pause"); }

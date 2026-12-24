@@ -17,6 +17,7 @@ constexpr UINT_PTR kPoll = 1;
 constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
 constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered
 constexpr UINT kPatience = 1000;
+constexpr double kSameAgain = 10;  // seconds until the user is told the same thing again
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
@@ -50,6 +51,7 @@ void Bindings::pressed(int key, double now) {
     if (seen_) return seen_(key);
     if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
     memory_.problem.reset();
+    memory_.notice.reset();
     const Action &action = actionOf(keys_, key);
     if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
         releaseAll();
@@ -61,6 +63,16 @@ void Bindings::pressed(int key, double now) {
                   memory_});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
+    tellWhy(now);
+}
+
+// The dial may turn many times a second, and a key that does nothing is soon pressed again.
+void Bindings::tellWhy(double now) {
+    const auto &why = memory_.notice ? memory_.notice : memory_.problem;
+    if (!why) return;
+    if (const auto last = said_.find(*why); last != said_.end() && now - last->second < kSameAgain) return;
+    said_[*why] = now;
+    world_.tell(*why);
 }
 
 void Bindings::tick(double now) {

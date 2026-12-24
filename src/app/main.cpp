@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/connections.h"
@@ -31,7 +33,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr int kDefaultPort = 47652;
-constexpr UINT kStop = WM_APP, kExit = WM_APP + 1;
+constexpr UINT kStop = WM_APP, kExit = WM_APP + 1, kSay = WM_APP + 2;
 
 struct Options {
     std::vector<std::wstring> arguments;
@@ -225,6 +227,23 @@ int disconnectAll(const Options &options) {
 struct Told {
     std::atomic<HWND> window = nullptr;
     std::atomic<bool> pending = false;
+
+    // From the thread that does the actions. Only the last is kept, if one comes before the other was shown.
+    void say(const std::string &text) {
+        {
+            const std::lock_guard lock(mutex);
+            words = text;
+        }
+        if (const HWND to = window) PostMessageW(to, kSay, 0, 0);
+    }
+    std::string said() {
+        const std::lock_guard lock(mutex);
+        return std::exchange(words, {});
+    }
+
+private:
+    std::mutex mutex;
+    std::string words;
 };
 
 struct Host {
@@ -282,6 +301,13 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
             case WM_ENDSESSION:
                 if (wParam) host->lettingGo(&Engine::endingSession);
                 return 0;
+            case kSay:
+                try {
+                    if (const std::string text = host->told->said(); !text.empty()) host->tray->say(wide(text));
+                } catch (const std::exception &) {
+                    // out of memory: it is only a hint
+                }
+                return 0;
             case kStop:
                 host->tray->close();
                 return host->stop() ? 1 : 0;
@@ -331,7 +357,10 @@ int run(const Options &options, HINSTANCE instance) {
     // A test copy, or one with a pretend keypad, never changes what Windows starts.
     Connections connections(options.data, !options.testData && !options.simulate);
     // With --simulate no hotkey is taken, no key sent and nothing opened.
-    const auto world = [&] { return options.simulate ? simulatedWorld(engine, options.data) : realWorld(engine); };
+    const auto world = [&] {
+        if (options.simulate) return simulatedWorld(engine, options.data);
+        return realWorld(engine, [told](const std::string &text) { told->say(text); });
+    };
     Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
     if (options.simulate) readThemeFrom([data = options.data] { return simulatedTheme(data); });
     Host host{engine.get(), &hands, nullptr, told.get()};

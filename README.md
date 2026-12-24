@@ -14,7 +14,7 @@ take you to the session that is waiting.
 | Green | Finished |
 | Red | The turn failed |
 
-This is early software (0.6), and its keys page has so far been tried with a pretend keypad only.
+This is early software (0.6), and its keys have been tried only briefly on one real keypad.
 [docs/details.md](docs/details.md) has what has and has not been tried, the known limits and everything else that
 used to be on this page.
 
@@ -31,9 +31,9 @@ You need Windows 10 (1809) or later, 64-bit, and a FiiO KB1 on firmware `0903`.
 
    | Control | What it does |
    |---|---|
-   | Left key | Accept or send: presses Enter, only while an AI app or a terminal is in front |
+   | Left key | Accept or send: presses Enter, only while an AI app, a terminal, VS Code or Cursor is in front |
    | Middle key | Dictate: hold it, speak, let go |
-   | Right key | Stop or reject: presses Esc, only while an AI app or a terminal is in front |
+   | Right key | Stop or reject: presses Esc, in the same places only |
    | Dial, turned | Scroll |
    | Dial, pressed | Go to the session that needs you |
 
@@ -43,7 +43,9 @@ The colours and styles of the lights are on **Status lights**. Everything applie
 
 Worth knowing:
 
-- **Accept presses Enter for you.** Read what it approves.
+- **Accept presses Enter for you.** Read what it approves. In VS Code and Cursor it goes to whatever has the focus,
+  so while you are in a file it starts a new line.
+- **A key that can do nothing usually says why**, in a short Windows message.
 - **Nothing is saved to the keypad.** Your own keys and lighting come back when you quit Tapalight.
 - **Quit Tapalight before using a keypad configurator.** Saving there while it runs could make its temporary keys
   permanent.

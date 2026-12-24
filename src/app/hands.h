@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,8 +57,10 @@ private:
     std::optional<Held> held_;  // one at most: only dictation holds anything
     std::function<void(int)> seen_;
     int told_ = -1;  // what World::holding() was last told
+    std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
     void tellHeld();
+    void tellWhy(double now);
 };
 
 // The thread that owns the hotkeys and does the actions: opening something may take a while. Its window, of

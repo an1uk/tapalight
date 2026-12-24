@@ -5,12 +5,14 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.6)
 
-0.6.1 stops the light staying on "Needs you" after Codex has moved on.
+0.6.2 says why when a key can do nothing, scrolls three times as far for each click of the dial, and lets Accept and
+Stop work in VS Code and Cursor. 0.6.1 stops the light staying on "Needs you" after Codex has moved on.
 
 0.6 makes the **Keys and dial** page start from a picture of the keypad, offers the layout that vibe coding keypads
 have, and adds two actions: **Accept or send** and **Switch mode**. 0.5 added lights that sweep across the keypad,
 and gave the AI tools a page of their own. 0.4 added dark windows. 0.3 added actions for the keys and dial; none is
-on until you choose it. **0.6, 0.5 and 0.4 have been tried with a pretend keypad only** (the sweeps were worked out
+on until you choose it. **0.5 and 0.4 have been tried with a pretend keypad only, and of 0.6 only the keys and the dial
+briefly on a real one** (the sweeps were worked out
 on a real keypad with a trial script, not with the app); **0.3.2 has been tried by hand on one real keypad only**:
 holding a key dictated in Claude, a press elsewhere brought an AI app forward, changing apps while holding the key
 left no Ctrl down, the dial kept its volume and mute, and quitting brought the owner's keys back. Lighting the keys
@@ -107,8 +109,8 @@ While every control is still its own, the page opens with the first of them draw
 **Use this layout** turns it on. Nothing changes before that click. "Sessions and volume" is what **Use suggested
 layout** set up to 0.5.
 
-- **Accept or send** presses Enter once for each press, and only while an AI app or a terminal is in front. It
-  approves what is asked there, so read it first. Holding the key does not repeat it.
+- **Accept or send** presses Enter once for each press, and only while an AI app, a terminal, VS Code or Cursor is in
+  front. It approves what is asked there, so read it first. Holding the key does not repeat it.
 - **Stop or reject** presses Esc, in the same places only.
 - **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
   that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
@@ -125,6 +127,10 @@ The other actions:
 - **Windows:** lock the PC, show the desktop, Windows' own dictation.
 - **For turning the dial:** zoom, switch tabs, undo and redo, previous and next track, two shortcuts of your own.
 - **Nothing.**
+
+When a key can do nothing, a short Windows message says why: that no AI chat is waiting, say, or that Accept does not
+work in the program in front. The same message comes at most once in 10 seconds. Windows does not show it while Do not
+disturb is on; to have none at all, turn off Tapalight's notifications in Windows' settings.
 
 While this page is in front, a key that has an action is lit in the picture and its action is not done, so you can
 find out which is which. One whose own function already is its action, such as a dial that does the volume, works as
@@ -256,7 +262,7 @@ measured on a copy using the pretend keypad.
   **Connect** or **Disconnect**, that save can be overwritten. The `.bak` file made at that moment holds the
   content from before it.
 - Windows ignores keys that Tapalight sends to a program that runs as administrator, so those actions do nothing
-  there.
+  there, and no message says so.
 - If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
   does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
@@ -269,7 +275,10 @@ measured on a copy using the pretend keypad.
   taskbar. At 175 % on such a screen it is within a few pixels of fitting, one way or the other (worked out, not
   tried); at 200 % its bottom buttons are out of sight. Up to 0.5 it was lower and fitted at 200 %.
 - Accept, Stop and Switch mode go by which program is in front, not by what it is showing. Accept presses Enter in
-  an AI app or a terminal whatever is asked there.
+  an AI app or a terminal whatever is asked there, and in VS Code and Cursor wherever the focus is: in a file it
+  starts a new line. Dictation and Switch mode do not work in those two.
+- Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
+  a chat that is not waiting can only say so.
 - Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
   terminal.
 
@@ -282,8 +291,15 @@ hold can be told apart, and that unplugging the keypad brings the owner's own ke
 test gave the middle key Right Ctrl, unsaved: Claude listened while it was held and the words appeared. With Right
 Ctrl from a program nothing happened. Then 0.3.2 itself was tried, with dictation on the middle key: Claude wrote the
 words, a press in a browser brought an AI app forward, letting go in another app left no Ctrl down, the dial still did
-volume and mute, and after quitting the key played and paused as before. None of the following has been tried or
-seen.
+volume and mute, and after quitting the key played and paused as before. Except as said here, none of the following
+has been tried or seen.
+
+Seen on 2026-12-24 with 0.6.1 on that keypad, by a script that only listened, with Claude in front: Accept pressed
+Enter, Stop pressed Esc, the middle key sent Ctrl by itself, and the dial turned the wheel both ways and arrived when
+pressed. What Claude made of them was not noted.
+
+New in 0.6.2: the messages that say why a key did nothing, how far the dial scrolls, and Accept and Stop in VS Code and
+Cursor. The tests only record what would be said and sent.
 
 Keys and dial, new in 0.6:
 
