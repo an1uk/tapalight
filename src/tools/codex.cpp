@@ -7,6 +7,7 @@
 #include "core/text.h"
 #include "tools/codex_path_chars.h"
 #include "tools/codex_review.h"
+#include "tools/codex_trust.h"
 #include "tools/tool.h"
 
 namespace tl::codex {
@@ -36,15 +37,25 @@ std::wstring commandLine(const std::wstring &exe) {
     return L"cmd /d /c \"" + exe + L"\" codex";
 }
 
-Json entry(const std::wstring &hookExe) {
+// Codex gives these two no more than 3 seconds, and says so each time it is asked for more.
+constexpr std::string_view kBrief[] = {"SessionEnd", "Interrupt"};
+
+Json entry(const std::wstring &hookExe, std::string_view event) {
     const std::string line = utf8(commandLine(hookExe));
+    const bool brief = std::ranges::find(kBrief, event) != std::end(kBrief);
     Json hook;
     hook.kind = Json::Kind::Object;
     hook.members = {{"type", jsonString("command")},
                     {"command", jsonString(line)},
                     {"commandWindows", jsonString(line)},
-                    {"timeout", jsonNumber("5")}};
+                    {"timeout", jsonNumber(brief ? "3" : "5")}};
     return hook;
+}
+
+// By Codex's own record of what its user has trusted, beside the hooks file.
+bool accepted(const std::filesystem::path &file, const Tool &) {
+    const auto config = readFile(file.parent_path() / L"config.toml", true);
+    return trusts(config.value_or(std::string()), file.native(), ourHooks(file));
 }
 
 void translate(Event &e) {
@@ -88,9 +99,15 @@ extern const Tool tool{
     .entry = entry,
     .translate = translate,
     .cannotReport = L"Failed",
-    .connectedNote = L"Codex will ask you to review and trust the new hooks. Until you do, it reports nothing.",
+    .connectedNote = L"Codex runs these hooks only once you have trusted them there, and tells Tapalight nothing "
+                     L"until then.\r\n\r\nCodex asks about new hooks when it next starts: in a terminal it says "
+                     L"\"Hooks need review\", and /hooks opens the same list at any time. Choose to trust "
+                     L"Tapalight's hooks, then start a new chat.\r\n\r\nThe AI tools page says \"Waiting\" until "
+                     L"that is done.",
     .shellCommand = true,
     .app = &kApp,
+    .accepted = accepted,
+    .acceptNote = L"In Codex, review and trust the new hooks.",
     .reviewsItself = reviewsItselfBeside,
 };
 

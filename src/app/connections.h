@@ -25,6 +25,9 @@ public:
     std::pair<Link, std::string> linkState(const Tool &tool) const;
     // Whether that tool answers its requests for permission itself, as far as can be told; false if not.
     bool reviewsItself(const Tool &tool) const;
+    // Whether the tool is connected but, by its own records, its user has not accepted the hooks there yet. False
+    // if that cannot be told.
+    bool waiting(const Tool &tool) const;
     // Both throw SettingsError.
     void connect(const Tool &tool);
     void disconnect(const Tool &tool);

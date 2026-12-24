@@ -641,11 +641,20 @@ TEST(a_new_claude_file_is_byte_for_byte_that_of_0_1_0) {
                     "\r\n            \"timeout\": 5"));
 }
 
-TEST(a_new_codex_file_is_byte_for_byte_that_of_0_1_0) {
+// But for the two events Codex allows 3 seconds, which 0.1.0 asked 5 for and was told so each time.
+TEST(a_new_codex_file_is_that_of_0_1_0_but_for_two_time_limits) {
     TempDir dir;
     const fs::path file = dir.path / L"hooks.json";
     connect(file, codexTool());
-    CHECK(get(file) ==
+    std::string text = get(file);
+    const std::string brief = "\"timeout\": 3";
+    for (const char *event : {"\"SessionEnd\"", "\"Interrupt\""}) {
+        const size_t at = text.find(brief, text.find(event));
+        REQUIRE(at != std::string::npos);
+        text[at + brief.size() - 1] = '5';
+    }
+    CHECK(text.find(brief) == std::string::npos);
+    CHECK(text ==
           wholeFile({"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
                      "PermissionRequest", "Stop", "SubagentStart", "SubagentStop", "Interrupt"},
                     "\r\n            \"type\": \"command\","
@@ -790,8 +799,7 @@ TEST(the_tools_are_those_of_the_hook_list) {
     CHECK(std::wstring_view(claudeTool().cannotReport).empty());
     CHECK(std::wstring_view(codexTool().cannotReport) == L"Failed");
     CHECK(std::wstring_view(claudeTool().connectedNote) == L"Restart any Claude sessions that are already open.");
-    CHECK(std::wstring_view(codexTool().connectedNote) ==
-          L"Codex will ask you to review and trust the new hooks. Until you do, it reports nothing.");
+    CHECK(std::wstring_view(codexTool().connectedNote).find(L"only once you have trusted them") != std::wstring_view::npos);
 }
 
 TEST(translate_marks_codex_forks_only) {
@@ -846,7 +854,7 @@ TEST(codex_path_chars_match_dotnet) {
         const std::wstring exe = std::wstring(L"C:\\a") + c + L"\\tapalight-hook.exe";
         bool bare = false;
         try {
-            const Json entry = codexTool().entry(exe);
+            const Json entry = codexTool().entry(exe, "Stop");
             bare = !entry.members.empty() && entry.members[1].second.text.starts_with("C:\\a");
         } catch (const SettingsError &) {
         }

@@ -18,7 +18,9 @@ std::wstring shown_text(std::string_view text);
 std::wstring status_text(Status status, bool paused);
 // The order to list things in that have these names: those that are connected first, then by name.
 std::vector<size_t> listed_order(const std::vector<std::pair<bool, std::wstring>> &connectedAndName);
-std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard);
+// waitingIn: the tool's name, if its user has still to accept the hooks there. One that is heard from has.
+std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard,
+                           const wchar_t *waitingIn = nullptr);
 // Nothing for keypad means it has not been asked yet.
 std::wstring keypad_line_text(std::optional<Keypad> keypad, bool restoreOwed);
 // Cut to what a tray tooltip holds.

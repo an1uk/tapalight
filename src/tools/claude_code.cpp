@@ -15,7 +15,7 @@ constexpr std::string_view kEvents[] = {
 };
 
 // The exec form: no shell reads the path.
-Json entry(const std::wstring &hookExe) {
+Json entry(const std::wstring &hookExe, std::string_view) {
     Json args;
     args.kind = Json::Kind::Array;
     args.items.push_back(jsonString("claude"));

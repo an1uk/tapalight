@@ -98,6 +98,17 @@ bool Connections::reviewsItself(const Tool &tool) const {
     return false;
 }
 
+bool Connections::waiting(const Tool &tool) const {
+    if (!tool.accepted) return false;
+    try {
+        for (const fs::path &file : files(tool, load()))
+            if (lookAt(tool, file).first == Link::Connected) return !tool.accepted(file, tool);
+    } catch (const std::exception &) {
+        // Not known, so nobody is told to do anything.
+    }
+    return false;
+}
+
 std::pair<Link, std::string> Connections::lookAt(const Tool &tool, const fs::path &file) const {
     // Taken before the read, so that a change made during it is seen the next time. A link has a size and
     // time of its own, not those of the file it leads to, so it is always read.

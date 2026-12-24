@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "core/json.h"
 
@@ -30,6 +31,13 @@ void connectHooks(const std::filesystem::path &file, const Tool &tool, const std
 void disconnectHooks(const std::filesystem::path &file);
 // Never throws, short of running out of memory. The text is that of the problem.
 std::pair<Link, std::string> linkState(const std::filesystem::path &file);
+// Where an entry of ours stands in a settings file: in which group of its event's list, and where in the group.
+struct HookPlace {
+    std::string event;
+    size_t group, hook;
+};
+// Every entry of ours in the file, in its order. None if there is no file. Throws SettingsError.
+std::vector<HookPlace> ourHooks(const std::filesystem::path &file);
 std::filesystem::path settingsFile(const Tool &tool, const Env &env, const std::filesystem::path &home);
 
 // Reads the file, lets `change` alter it, and if that returns true replaces it. Throws SettingsError.
