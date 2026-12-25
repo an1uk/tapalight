@@ -30,6 +30,7 @@ struct AiApp {
     // Links to a session that waits for the user, to a new one, and to any one, whose id is added at the end.
     // The last needs the id whole: see HookTool.
     const char *waitingLink = nullptr, *newLink = nullptr, *sessionLink = nullptr;
+    const char *hostLink = nullptr;  // to any one, by the app's own id for it: see HookTool::hostVariable
 };
 
 struct Tool {

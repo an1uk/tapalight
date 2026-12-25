@@ -359,7 +359,7 @@ TEST(Going_to_a_session_says_why_nothing_is_seen_to_happen) {
     CHECK(noticeOf(r) == none);
     r.turned("sessions", true);
     CHECK(noticeOf(r) == none);
-    // Claude has no link to one chat, so with its window in front there is nothing more to do.
+    // Without the id Claude's app gives a chat there is no link to it: with the app in front nothing more can be done.
     r.world.all = {{"claude", "c", Status::Running, 1}};
     r.world.inFront = at::claude;
     CHECK(r.pressed("ai-attention") == Log{"forward claude"});
@@ -478,6 +478,53 @@ TEST(Attention_brings_the_app_forward_when_there_is_no_link) {
     CHECK(r.pressed("ai-attention") == Log{"link codex://threads/x", "forward codex", "forward terminal"});
     r.world.all = {{"another", "x", Status::Done, 1}};
     CHECK(r.pressed("ai-attention") == Log{"forward terminal"});
+}
+
+namespace {
+
+SessionInfo hosted(const char *host, Status status, const char *tool = "claude", const char *id = "c") {
+    return {.tool = tool, .session = id, .status = status, .seen = 1, .host = host};
+}
+
+}  // namespace
+
+TEST(A_chat_with_a_host_id_is_opened_by_it) {
+    Rig r;
+    for (const Status status : {Status::Running, Status::Done, Status::Failed, Status::Attention}) {
+        r.world.all = {hosted("local_1-a", status)};
+        CHECK(r.pressed("ai-attention") == Log{"link claude://code/continue?session=local_1-a"});
+        CHECK(r.turned("sessions", true) == Log{"link claude://code/continue?session=local_1-a"});
+        CHECK(noticeOf(r) == "");
+    }
+    // The app comes forward if the link does not open.
+    r.world.links = false;
+    CHECK(r.pressed("ai-attention") == Log{"link claude://code/continue?session=local_1-a", "forward claude"});
+}
+
+TEST(Without_a_host_id_that_may_go_into_a_link_a_chat_goes_where_it_did) {
+    Rig r;
+    for (const char *host : {"", "local_a&b", "local_a b", "local_a/../b"}) {
+        r.world.all = {hosted(host, Status::Attention)};
+        CHECK(r.pressed("ai-attention") == Log{"link claude://code/needs-input"});
+        r.world.all = {hosted(host, Status::Running)};
+        CHECK(r.pressed("ai-attention") == Log{"forward claude"});
+    }
+    // A tool without such a link goes by its own id, whatever it is said to be called.
+    r.world.all = {hosted("local_1", Status::Running, "codex", "x")};
+    CHECK(r.pressed("ai-attention") == Log{"link codex://threads/x"});
+}
+
+TEST(Going_to_a_chosen_session_says_only_what_is_true_of_it) {
+    Rig r;
+    r.world.inFront = at::claude;
+    const SessionInfo finished = hosted("", Status::Done);
+    r.world.all = {hosted("", Status::Attention, "claude", "waits"), finished};
+    goTo(r.call(false, 0), finished);
+    CHECK(r.world.take() == Log{"forward claude"});
+    CHECK(noticeOf(r) == "The app or terminal of that chat is already in front. Tapalight cannot show the chat itself.");
+    r.world.open.clear();
+    goTo(r.call(false, 0), finished);
+    CHECK(noticeOf(r) == "No window was found for that AI chat.");
 }
 
 TEST(An_unsafe_session_id_never_reaches_a_link) {

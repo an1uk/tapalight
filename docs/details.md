@@ -330,10 +330,13 @@ measured on a copy using the pretend keypad.
   presses nothing if more than half a second has passed. Stop is treated differently. If Windows hands Tapalight the
   press during the opening, Stop acts at once, as at any other time. If Windows keeps the press until the opening is
   finished, Stop acts then, late, on whatever is in front by that time, which may be the window that has just opened.
-- Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
-  a chat that is not waiting can only say so.
-- Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
-  terminal.
+- Tapalight goes to one chosen Claude chat by a link and an id that Claude's desktop app does not document, and that any
+  update of it may end. The link was tried by hand on 2026-12-25, with version 19.56994.1 of the app: it went to the
+  chat from another one, and with the app minimised. A hook that runs when you send a message was seen to be given the
+  id, with Claude Code 2.1.355. Without the id Tapalight can only open Claude's link to the chats that need you, or
+  bring the app forward; if that is already in front, going to a chat that is not waiting can only say so.
+- A Claude chat in a terminal has no such id. Going to it while it waits opens Claude's desktop app if it can, and else,
+  as for any chat in a terminal, brings forward the app or the terminal used last.
 - Another program that runs the hooks in Claude's `settings.json`, as Devin does by its documentation, is shown as
   Claude.
 

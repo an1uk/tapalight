@@ -161,6 +161,8 @@ const Action &findAction(std::string_view id, Kind kind);
 const Binding &bindingOf(const Keys &keys, int key);
 const Action &actionOf(const Keys &keys, int key);
 KeyWishes wishesFor(const Keys &keys, const Scene &scene = {});
+// Goes to that session, and leaves a notice if there is nothing for the user to see of it.
+void goTo(const Call &call, const SessionInfo &session);
 bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _
 // Whether it may be opened: a whole path, or an http or https address. Never a bare name, which Windows would
 // look for in several places, nor any other kind of address.

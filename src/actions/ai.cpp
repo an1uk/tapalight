@@ -48,7 +48,8 @@ Going openSession(World &world, const SessionInfo &session) {
     const Tool *tool = findTool(session.tool);
     if (const AiApp *app = tool ? tool->app : nullptr) {
         std::string link;
-        if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
+        if (app->hostLink && safeSessionId(session.host)) link = app->hostLink + session.host;
+        else if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
         else if (app->waitingLink && session.status == Status::Attention) link = app->waitingLink;
         if (!link.empty() && world.openLink(link)) return {{tool}, Went::Linked};
     }
@@ -218,10 +219,7 @@ void stepSessions(const Call &call) {
         next = std::prev(next == all.begin() ? all.end() : next);
     }
     last = key(*next);
-    const Went went = openSession(call.world, *next).went;
-    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
-    if (went == Went::AlreadyThere)
-        call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat itself.";
+    goTo(call, *next);
 }
 
 void startDictating(const Call &call) {
@@ -258,6 +256,14 @@ constexpr Action kActions[] = {
 }  // namespace
 
 namespace ai { extern constinit const std::span<const Action> actions{kActions}; }
+
+void goTo(const Call &call, const SessionInfo &session) {
+    const Went went = openSession(call.world, session).went;
+    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
+    if (went == Went::AlreadyThere)
+        call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat "
+                             "itself.";
+}
 
 bool safeSessionId(std::string_view id) {
     return !id.empty() && id.size() <= 128 && std::ranges::all_of(id, [](char c) {

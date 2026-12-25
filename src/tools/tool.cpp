@@ -39,7 +39,7 @@ std::string linkScheme(std::string_view uri) {
     if (scheme.size() < 2) return {};
     for (const Tool *tool : allTools())
         if (const AiApp *app = tool->app)
-            for (const char *link : {app->waitingLink, app->newLink, app->sessionLink})
+            for (const char *link : {app->waitingLink, app->newLink, app->sessionLink, app->hostLink})
                 if (link && std::string_view(link).starts_with(scheme))
                     return std::string(scheme.substr(0, scheme.size() - 1));
     return {};

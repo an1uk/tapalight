@@ -71,7 +71,9 @@ TEST(What_a_tool_says_of_its_app_can_be_used) {
         CHECK(!app->modeKey || dictates(app->modeKey));
         // The hook cuts any other id, and the link would then lead nowhere.
         CHECK(!app->sessionLink || tool->hook->wholeSession);
-        for (const char *link : {app->waitingLink, app->newLink, app->sessionLink})
+        CHECK(!app->hostLink == !tool->hook->hostVariable);
+        CHECK(!tool->hook->hostVariable == tool->hook->hostPrefix.empty());
+        for (const char *link : {app->waitingLink, app->newLink, app->sessionLink, app->hostLink})
             CHECK(!link || !linkScheme(link).empty());
     }
 }
