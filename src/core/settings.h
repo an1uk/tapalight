@@ -1,5 +1,6 @@
 // Adds and removes Tapalight's entries in a tool's JSON settings file. Anything unexpected leaves the
 // file untouched, and every change keeps a backup beside it.
+// A fuzz target built on Linux includes this header: it must reach no Windows header.
 #pragma once
 #include <filesystem>
 #include <functional>

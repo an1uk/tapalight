@@ -1,4 +1,5 @@
 // What Codex has recorded about hooks it was asked to trust. Read only: the answer is the user's to give.
+// Built on Linux too, for the fuzzer: it must reach no Windows header.
 #pragma once
 #include <span>
 #include <string_view>
