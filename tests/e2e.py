@@ -247,7 +247,7 @@ OFFER, USE_LAYOUT, CHOOSE_OWN, KEYCAP, BM_GETCHECK = 176, 177, 178, 180, 0xF0
 VIBE, SESSIONS, OWN_KEYS, CUSTOM = "Vibe coding (recommended)", "Sessions and volume", "My keypad's own keys", "Custom"
 CAPS = ("Left key", "Middle key", "Right key", "Dial press", "Dial turn")
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
-ABOUT_ICON = 320
+ABOUT_ICON, MESSAGE_TEXT, MESSAGE_OTHER = 320, 331, 332
 TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
 SWEEP_NOTE, TOOLS_NOTE, TRY, LIGHTS_PAGE, KEYS_PAGE, TOOLS_PAGE = 103, 104, 150, 0, 1, 2
 PICK_COLOUR, PRESET, PRESET_SPAN, MN_GETHMENU = 500, 510, 16, 0x1E1
@@ -679,6 +679,8 @@ def window_tests(app, started):
     check(within(5, lambda: window.text(STATUS) == "Status: Working"), "the window shows Working")
     window.click(CLAUDE_BUTTON)
     check(within(5, lambda: window.dialogs()[1]), "connecting shows the note")
+    check(not user32.IsWindowVisible(user32.GetDlgItem(window.dialogs()[1][0], MESSAGE_OTHER)),
+          "with OK alone, as Claude Code asks nobody to trust the hooks")
     time.sleep(2.5)
     user32.PostMessageW(window.dialogs()[1][0], WM_CLOSE, 0, 0)
     check(within(5, lambda: not window.dialogs()[1]), "the note closes")
@@ -1575,12 +1577,21 @@ def list_tests(app, started):
     check(window.text(CODEX_BUTTON + CANNOT - BUTTON) == 'Cannot report "Failed"', "what one cannot report is under it")
     window.click(CODEX_BUTTON)
     note = window.ask("connecting shows its note")
+    check(note.shows(MESSAGE_OTHER) and note.text(MESSAGE_OTHER) == "Open Codex", "with a button that opens Codex")
+    check(window.focus() == IDOK, "though Enter only closes it")
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == MESSAGE_OTHER), "Tab goes to the other button")
+    window.key(VK_TAB)
+    check(within(3, lambda: window.focus() == IDOK), "and back")
+    buttons_apart(note)
     for scale in other_scales(note.handle):
         there = work_area(user32.MonitorFromWindow(wintypes.HWND(note.handle), 2))
         place = rect(note.handle)
         check((place.left, place.top) == (there.left + 20, there.top), "at %d %% it stays where it was put" % scale)
+        buttons_apart(note)
     note.close()
     check(within(5, lambda: window.text(CODEX_BUTTON) == "Disconnect"), "and the button now disconnects")
+    trust_tests(app, window)
     check([name for name, _ in window.tools()] == ["Claude Code", "Codex"], "the order stays while the window is open")
     window.close()
     window.open()
@@ -1599,6 +1610,115 @@ def list_tests(app, started):
     window.click(ABOUT)
     window.ask("a box that is left open")
     check(app.run("--quit") == 0 and process.wait(10) == 0, "--quit ends the app all the same")
+
+
+def buttons_apart(note):
+    """Both buttons of a message are whole, within it, and beside each other."""
+    other, ok, whole = rect(note.item(MESSAGE_OTHER)), rect(note.item(IDOK)), rect(note.handle)
+    check(whole.left < other.left and other.right < ok.left and ok.right < whole.right and other.top == ok.top
+          and ok.bottom < whole.bottom, "its two buttons are side by side")
+
+
+def trust_tests(app, window):
+    """Codex is connected and has not been told to trust the hooks. The row says so until it has."""
+    state, under = CODEX_BUTTON + STATE - BUTTON, CODEX_BUTTON + CANNOT - BUTTON
+    waiting, config = "Waiting for you to trust it in Codex", os.path.join(app.codex, "config.toml")
+
+    def says(row, below):
+        return within(8, lambda: window.text(state) == row and window.text(under) == below)
+
+    check(not app.done(), "closing the message opens nothing")
+    where = "In Codex: Settings > Hooks, or /hooks in a terminal"
+    check(says(waiting, where), "the row says that Codex waits for its user, and where")
+    check(whole_text(window.item(state)) and whole_text(window.item(under)), "all of both lines is seen")
+    for scale in other_scales(window.dialog):
+        check(whole_text(window.item(state)) and whole_text(window.item(under)), "and at %d %% too" % scale)
+
+    window.click(CODEX_BUTTON)
+    check(says("Not connected", 'Cannot report "Failed"'), "disconnected it waits for nobody")
+    with open(config, "w", encoding="utf-8") as f:
+        f.write('model = "some"\n')
+    before = os.stat(config).st_mtime_ns
+    window.click(CODEX_BUTTON)
+    note = window.ask("connected again")
+    note.push(MESSAGE_OTHER)
+    check(note.gone() and within(3, lambda: app.done() == ["link codex://threads/new"]), "its button opens Codex, once")
+    check(says(waiting, where), "and Codex is waited for as before")
+    with open(config, encoding="utf-8") as f:
+        check(f.read() == 'model = "some"\n' and os.stat(config).st_mtime_ns == before,
+              "nothing was written to the settings Codex had")
+
+    # As Codex writes it down when its user trusts them.
+    hooks = os.path.join(app.codex, "hooks.json")
+    with open(hooks, encoding="utf-8") as f:
+        events = json.load(f)["hooks"]
+    tables = ["[hooks.state.'%s:%s:%d:0']\ntrusted_hash = \"sha256:00\"\n" % (
+        hooks, re.sub("(?<!^)([A-Z])", r"_\1", event).lower(), len(groups) - 1) for event, groups in events.items()]
+    check(len(tables) == 10, "there are ten hooks to trust")
+
+    def trusted(some):
+        with open(config, "w", encoding="utf-8") as f:
+            f.write("\n".join(some))
+
+    quiet = ("Connected, nothing heard yet", 'Cannot report "Failed"')
+    trusted(tables)
+    check(says(*quiet), "once Codex has them all as trusted, the row says so by itself")
+    trusted(tables[1:])
+    check(says(waiting, where), "and it waits again if one is not")
+    trusted([table for table in tables if ":session_end:" not in table and ":interrupt:" not in table])
+    check(says(*quiet), "but not for the two that an older Codex does not know")
+    trusted(tables)
+    before, listing = os.stat(config).st_mtime_ns, sorted(os.listdir(app.codex))
+    window.click(CODEX_BUTTON)
+    check(says("Not connected", 'Cannot report "Failed"'), "disconnected with the trust still written down")
+    window.click(CODEX_BUTTON)
+    note = window.ask("and connected again")
+    check(not note.shows(MESSAGE_OTHER) and "Waiting" not in note.text(MESSAGE_TEXT)
+          and "asks you to review" in note.text(MESSAGE_TEXT), "the message does not say that a step is left")
+    note.close()
+    check(note.gone() and says(*quiet), "nor does the row")
+    with open(config, encoding="utf-8") as f:
+        check(f.read() == "\n".join(tables) and os.stat(config).st_mtime_ns == before,
+              "Codex's record was only ever read")
+    check([name for name in sorted(os.listdir(app.codex)) if "config" in name] == ["config.toml"]
+          and set(listing) <= set(os.listdir(app.codex)), "and nothing was put beside it")
+    os.remove(config)
+    check(says(waiting, where), "without that record it waits")
+    window.click(CODEX_BUTTON)
+    check(says("Not connected", 'Cannot report "Failed"'), "disconnected once more")
+    os.mkdir(config)  # a folder in its place cannot be read as a file
+    window.click(CODEX_BUTTON)
+    note = window.ask("connected while the record cannot be read")
+    check(note.shows(MESSAGE_OTHER) and "One step is left" in note.text(MESSAGE_TEXT), "the message gives the steps")
+    note.close()
+    check(note.gone() and says(*quiet), "though the row claims nothing")
+    os.rmdir(config)
+    check(says(waiting, where), "until the record can be looked for again")
+    app.send("SessionStart", "codex")
+    check(within(8, lambda: window.text(state).startswith("Connected, last event"))
+          and window.text(under) == 'Cannot report "Failed"', "but not for one that is heard from")
+    app.send("SessionEnd", "codex")
+    with open(hooks, encoding="utf-8") as f:
+        check(json.load(f)["hooks"] == events and not os.path.exists(config), "the hooks stand as they did")
+
+
+def whole_text(control):
+    """Whether a line of text is as wide as its place, or less, so that no end of it is cut off."""
+    gdi32.GetTextExtentPoint32W.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_int, ctypes.c_void_p]
+    text, size = text_of(control), wintypes.SIZE()
+    # The window's own font, made again: a handle of another program's cannot be used here.
+    gdi32.CreateFontW.restype = wintypes.HANDLE
+    font = gdi32.CreateFontW(-round(9 * dpi_of(control) / 72), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "Segoe UI")
+    dc = gdi32.CreateCompatibleDC(None)
+    before = gdi32.SelectObject(dc, font)
+    gdi32.GetTextExtentPoint32W(dc, text, len(text), ctypes.byref(size))
+    gdi32.SelectObject(dc, before)
+    gdi32.DeleteObject(font)
+    gdi32.DeleteDC(dc)
+    place = rect(control)
+    if size.cx > place.right - place.left:
+        print("--  %d pixels for %d of \"%s\"" % (place.right - place.left, size.cx, text), flush=True)
+    return bool(text) and size.cx <= place.right - place.left
 
 
 def message_place_tests(window):
@@ -1910,7 +2030,8 @@ def theme_tests(app, started):
         yield "the page with a problem", window.dialog
         os.remove(hooks)
         check(within(8, lambda: not user32.IsWindowVisible(window.item(PROBLEM))), "and is gone")
-        for name, button in (("About", ABOUT), ("the colour dialog", PICK_COLOUR), ("a message", CLAUDE_BUTTON)):
+        for name, button in (("About", ABOUT), ("the colour dialog", PICK_COLOUR), ("a message", CLAUDE_BUTTON),
+                             ("a message with two buttons", CODEX_BUTTON)):
             if button == PICK_COLOUR:
                 user32.PostMessageW(window.dialog, WM_COMMAND, PICK_COLOUR, 0)
                 asked = window.ask(name + " opens")
@@ -1929,6 +2050,8 @@ def theme_tests(app, started):
         check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Disconnect"), "the message had come with connecting")
         window.click(CLAUDE_BUTTON)  # disconnects again
         check(within(5, lambda: window.text(CLAUDE_BUTTON) == "Connect"), "and it disconnects again")
+        window.click(CODEX_BUTTON)
+        check(within(5, lambda: window.text(CODEX_BUTTON) == "Connect"), "and so does the other")
         # The keys page: what is offered when the window opens with every control its own, then a layout in use.
         window.close()
         window.open()

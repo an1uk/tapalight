@@ -49,9 +49,11 @@ std::vector<size_t> listed_order(const std::vector<std::pair<bool, std::wstring>
     return order;
 }
 
-std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard) {
+std::wstring tool_row_text(Link link, std::string_view problem, std::optional<double> secondsSinceHeard,
+                           const wchar_t *waitingIn) {
     if (link == Link::Problem) return L"Problem: " + shown_text(problem);
     if (link == Link::NotConnected) return L"Not connected";
+    if (!secondsSinceHeard && waitingIn) return std::wstring(L"Waiting for you to trust it in ") + waitingIn;
     if (!secondsSinceHeard) return L"Connected, nothing heard yet";
     return L"Connected, last event " + std::to_wstring(std::llround(std::floor(*secondsSinceHeard))) + L" s ago";
 }

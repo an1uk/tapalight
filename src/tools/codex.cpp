@@ -2,11 +2,14 @@
 #include "tools/codex.h"
 
 #include <algorithm>
+#include <system_error>
+#include <vector>
 
 #include "core/files.h"
 #include "core/text.h"
 #include "tools/codex_path_chars.h"
 #include "tools/codex_review.h"
+#include "tools/codex_trust.h"
 #include "tools/tool.h"
 
 namespace tl::codex {
@@ -36,15 +39,34 @@ std::wstring commandLine(const std::wstring &exe) {
     return L"cmd /d /c \"" + exe + L"\" codex";
 }
 
-Json entry(const std::wstring &hookExe) {
+// Codex gives these two no more than 3 seconds, and says so each time it is asked for more. They are also its newest:
+// one from before 0.150 does not know them both, though it already asks its user to trust hooks.
+constexpr std::string_view kNewest[] = {"SessionEnd", "Interrupt"};
+
+bool newest(std::string_view event) { return std::ranges::find(kNewest, event) != std::end(kNewest); }
+
+Json entry(const std::wstring &hookExe, std::string_view event) {
     const std::string line = utf8(commandLine(hookExe));
     Json hook;
     hook.kind = Json::Kind::Object;
     hook.members = {{"type", jsonString("command")},
                     {"command", jsonString(line)},
                     {"commandWindows", jsonString(line)},
-                    {"timeout", jsonNumber("5")}};
+                    {"timeout", jsonNumber(newest(event) ? "3" : "5")}};
     return hook;
+}
+
+// By Codex's own record of what its user has trusted, beside the hooks file.
+bool accepted(const std::filesystem::path &file, const Tool &) {
+    const std::string config = readFile(file.parent_path() / L"config.toml", true).value_or("");
+    std::vector<HookPlace> places = ourHooks(file);
+    // An old Codex never asks about these, so that its user could not end the wait.
+    std::erase_if(places, [](const HookPlace &place) { return newest(place.event); });
+    if (trusts(config, file.native(), places)) return true;
+    // If CODEX_HOME is set, Codex names the file by where that folder really is.
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::canonical(file.parent_path(), error);
+    return !error && trusts(config, (folder / file.filename()).native(), places);
 }
 
 void translate(Event &e) {
@@ -88,9 +110,18 @@ extern const Tool tool{
     .entry = entry,
     .translate = translate,
     .cannotReport = L"Failed",
-    .connectedNote = L"Codex will ask you to review and trust the new hooks. Until you do, it reports nothing.",
+    // The places are those Codex's own page on hooks names: https://learn.chatgpt.com/docs/hooks, 2026-12-24.
+    .connectedNote = L"One step is left, in Codex. It runs Tapalight's hooks only once you have trusted them there, "
+                     L"and tells Tapalight nothing until then.\r\n\r\n"
+                     L"In the Codex app, select Review hooks where you type, or open Settings > Hooks. In a terminal, "
+                     L"type /hooks in Codex. Trust the hooks that run tapalight-hook.exe, then start a new chat.\r\n\r\n"
+                     L"The AI tools page says \"Waiting\" until that is done.",
     .shellCommand = true,
     .app = &kApp,
+    .accepted = accepted,
+    .acceptNote = L"In Codex: Settings > Hooks, or /hooks in a terminal",
+    .acceptedNote = L"If Codex asks you to review these hooks again, trust the ones that run tapalight-hook.exe. It "
+                    L"does not run them until then.",
     .reviewsItself = reviewsItselfBeside,
 };
 

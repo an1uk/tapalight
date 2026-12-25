@@ -17,7 +17,7 @@ namespace {
 
 constexpr std::string_view kEvents[] = {"UserPromptSubmit", "Stop"};
 
-Json entry(const std::wstring &hookExe) {
+Json entry(const std::wstring &hookExe, std::string_view) {
     Json hook;
     hook.kind = Json::Kind::Object;
     hook.members = {{"type", jsonString("command")}, {"command", jsonString(utf8(hookExe))}};

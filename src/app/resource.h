@@ -97,3 +97,4 @@
 // In a message over one of the windows.
 #define IDC_MESSAGEICON 330
 #define IDC_MESSAGETEXT 331
+#define IDC_MESSAGEOTHER 332

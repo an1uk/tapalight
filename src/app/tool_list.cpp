@@ -13,7 +13,7 @@
 namespace tl {
 namespace {
 
-enum Part { kName, kState, kButton, kCannot };
+enum Part { kName, kState, kButton, kUnder };
 constexpr size_t kMostRows = 5;  // seen at once
 
 // In dialog units.
@@ -21,6 +21,11 @@ constexpr int kRow = 17, kNote = 9, kLeft = 4, kGap = 4, kButtonWidth = 54, kLin
 constexpr int kNarrowest = 52, kWidest = 70;  // the names
 
 int idOf(size_t tool, Part part) { return IDC_TOOL + static_cast<int>(tool) * IDC_TOOL_SPAN + part; }
+
+// The second line of a tool that does not wait for its user.
+std::wstring cannotReport(const Tool &tool) {
+    return *tool.cannotReport ? L"Cannot report \"" + std::wstring(tool.cannotReport) + L"\"" : L"";
+}
 
 }  // namespace
 
@@ -51,9 +56,8 @@ void ToolList::build(HINSTANCE instance, HWND list, const std::vector<size_t> &o
         row.state = add(L"Static", L"", SS_NOPREFIX | SS_ENDELLIPSIS, idOf(i, kState));
         row.button = add(L"Button", L"Connect", BS_PUSHBUTTON | BS_NOTIFY | WS_TABSTOP, idOf(i, kButton));
         SetWindowSubclass(row.button, keys, 0, reinterpret_cast<DWORD_PTR>(this));
-        if (*tool.cannotReport)
-            row.cannot = add(L"Static", L"Cannot report \"" + std::wstring(tool.cannotReport) + L"\"",
-                             SS_NOPREFIX | SS_ENDELLIPSIS, idOf(i, kCannot));
+        if (*tool.cannotReport || tool.acceptNote)
+            row.under = add(L"Static", cannotReport(tool), SS_NOPREFIX | SS_ENDELLIPSIS, idOf(i, kUnder));
         rows_.push_back(row);
     }
 }
@@ -66,7 +70,7 @@ RECT ToolList::pixels(int x, int y, int width, int height) const {
 
 int ToolList::wantedHeight() const {
     int height = 0;
-    for (size_t i = 0; i < std::min(rows_.size(), kMostRows); i++) height += rows_[i].cannot ? kRow + kNote : kRow;
+    for (size_t i = 0; i < std::min(rows_.size(), kMostRows); i++) height += rows_[i].under ? kRow + kNote : kRow;
     return pixels(0, 0, 0, height).bottom;
 }
 
@@ -94,7 +98,7 @@ void ToolList::layOut() {
     int down = 0;
     for (Row &row : rows_) {
         row.top = pixels(0, down, 0, 0).top;
-        down += row.cannot ? kRow + kNote : kRow;
+        down += row.under ? kRow + kNote : kRow;
         row.bottom = pixels(0, down, 0, 0).top;
     }
     RECT inside{};
@@ -125,7 +129,7 @@ void ToolList::layOut() {
         place(row.name, text.left, row.top + text.top, state - gap / 2, line);
         place(row.state, state, row.top + text.top, buttonLeft - gap, line);
         place(row.button, buttonLeft, row.top, right, button.bottom);
-        if (row.cannot) place(row.cannot, state, row.top + pixels(0, kRow - 2, 0, 0).top, right, line);
+        if (row.under) place(row.under, state, row.top + pixels(0, kRow - 2, 0, 0).top, right, line);
     }
     InvalidateRect(list_, nullptr, TRUE);
     const auto focused = std::ranges::find(rows_, GetFocus(), &Row::button);
@@ -133,14 +137,18 @@ void ToolList::layOut() {
 }
 
 bool ToolList::refresh(const std::vector<std::pair<Link, std::string>> &links,
+                       const std::vector<std::optional<bool>> &accepted,
                        const std::map<std::string, double> &secondsSinceHeard) {
     bool changed = false;
     for (const Row &row : rows_) {
+        const Tool &tool = *allTools()[row.tool];
         const auto &[link, problem] = links[row.tool];
-        const auto heard = secondsSinceHeard.find(std::string(allTools()[row.tool]->hook->id));
-        setText(row.state,
-                tool_row_text(link, problem,
-                              heard == secondsSinceHeard.end() ? std::nullopt : std::optional(heard->second)));
+        const auto found = secondsSinceHeard.find(std::string(tool.hook->id));
+        const auto heard = found == secondsSinceHeard.end() ? std::nullopt : std::optional(found->second);
+        // One that is heard from has accepted them, whatever its files seem to say.
+        const bool waits = link == Link::Connected && accepted[row.tool] == false && !heard;
+        setText(row.state, tool_row_text(link, problem, heard, waits ? tool.name : nullptr));
+        if (row.under) setText(row.under, waits && tool.acceptNote ? tool.acceptNote : cannotReport(tool));
         changed |= setText(row.button, link == Link::Connected ? L"Disconnect" : L"Connect");
     }
     return changed;

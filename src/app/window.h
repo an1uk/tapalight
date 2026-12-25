@@ -20,7 +20,7 @@ namespace tl {
 // last thing the user did could not do.
 class Model {
 public:
-    // open opens a web page, and is false if it could not.
+    // open opens a web page or a link of a tool's own app, and is false if it could not.
     Model(Engine &engine, Hands &hands, Connections &connections, std::filesystem::path data,
           std::function<bool(const std::string &)> open);
 
@@ -29,6 +29,10 @@ public:
     Connections &connections;
     Config config;
     std::vector<std::pair<Link, std::string>> links;  // in the order of allTools()
+    // Whether the user of each has accepted the hooks there: Connections::accepted. Only looked for while the settings
+    // window, which shows it, is open.
+    std::vector<std::optional<bool>> accepted;
+    bool windowOpen = false;
     std::string actionProblem;
     const std::function<bool(const std::string &)> open;
 

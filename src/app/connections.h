@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <map>
 #include <string>
 #include <utility>
@@ -25,6 +26,9 @@ public:
     std::pair<Link, std::string> linkState(const Tool &tool) const;
     // Whether that tool answers its requests for permission itself, as far as can be told; false if not.
     bool reviewsItself(const Tool &tool) const;
+    // Whether, by the own records of a connected tool that asks its user, the hooks have been accepted there. Nothing
+    // for any other tool, and if it cannot be told.
+    std::optional<bool> accepted(const Tool &tool) const;
     // Both throw SettingsError.
     void connect(const Tool &tool);
     void disconnect(const Tool &tool);

@@ -392,7 +392,7 @@ void connectHooks(const fs::path &file, const Tool &tool, const fs::path &hookEx
         Json &hooks = ensure(root, "hooks", object);
         for (const std::string_view event : tool.events) {
             Json list = array();
-            list.items.push_back(tool.entry(hookExe.native()));
+            list.items.push_back(tool.entry(hookExe.native(), event));
             Json group = object();
             group.members.emplace_back("hooks", std::move(list));
             ensure(hooks, event, array).items.push_back(std::move(group));
@@ -423,6 +423,28 @@ std::pair<Link, std::string> linkState(const fs::path &file) {
     } catch (const std::exception &e) {
         return {Link::Problem, name(file) + " could not be read: " + e.what()};
     }
+}
+
+std::vector<HookPlace> ourHooks(const fs::path &file) {
+    std::vector<HookPlace> places;
+    try {
+        if (!present(file)) return places;
+        // Only looking, as above.
+        auto document = read(anyLength(file), file, true);
+        Json *hooks = document ? document->root.find("hooks") : nullptr;
+        if (!hooks) return places;
+        for (auto &[event, groups] : hooks->members)
+            for (size_t group = 0; group < groups.items.size(); group++) {
+                std::vector<Json> &list = groups.items[group].find("hooks")->items;
+                for (size_t hook = 0; hook < list.size(); hook++)
+                    if (isOurs(list[hook])) places.push_back({event, group, hook});
+            }
+    } catch (const SettingsError &) {
+        throw;
+    } catch (const std::exception &e) {
+        throw SettingsError(name(file) + " could not be read: " + e.what());
+    }
+    return places;
 }
 
 fs::path settingsFile(const Tool &tool, const Env &env, const fs::path &home) {

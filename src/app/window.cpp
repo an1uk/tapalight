@@ -98,14 +98,17 @@ UINT_PTR CALLBACK colourDialog(HWND dialog, UINT message, WPARAM wParam, LPARAM 
 
 Model::Model(Engine &e, Hands &h, Connections &c, std::filesystem::path data,
              std::function<bool(const std::string &)> o)
-    : engine(e), hands(h), connections(c), config(e.loadedConfig()), links(allTools().size()), open(std::move(o)),
-      data_(std::move(data)) {}
+    : engine(e), hands(h), connections(c), config(e.loadedConfig()), links(allTools().size()),
+      accepted(allTools().size()), open(std::move(o)), data_(std::move(data)) {}
 
 void Model::readLinks(ULONGLONG age) {
     const ULONGLONG now = GetTickCount64();
     if (linksRead_ && now - *linksRead_ < age) return;
     linksRead_ = now;
-    for (size_t i = 0; i < links.size(); i++) links[i] = connections.linkState(*allTools()[i]);
+    for (size_t i = 0; i < links.size(); i++) {
+        links[i] = connections.linkState(*allTools()[i]);
+        accepted[i] = windowOpen ? connections.accepted(*allTools()[i]) : std::nullopt;
+    }
 }
 
 std::vector<std::string> Model::problems(const Snapshot &snapshot) const {
@@ -156,6 +159,7 @@ void SettingsWindow::open() {
         SetForegroundWindow(front);
         return;
     }
+    model_.windowOpen = true;
     model_.readLinks();
     front_ = keysShown_ = false;
     const INITCOMMONCONTROLSEX tabs{sizeof tabs, ICC_TAB_CLASSES};
@@ -163,8 +167,10 @@ void SettingsWindow::open() {
     ToolList::registerClass(instance_);
     KeysPage::registerClasses(instance_);
     if (!CreateDialogParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, proc,
-                            reinterpret_cast<LPARAM>(this)))
+                            reinterpret_cast<LPARAM>(this))) {
+        model_.windowOpen = false;
         return;
+    }
     model_.engine.setWindowOpen(true);
     refresh(model_.engine.snapshot());
     ShowWindow(dialog_, SW_SHOW);
@@ -247,6 +253,7 @@ INT_PTR SettingsWindow::message(UINT message, WPARAM wParam, LPARAM lParam) {
                 icon = nullptr;
             }
             model_.engine.setWindowOpen(false);
+            model_.windowOpen = false;
             return FALSE;
     }
     return themeDialogMessage(dialog_, message, wParam, lParam);
@@ -400,7 +407,7 @@ void SettingsWindow::refresh(const Snapshot &snapshot) {
     model_.readLinks(kLinksOpen);
     setText(item(IDC_KEYPAD), keypad_line_text(snapshot.keypad, snapshot.restoreOwed));
     setText(item(IDC_STATUS), L"Status: " + status_text(snapshot.shown, snapshot.paused));
-    if (tools_.refresh(model_.links, snapshot.secondsSinceHeard)) nameButtons(true);
+    if (tools_.refresh(model_.links, model_.accepted, snapshot.secondsSinceHeard)) nameButtons(true);
     const bool connected = snapshot.keypad == Keypad::Connected;
     for (size_t i = 0; i < std::size(kRows); i++) {
         const HWND button = GetDlgItem(dialog_, IDC_TRY + static_cast<int>(i));
@@ -517,8 +524,21 @@ void SettingsWindow::toggle(size_t index) {
     });
     model_.readLinks();
     changedByUser();
-    if (done && !connected) showMessage(instance_, dialog_, tool.connectedNote, MB_ICONINFORMATION);
-    // The app may have quit while the box was up: nothing may be done here after it.
+    if (!done || connected) return;
+    // A tool whose user has something to do there can be opened from the message. The app may have quit while that
+    // was up, unless the button was chosen: nothing of this window may be used after it.
+    const HINSTANCE instance = instance_;
+    const HWND dialog = dialog_;
+    const auto open = model_.open;
+    const bool accepted = model_.accepted[index] == true;  // not so if it could not be told
+    const wchar_t *note = accepted && tool.acceptedNote ? tool.acceptedNote : tool.connectedNote;
+    const bool opens = tool.accepted && !accepted && tool.app && tool.app->newLink;
+    const std::wstring other = opens ? L"Open " + std::wstring(tool.name) : L"";
+    if (showMessage(instance, dialog, note, MB_ICONINFORMATION, other) && !open(tool.app->newLink))
+        showMessage(instance, dialog,
+                    L"The " + std::wstring(tool.name) + L" app could not be opened. If you use " + tool.name +
+                        L" in a terminal, start it there.",
+                    MB_ICONWARNING);
 }
 
 void SettingsWindow::colourMenu(size_t index) {
