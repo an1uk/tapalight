@@ -235,7 +235,7 @@ constexpr Action kActions[] = {
      .warning = L"Accept presses Enter in AI apps, terminals, VS Code and Cursor. Read what it approves.",
      .caption = L"Accept", .common = 1},
     {.id = "ai-stop", .name = L"Stop or reject (Esc)", .group = kGroup, .kind = Kind::Key, .press = stop,
-     .caption = L"Stop", .common = 2},
+     .caption = L"Stop", .common = 2, .atOnce = true},
     {.id = "ai-dictate", .name = L"Dictate (hold to talk)", .group = kGroup, .kind = Kind::Key,
      .detail = Detail::Dictation, .press = startDictating, .release = stopDictating, .sent = sentToDictate,
      .caption = L"Dictate", .common = 3},

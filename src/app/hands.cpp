@@ -29,6 +29,11 @@ double waitedInQueue() {
     return waited > 0 ? waited / 1000.0 : 0;  // its clock may be a tick ahead of ours
 }
 
+// The control that a hotkey's identifier is of, or -1 if it is none of ours.
+int keyOf(WPARAM hotkey) {
+    return hotkey < static_cast<WPARAM>(kKeys * kModifiers) ? static_cast<int>(hotkey % kKeys) : -1;
+}
+
 }  // namespace
 
 void Bindings::set(const Keys &keys, unsigned taken) {
@@ -70,12 +75,27 @@ void Bindings::pressed(int key, double now, double waited) {
                   memory_, waited});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
-    tellWhy(now);
+    tellWhy(memory_, now);
+}
+
+void Bindings::pressedMeanwhile(int key, double now) {
+    if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
+    const Action &action = actionOf(keys_, key);
+    if (!action.atOnce) return;
+    try {
+        world_.letGoOfLent();  // one pressed since the other action began: Esc would be Ctrl+Esc
+        Memory apart;          // what is held, and what the other action has to say, stay as they are
+        action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight),
+                      now, apart});
+        tellWhy(apart, now);
+    } catch (const std::exception &) {
+        // out of memory: this one is lost, and nothing may be thrown through the shell, whose loop this runs in
+    }
 }
 
 // The dial may turn many times a second, and a key that does nothing is soon pressed again.
-void Bindings::tellWhy(double now) {
-    const auto &why = memory_.notice ? memory_.notice : memory_.problem;
+void Bindings::tellWhy(const Memory &memory, double now) {
+    const auto &why = memory.notice ? memory.notice : memory.problem;
     if (!why) return;
     if (const auto last = said_.find(*why); last != said_.end() && now - last->second < kSameAgain) return;
     said_[*why] = now;
@@ -141,8 +161,7 @@ struct Hands::State {
         if (!window) return;  // it has ended
         switch (message) {
             case WM_HOTKEY:
-                if (wParam < static_cast<WPARAM>(kKeys * kModifiers))
-                    bindings->pressed(static_cast<int>(wParam % kKeys), seconds(), waitedInQueue());
+                bindings->pressed(keyOf(wParam), seconds(), waitedInQueue());
                 break;
             case WM_TIMER:
                 bindings->tick(seconds());
@@ -177,11 +196,14 @@ struct Hands::State {
     }
 
     // One thing at a time: the shell may run a message loop of its own while it opens something. A key that is
-    // pressed meanwhile is ignored, and the rest waits.
+    // pressed meanwhile is done at once if its action may be and ignored if not, and the rest waits.
     void handle(HWND at, UINT message, WPARAM wParam) {
         if (working) {
-            if (message != WM_HOTKEY && message != WM_TIMER && std::ranges::find(later, message) == later.end())
+            if (message == WM_HOTKEY) {
+                if (window) bindings->pressedMeanwhile(keyOf(wParam), seconds());
+            } else if (message != WM_TIMER && std::ranges::find(later, message) == later.end()) {
                 later.push_back(message);
+            }
             return;
         }
         working = true;

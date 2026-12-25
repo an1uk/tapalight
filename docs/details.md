@@ -5,6 +5,9 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.7)
 
+0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
+before. This was tried with the tests' pretend opening only.
+
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
 Tapalight more than half a second late. The hook says nothing for input that bears Cursor's mark. Git Bash's window and
 ConEmu count as terminals. None of it has been tried on a real keypad or with a real AI app.
@@ -203,7 +206,8 @@ AI tool there, and its shortcuts and notes are shown. **OK** stores what you cha
 none of it. Do not give Codex's system-wide dictation the same key as Claude's. If no AI app or terminal is in
 front, Tapalight first goes to the one chosen there: the session that needs you, the app used last, Claude or
 Codex. What Tapalight itself holds down or has started ends after 5 minutes at most. Pressing another key whose action
-Tapalight does ends any dictation.
+Tapalight does ends any dictation. One case differs: a Stop that Windows hands to Tapalight while it is still opening
+the app to dictate to presses Esc, and the dictation begins all the same.
 
 If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
 come back to Codex within a minute. After that, look whether it is still listening.
@@ -311,7 +315,9 @@ measured on a copy using the pretend keypad.
   used last to the front (or one kept always on top), whichever the chat is in: look before you press Accept. While a
   terminal is in front the Dictate key is a held Space unless you set another, whatever runs there.
 - A key pressed while Tapalight is still opening something is done when that is finished, or is lost. Accept then
-  presses nothing if more than half a second has passed. Stop presses Esc late, or not at all: press it again.
+  presses nothing if more than half a second has passed. Stop is treated differently. If Windows hands Tapalight the
+  press during the opening, Stop acts at once, as at any other time. If Windows keeps the press until the opening is
+  finished, Stop acts then, late, on whatever is in front by that time, which may be the window that has just opened.
 - Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
   a chat that is not waiting can only say so.
 - Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
@@ -338,6 +344,13 @@ pressed. What Claude made of them was not noted.
 Tried on 2026-12-24 with 0.6.2 on that keypad, and reported to work: the message that says why a key did nothing, the
 dial's longer scroll, and Accept and Stop in an AI chat in VS Code or Cursor. Which of the two editors, and which chat
 in it, was not noted; other AI chats in them may treat Enter and Esc differently.
+
+Keys, new in 0.7.2:
+
+- Stop pressed while Tapalight opens something for real. Whether Windows hands the press over during the opening or
+  only after it is not known for a file, a link or an app, nor where the Esc then lands. Only the tests' pretend
+  opening was tried.
+- Whether what is being opened still comes to the front after a Stop pressed meanwhile.
 
 Keys, new in 0.7.1:
 

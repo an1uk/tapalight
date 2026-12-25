@@ -148,6 +148,10 @@ struct Action {
     Sent (*sent)(const tl::Dictation &, const Scene &) = nullptr;  // if its key depends on the app in front
     const wchar_t *caption = L"";  // what a keycap in the window shows for it; its name if this is empty
     int common = 0;  // its place in the short list of its kind, from 1; 0 if it is only among all the others
+    // It may be done while another action is still under way, as while the shell opens something. Its press
+    // only looks at what is in front, sends keys and leaves a notice. It has no release, and is not told how
+    // long the press waited.
+    bool atOnce = false;
 };
 
 std::span<const Action *const> allActions();  // in the order shown, those of a group together

@@ -168,6 +168,21 @@ TEST(Only_dictation_has_something_to_let_go) {
     for (const Action *action : allActions()) CHECK((action->release != nullptr) == (action->id == "ai-dictate"));
 }
 
+TEST(Only_Stop_may_be_done_while_another_action_is_under_way) {
+    for (const Action *action : allActions()) {
+        CHECK(action->atOnce == (action->id == "ai-stop"));
+        if (!action->atOnce) continue;
+        CHECK(!action->release && !action->keys && !action->sent);
+        for (const Place &place : {at::none, at::claude, at::codex, at::terminal, at::editor}) {
+            Rig r;
+            r.world.inFront = place;
+            action->press(r.call(false, 0));
+            for (const std::string &line : r.world.take()) CHECK(line.starts_with("down ") || line.starts_with("up "));
+            CHECK(!r.memory.problem && !r.memory.session && !r.memory.dictating.active());
+        }
+    }
+}
+
 TEST(Own_and_none_do_nothing) {
     Rig r;
     for (const char *id : {"own", "none"}) {

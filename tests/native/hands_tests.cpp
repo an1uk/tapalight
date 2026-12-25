@@ -552,9 +552,92 @@ struct Pumping : Recorder {
         inside();
         return Recorder::openTarget(target);
     }
+    bool openLink(const std::string &uri) override {
+        if (inside) inside();
+        return Recorder::openLink(uri);
+    }
+};
+
+// No key can be pressed for want of memory.
+struct OutOfMemory : Pumping {
+    void down(const tl::Chord &) override { throw std::bad_alloc(); }
+};
+
+// As Rig, but a key can be pressed while something is being opened. The left key opens.
+struct Nested {
+    ClaudeHearsPrograms with;
+    Pumping world;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    Nested() {
+        world.inFront = at::claude;
+        Keys keys = chosen();
+        keys.left = {"open", "C:\\x", ""};
+        bindings.set(keys, kAll);
+    }
 };
 
 }  // namespace
+
+TEST(Bindings_do_Stop_at_once_while_something_is_being_opened) {
+    Nested d;
+    int depth = 0;
+    d.world.inside = [&] {
+        if (depth++) return;      // an opening inside the opening must fail the test, not end it
+        d.world.lentDown = true;  // pressed since the opening began
+        d.bindings.pressedMeanwhile(kRight, 1);
+        d.bindings.pressedMeanwhile(kTurnLeft, 1);  // the dial is ignored
+        d.bindings.pressedMeanwhile(kLeft, 1);      // and so is another opening
+        for (const int key : {kPress, -1, kKeys, 1000}) d.bindings.pressedMeanwhile(key, 1);
+    };
+    d.bindings.pressed(kLeft, 1);
+    CHECK(d.world.take() == Log{"let go", "down Esc", "up Esc", "open C:\\x"});  // not Ctrl+Esc, and before it opened
+}
+
+TEST(Bindings_keep_what_the_other_action_says_apart_from_a_Stop_meanwhile) {
+    Nested d;
+    d.world.inFront = at::none;
+    d.world.opens = false;
+    d.world.inside = [&] { d.bindings.pressedMeanwhile(kRight, 1); };
+    d.bindings.pressed(kLeft, 1);
+    CHECK(d.world.take() == Log{"tell Stop works only while an AI app, a terminal, VS Code or Cursor is in front.",
+                                "open C:\\x", "tell What you chose to open could not be opened."});
+    REQUIRE(d.bindings.problem());
+    CHECK(*d.bindings.problem() == "What you chose to open could not be opened.");
+    d.bindings.pressed(kRight, 2);  // the same within ten seconds is not said again
+    CHECK(d.world.take().empty());
+}
+
+TEST(Bindings_still_find_the_release_after_a_Stop_while_dictation_went_to_its_app) {
+    Nested d;
+    d.world.inFront = at::editor;
+    d.world.all = {{"claude", "c", Status::Attention, 1}};
+    d.world.inside = [&] { d.bindings.pressedMeanwhile(kRight, 1); };
+    d.hotkeys.down.insert(kMiddle);
+    d.bindings.pressed(kMiddle, 1);
+    CHECK(d.world.take() == Log{"down Esc", "up Esc", "link claude://code/needs-input"});
+    CHECK(d.world.held == kMiddle);
+    d.world.inFront = at::claude;
+    d.bindings.tick(1.1);
+    CHECK(d.world.take() == Log{"down RightCtrl"});
+    d.hotkeys.down.clear();
+    d.bindings.tick(2);
+    CHECK(d.world.take() == Log{"up RightCtrl"});  // with all of pressed() run meanwhile it stayed down
+    CHECK(!d.bindings.busy());
+}
+
+TEST(Bindings_throw_nothing_through_what_is_opening_when_a_Stop_meanwhile_fails) {
+    OutOfMemory world;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    world.inFront = at::claude;
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\x", ""};
+    bindings.set(keys, kAll);
+    world.inside = [&] { bindings.pressedMeanwhile(kRight, 1); };
+    bindings.pressed(kLeft, 1);
+    CHECK(world.take() == Log{"open C:\\x"});
+}
 
 TEST(Hands_put_off_what_arrives_while_something_is_being_opened) {
     const auto world = std::make_shared<Pumping>();
@@ -583,6 +666,32 @@ TEST(Hands_put_off_what_arrives_while_something_is_being_opened) {
     CHECK(during == 5);
     CHECK(*b.grabbed == 0);
     CHECK(world->take() == Log{"open C:\\x"});
+}
+
+TEST(Hands_do_Stop_at_once_while_something_is_being_opened) {
+    const auto world = std::make_shared<Pumping>();
+    Bench b;
+    b.hands.stop();
+    Hands hands(world, [&](HWND) {
+        auto made = std::make_unique<Bench::Pretended>();
+        made->down = b.down;
+        made->grabbed = b.grabbed;
+        return made;
+    });
+    world->inFront = at::claude;
+    Keys keys = chosen();
+    keys.left = {"open", "C:\\x", ""};
+    hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    world->inside = [&] {  // on the thread of the keys, as the shell's own loop is
+        PostMessageW(b.window(), WM_HOTKEY, static_cast<WPARAM>(kRight + kKeys * 2), 0);   // Stop, with Ctrl held
+        PostMessageW(b.window(), WM_HOTKEY, static_cast<WPARAM>(kTurnLeft), 0);
+        PostMessageW(b.window(), WM_HOTKEY, static_cast<WPARAM>(kKeys * 16 + kRight), 0);  // no key of ours
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+    };
+    b.press(kLeft);  // returns when all of it is done
+    CHECK(world->take() == Log{"down Esc", "up Esc", "open C:\\x"});
 }
 
 TEST(Hands_do_not_wait_for_ever_for_something_stuck) {
