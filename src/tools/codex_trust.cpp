@@ -66,12 +66,17 @@ std::optional<std::string> stateKey(std::string_view line) {
     if (quote != '\'' && quote != '"') return std::nullopt;
     std::string key;
     size_t at = 1;
-    for (; at < line.size() && line[at] != quote; at++) {
+    while (at < line.size() && line[at] != quote) {
         if (quote == '"' && line[at] == '\\') {
             // Only the two a path needs; a key written with any other is not one of ours.
-            if (++at == line.size() || (line[at] != '\\' && line[at] != '"')) return std::nullopt;
+            at++;
+            if (at == line.size() || (line[at] != '\\' && line[at] != '"')) return std::nullopt;
+            key += line[at];
+            at++;
+            continue;
         }
         key += line[at];
+        at++;
     }
     if (at >= line.size()) return std::nullopt;
     line = trimmed(line.substr(at + 1));
