@@ -445,7 +445,8 @@ drafts a release with its checksum and signed build provenance. [SECURITY.md](..
 ### Adding an AI tool
 
 Everything about a tool is in its own files in `src/tools`, but for its fuzz target, if it has one; nothing in
-`src/app`, `src/actions` or `src/core` names one, but for the part that reads the settings of 0.3.0. To add a tool that takes hooks in a JSON settings file:
+`src/app`, `src/actions` or `src/core` names one, but for the part that reads the settings of 0.3.0. To add a tool that
+takes hooks in a JSON settings file:
 
 1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program, and the marks of
    any other program that runs its hooks. The second says where its settings file is, which events to ask for and what a
