@@ -162,6 +162,12 @@ PickerRow picker_row(const SessionInfo &session, double now) {
             session.folder.empty() ? L"folder not known" : shown_text(session.folder), std::move(state)};
 }
 
+std::wstring alert_text(const std::vector<SessionInfo> &waiting) {
+    if (waiting.size() != 1) return std::to_wstring(waiting.size()) + L" AI sessions need you.";
+    const Tool *tool = findTool(waiting[0].tool);
+    return (tool ? std::wstring(tool->name) : shown_text(waiting[0].tool)) + L" needs you.";
+}
+
 size_t picker_first(size_t chosen, size_t shown) { return chosen < shown ? 0 : chosen + 1 - shown; }
 
 std::wstring pressed_text(int key) {

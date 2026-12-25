@@ -27,7 +27,7 @@ public:
     void refresh();
     // Shows a short message beside the clock for a moment. Windows leaves it out where the user wants quiet.
     // With later it may wait its turn behind another message; otherwise it is shown now or never.
-    void say(const std::wstring &text, bool later = false);
+    void say(const std::wstring &text, bool later = false, bool sound = false);
     HWND dialog() const { return window_.handle(); }
     const Looks &looks() const { return model_.config.looks; }
     // Takes away the window and the icon, for good.

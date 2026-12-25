@@ -240,6 +240,7 @@ WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x800
 STATUS, MINUTES, PROBLEM, DEFAULTS, STYLE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
     102, 106, 109, 108, 140, 201, 202, 206
 STARTUP, TABS = 110, 111
+ALERT_LABEL, ALERT, ALERT_SOUND = 114, 115, 116
 # The page of the keys: the list of layouts, the picture of the keypad with its five controls, and under it what the
 # control that is selected can do: a few choices, then a list of all the others.
 LAYOUT, PICTURE, KEY_HINT, KEY_TITLE, KEY_CHOICE, KEY_CHOICES, KEY_OTHER, KEY_MORE, KEY_WARNING = \
@@ -700,11 +701,26 @@ def window_tests(app, started):
     window.close()
     check(within(3, lambda: minutes(app) == 7), "closing stores what was just typed")
 
-    # The Defaults button is about the lights: what the user chose for the keys stays.
+    # The alert is off until it is chosen, and the sound goes with it.
+    window.open()
+    check(window.text(ALERT) == "Never" and not user32.IsWindowEnabled(window.item(ALERT_SOUND)), "no alert at first")
+    window.take(ALERT, "When its app is not in front")
+    check(within(3, lambda: config_of(app).get("Alert") == "away" and user32.IsWindowEnabled(window.item(ALERT_SOUND))),
+          "the alert is stored, and may have a sound")
+    window.click(ALERT_SOUND)
+    check(within(3, lambda: config_of(app).get("AlertSound") is True), "which is stored too")
+    for page, shown in ((KEYS_PAGE, False), (TOOLS_PAGE, False), (LIGHTS_PAGE, True)):
+        window.turn_to(page)
+        check(all(bool(user32.IsWindowVisible(window.item(ident))) == shown
+                  for ident in (ALERT_LABEL, ALERT, ALERT_SOUND)), "and is on the page of the lights only: %d" % page)
+    window.close()
+
+    # The Defaults button is about the lights: what the user chose for the keys and the alert stays.
     window.open()
     window.click(DEFAULTS)
     check(within(3, lambda: minutes(app) == 2), "Defaults brings the lights' own settings back")
-    check(config_of(app)["Keys"]["Left"] == chosen, "and leaves the keys as the user set them")
+    check(config_of(app)["Keys"]["Left"] == chosen and config_of(app)["Alert"] == "away",
+          "and leaves the keys and the alert as the user set them")
     window.close()
 
     # What the user just tried and could not do is shown until the window closes.

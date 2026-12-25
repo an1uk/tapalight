@@ -1020,3 +1020,83 @@ TEST(a_request_that_its_tool_answers_itself_is_not_shown_as_yours) {
     CHECK(shown(*e, Status::Attention));
     closesocket(s);
 }
+
+namespace {
+
+// An engine that is told of requests for permission, with an app in front.
+struct Asked {
+    TempDir dir;
+    std::shared_ptr<Around> around = std::make_shared<Around>();
+    int port = 0;
+    std::unique_ptr<Engine> e;
+
+    Asked(const char *front, AlertWhen when) {
+        closesocket(boundSocket(port));
+        around->inFront = front;
+        e = engine(std::make_shared<Pad>(), dir.path, port, around);
+        Config config;
+        config.alert = when;
+        e->setConfig(config);
+    }
+    void send(const char *event, const char *session, const char *host = "") const {
+        int from = 0;
+        const SOCKET s = boundSocket(from);
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(static_cast<u_short>(port));
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        const std::string message = std::string("{\"app\":\"claude\",\"hook_event_name\":\"") + event +
+                                    "\",\"tool_name\":\"Bash\",\"session_id\":\"" + session + "\"" +
+                                    (*host ? std::string(",\"host\":\"") + host + "\"" : "") + "}";
+        sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr *>(&to), sizeof to);
+        closesocket(s);
+    }
+    std::vector<std::string> told(double seconds = 7) const {
+        std::vector<std::string> all;
+        within(seconds, [&] {
+            for (const SessionInfo &session : e->takeAlerts()) all.push_back(session.session);
+            return !all.empty();
+        });
+        return all;
+    }
+};
+
+}  // namespace
+
+TEST(engine_alerts_once_when_a_chat_has_waited) {
+    const Asked a("", AlertWhen::Away);
+    a.send("PermissionRequest", "s");
+    CHECK(a.told(4).empty());
+    CHECK(a.told(4) == std::vector<std::string>{"s"});
+    CHECK(a.told(1.5).empty());
+}
+
+TEST(engine_keeps_no_alert_for_a_wait_that_has_ended) {
+    const Asked a("", AlertWhen::Always);
+    a.send("PermissionRequest", "s");
+    REQUIRE(shown(*a.e, Status::Attention));
+    Sleep(6500);  // nobody takes it, as while there is no icon to say it from
+    a.send("Stop", "s");
+    REQUIRE(shown(*a.e, Status::Done));
+    CHECK(a.e->takeAlerts().empty());
+}
+
+TEST(engine_alerts_nobody_while_paused) {
+    const Asked a("", AlertWhen::Always);
+    a.e->setPaused(true);
+    a.send("PermissionRequest", "s");
+    CHECK(a.told().empty());
+}
+
+TEST(engine_takes_a_terminal_in_front_for_a_chat_that_may_be_in_it) {
+    const Asked a("terminal", AlertWhen::Away);
+    a.send("PermissionRequest", "maybe");
+    a.send("PermissionRequest", "in-its-app", "local_1");
+    CHECK(a.told() == std::vector<std::string>{"in-its-app"});
+}
+
+TEST(engine_alerts_nobody_of_a_chat_whose_app_is_in_front) {
+    const Asked a("claude", AlertWhen::Away);
+    a.send("PermissionRequest", "s", "local_1");
+    CHECK(a.told().empty());
+}

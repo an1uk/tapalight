@@ -65,6 +65,8 @@ public:
     void setPaused(bool paused);
     void forget(std::string tool);
     void clearFinished();
+    // The chats that have come to wait and that the user is to be told of, once: those that still wait.
+    std::vector<SessionInfo> takeAlerts();
     // Windows says that some device has come or gone: looks at the keypad's keys soon.
     void deviceChanged();
     // Another app may be in front: lends each control what it is to send there.

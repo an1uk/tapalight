@@ -248,3 +248,9 @@ TEST(picker_first_keeps_the_chosen_row_in_sight) {
     CHECK(picker_first(9, 8) == 2);
     CHECK(picker_first(11, 8) == 4);
 }
+
+TEST(alert_text_names_the_tool_and_never_the_folder) {
+    const SessionInfo one{.tool = "claude", .session = "1", .status = Status::Attention, .seen = 0, .folder = "Secret"};
+    CHECK(alert_text({one}) == L"Claude Code needs you.");
+    CHECK(alert_text({one, one, one}) == L"3 AI sessions need you.");
+}

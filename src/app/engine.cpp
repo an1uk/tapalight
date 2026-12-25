@@ -9,11 +9,14 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "actions/action.h"
+#include "core/alerts.h"
 #include "core/key_keeper.h"
 #include "tools/tool.h"
 
@@ -46,6 +49,8 @@ struct Engine::State {
     int holding = -1;
     bool watching = false, picking = false;
     std::pair<const Tool *, double> lentTo{};
+    Alerts alerts;
+    AlertWhen alertWhen = AlertWhen::Off;
     std::function<Keypad()> check;
     std::function<void()> changed;
     std::function<bool(const Tool &)> reviewsItself;  // the listening thread's alone
@@ -62,6 +67,7 @@ struct Engine::State {
     bool stopping = false;
     Snapshot published;
     std::map<std::string, double> heard;
+    std::vector<SessionInfo> toTell;  // for takeAlerts()
 
     SOCKET socket = INVALID_SOCKET;
 
@@ -79,6 +85,7 @@ struct Engine::State {
     void apply(const Config &config) {
         controller.setLooks(config.looks);
         board.setDoneTimeout(config.clearMinutes * 60.0, seconds());
+        alertWhen = config.alert;
         if (config.keys == keys) return;
         keys = config.keys;
         keysSoon(0);
@@ -157,10 +164,30 @@ struct Engine::State {
         controller.tick(now);
         keeper.letGoOwed();
         tendKeys();
+        if (!asleep && !controller.paused()) lookForWaits(now);
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
             keypad = check();
         }
+    }
+
+    // Nothing says where a chat runs that its app has not given an id: it may be in the app, a terminal or an editor.
+    void lookForWaits(double now) {
+        const std::vector<SessionInfo> sessions = board.sessions(now);
+        std::optional<Front> front;
+        std::vector<SessionInfo> waited = alerts.look(sessions, now, alertWhen, [&](const SessionInfo &session) {
+            if (!front) front = desk->front();
+            return (front->tool && front->tool->hook->id == session.tool) ||
+                   (session.host.empty() && (front->terminal || front->editor));
+        });
+        const std::lock_guard lock(mutex);
+        // Those nobody has taken yet are told of only while they wait, and none of them twice.
+        std::erase_if(toTell, [&](const SessionInfo &told) {
+            const auto same = [&](const SessionInfo &s) { return s.tool == told.tool && s.session == told.session; };
+            const auto now = std::ranges::find_if(sessions, same);
+            return now == sessions.end() || now->status != Status::Attention || std::ranges::any_of(waited, same);
+        });
+        toTell.insert(toTell.end(), std::make_move_iterator(waited.begin()), std::make_move_iterator(waited.end()));
     }
 
     void publish() {
@@ -318,6 +345,11 @@ void Engine::forget(std::string tool) {
 
 void Engine::clearFinished() {
     state_->post([state = state_.get()] { state->board.clearFinished(seconds()); });
+}
+
+std::vector<SessionInfo> Engine::takeAlerts() {
+    const std::lock_guard lock(state_->mutex);
+    return std::exchange(state_->toTell, {});
 }
 
 void Engine::deviceChanged() {
