@@ -12,6 +12,11 @@ namespace {
 
 constexpr double kLongestWait = 2;  // seconds for a lent key to come up
 
+// Under 200 characters, which is what Windows asks of a message beside the clock.
+constexpr const char *kLeftLent =
+    "Your keypad's keys were still set for Tapalight from an earlier run. Without Tapalight running, such a key "
+    "does nothing by itself. They are right again now.";
+
 }  // namespace
 
 KeyKeeper::KeyKeeper(std::filesystem::path folder, Connect connect, std::shared_ptr<Keyboard> keyboard)
@@ -99,6 +104,7 @@ bool KeyKeeper::keep(const KeyWishes &wishes, bool everything) {
         failed_ = false;
         if (!any) port_.reset();
         problem_ = needed ? keys_.notice() : std::nullopt;
+        if (!problem_ && !news_ && keys_.foundLeft()) news_ = kLeftLent;
         return true;
     } catch (const std::exception &e) {
         port_.reset();

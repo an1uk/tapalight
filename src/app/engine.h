@@ -34,6 +34,7 @@ struct Snapshot {
     unsigned keysTaken = 0;  // the controls, as bits, whose neutral key is for Hands to hear
     Keys keys;               // what the user chose for them, as of keysTaken
     std::optional<std::string> keysProblem;
+    std::optional<std::string> keysNews;  // to tell once, as KeyKeeper::news()
     std::vector<SessionInfo> sessions;  // the most urgent first
     std::vector<KeypadKey> lent;        // what the keypad sends for the actions by itself, neutral keys left out
     std::pair<const Tool *, double> lentTo{};  // as World has it

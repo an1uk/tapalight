@@ -308,3 +308,72 @@ TEST(KeyKeeper_looks_at_everything_after_connecting_anew) {
     CHECK(s.keeper.keep(s.elsewhere, false));
     CHECK(sends(s.pad->keys[1], neutralKey(1)));
 }
+
+TEST(KeyKeeper_tells_of_keys_that_an_earlier_run_left_lent) {
+    const std::string text = "Your keypad's keys were still set for Tapalight from an earlier run. Without Tapalight "
+                             "running, such a key does nothing by itself. They are right again now.";
+    CHECK(text.size() <= 200);  // what Windows asks of a message beside the clock
+    for (const bool stillWanted : {true, false}) {
+        Setup s;
+        KeypadKeys(s.dir.path).apply(*s.pad, s.one);  // an earlier run, which never gave the key back
+        CHECK(!s.keeper.news());
+        CHECK(s.keeper.keep(stillWanted ? s.one : KeyWishes{}));
+        CHECK(s.keeper.news() == text);
+        CHECK(!s.keeper.problem());
+        CHECK(s.keeper.keep({}) && s.keeper.keep(s.one));
+        CHECK(s.keeper.news() == text);
+    }
+}
+
+TEST(KeyKeeper_tells_of_left_keys_only_once_they_are_put_right) {
+    Setup s;
+    KeypadKeys(s.dir.path).apply(*s.pad, s.one);
+    s.pad->refuses = 2;  // the left key is not written, once
+    CHECK(!s.keeper.keep({}));
+    CHECK(!s.keeper.news());
+    CHECK(s.keeper.keep({}));
+    CHECK(s.keeper.news().has_value());
+}
+
+TEST(KeyKeeper_tells_nothing_of_keys_it_lent_itself) {
+    Setup s;
+    CHECK(s.keeper.keep(s.one));
+    s.absent = s.pad->failOnce = true;  // the keypad seemed gone, and was not
+    CHECK(!s.keeper.keep(s.one));
+    s.absent = false;
+    CHECK(s.keeper.keep(s.one));
+    CHECK(s.keeper.keep({}));
+    CHECK(!s.keeper.news());
+}
+
+TEST(KeyKeeper_tells_nothing_when_the_keypad_had_forgotten_the_keys) {
+    Setup s;
+    KeypadKeys(s.dir.path).apply(*s.pad, s.one);
+    s.pad->keys = SimulatedPort{}.keys;  // unplugged since
+    CHECK(s.keeper.keep(s.one));
+    CHECK(!s.keeper.news());
+}
+
+// As Quit, --quit from the installer, sleep and sign-out end: keep({}) and finish().
+TEST(KeyKeeper_tells_nothing_after_a_run_that_gave_the_keys_back) {
+    Setup s;
+    CHECK(s.keeper.keep(s.one));
+    CHECK(s.keeper.keep({}));
+    s.keeper.finish();
+    KeyKeeper next(s.dir.path, [&]() -> std::unique_ptr<LedPort> { return std::make_unique<Shared>(s.pad); },
+                   s.keyboard);
+    CHECK(next.keep(s.one));
+    CHECK(next.keep({}));  // a second look, with the file saying that keys are lent
+    CHECK(!next.news());
+}
+
+TEST(KeyKeeper_does_not_say_all_is_right_while_one_key_is_not) {
+    Setup s;
+    KeyWishes two = s.one;
+    two[0] = neutralWish(0);
+    KeypadKeys(s.dir.path).apply(*s.pad, two);  // an earlier run left two
+    s.pad->keys[0][0x18] = 0x01;  // and a configurator then changed the right key's second layer
+    CHECK(s.keeper.keep(s.one));
+    CHECK(s.keeper.problem().value_or("").find("right key") != std::string::npos);
+    CHECK(!s.keeper.news());
+}

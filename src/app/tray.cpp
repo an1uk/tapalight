@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cwchar>
+#include <utility>
 
 #include "app/labels.h"
 #include "app/theme.h"
@@ -112,10 +113,11 @@ void Tray::modify() {
     if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) add();
 }
 
-void Tray::say(const std::wstring &text) {
+void Tray::say(const std::wstring &text, bool later) {
     if (closed_ || !added_) return;
     NOTIFYICONDATAW info = data();
-    info.uFlags = NIF_INFO | NIF_REALTIME | NIF_SHOWTIP;  // now or never: later it would puzzle
+    // Now or never, as later it would puzzle, unless it may wait.
+    info.uFlags = NIF_INFO | NIF_SHOWTIP | (later ? 0 : NIF_REALTIME);
     info.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
     put(info.szInfoTitle, L"Tapalight");
     put(info.szInfo, text);
@@ -128,6 +130,8 @@ void Tray::refresh() {
     const Snapshot snapshot = model_.engine.snapshot();
     window_.refresh(snapshot);
     if (!window_.handle()) model_.readLinks(kLinksClosed);
+    // Once, and only when there is an icon to say it from.
+    if (snapshot.keysNews && added_ && !std::exchange(toldNews_, true)) say(shown_text(*snapshot.keysNews), true);
     const COLORREF colour = dotColour(snapshot, model_.config.looks);
     const std::wstring tip = tray_tooltip_text(snapshot.shown, snapshot.paused, model_.problem(snapshot));
     if (colour == colour_ && tip == tip_) return;

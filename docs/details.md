@@ -6,7 +6,9 @@ keys work, the known limits and what nobody has seen yet.
 ## Status: early (0.7)
 
 0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
-before. This was tried with the tests' pretend opening only.
+before. This was tried with the tests' pretend opening only. When it starts and finds keys of the keypad still set for
+it from an earlier run, it says so once, in a short Windows message. Only the finding has been tried, with a pretend
+keypad: the message has not been seen.
 
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
 Tapalight more than half a second late. The hook says nothing for input that bears Cursor's mark. Git Bash's window and
@@ -163,6 +165,9 @@ always and is not shown.
 
 While Tapalight runs, it lends the keypad other keys. **Nothing is saved to the keypad.** Your own keys are put back
 when you quit, sign out or put the PC to sleep, and unplugging the keypad should too (seen for the left key).
+If Tapalight ends without doing that, as when it crashes or is ended from outside, the keypad may be left with the lent
+keys until it is unplugged or Tapalight runs again, and a key that sends F19 to F24 does nothing by itself meanwhile.
+When Tapalight next starts and finds such a key, it asks Windows to say so once, as soon as the keys are right again.
 
 | Sent by | Actions |
 |---|---|
@@ -294,8 +299,12 @@ measured on a copy using the pretend keypad.
   content from before it.
 - Windows ignores keys that Tapalight sends to a program that runs as administrator, so those actions do nothing
   there, and no message says so.
-- If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
-  does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
+- If Tapalight crashes or is ended from outside while the keypad has a lent key, the keypad's keys may do nothing until
+  you start Tapalight again or replug the keypad. When it starts and finds them so, a short Windows message says so
+  once, if Windows shows it. Nothing is said if only a shortcut or media key was left, if the keypad had its own keys
+  back by then, if `--quit` or the installer gave the keys back first, or for as long as Tapalight has something else to
+  report about the keys. A version before 0.3.2 does not know a lent shortcut as its own, so before going back to one,
+  quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
 - Dark windows need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray menu is
   Windows' own dim grey (a contrast of 2.7 to 1; the settings window says the same in full), and the small black arrow
@@ -351,6 +360,10 @@ Keys, new in 0.7.2:
   only after it is not known for a file, a link or an app, nor where the Esc then lands. Only the tests' pretend
   opening was tried.
 - Whether what is being opened still comes to the front after a Stop pressed meanwhile.
+- The message about keys left lent: all of it on a real keypad, and the message itself anywhere. The tests see only that
+  the app knows of such keys. Not known: whether Windows shows it when Tapalight starts with Windows, during Do not
+  disturb, in the first hour of a new Windows account or after a Windows upgrade, or behind another message; and whether
+  the keypad still has lent keys after the PC was restarted or switched off.
 
 Keys, new in 0.7.1:
 
