@@ -50,6 +50,8 @@ struct PickerRow {
 PickerRow picker_row(const SessionInfo &session, double now);
 // Of these chats that wait, for a message that Windows keeps: which tool it is, or how many there are. No folder.
 std::wstring alert_text(const std::vector<SessionInfo> &waiting);
+// The text of the list's window. Any program can read it, so it holds no chat unless they are pretended.
+std::wstring picker_title(const std::vector<PickerRow> &rows, size_t chosen, bool simulated);
 // The row at the top, where the list shows that many at once.
 size_t picker_first(size_t chosen, size_t shown);
 // Which control was pressed, 0 to 5 in the keypad's own order.

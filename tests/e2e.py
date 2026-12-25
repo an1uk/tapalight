@@ -882,6 +882,9 @@ def picker_tests(app, started):
     press(process, LEFT)
     check(within(2, lambda: rows() == ["> " + names[0], "  " + names[1], "  " + names[2]]),
           "the list has the newest wait first, and it is chosen")
+    dial = (press_dial, turn_left, turn_right)
+    check(within(2, lambda: all(app.sends(key) == layer(0, 0x6E + key) for key in dial)),
+          "the dial is lent the neutral keys")
     window = shown()[0]
     front = wintypes.DWORD()
     user32.GetWindowThreadProcessId(wintypes.HWND(user32.GetForegroundWindow()), ctypes.byref(front))
@@ -892,14 +895,16 @@ def picker_tests(app, started):
           "it is all on the screen")
     lines = [picture.pixels[y * picture.width:(y + 1) * picture.width] for y in range(picture.height)]
     below = [row[2:-2] for row in lines[picture.height * 2 // 3:-2]]
-    readable = max(contrast(ground(below), pixel) for row in below for pixel in row) > 4.5
-    check(lightness(ground(below)) < 0.1 and readable,
+    back = ground(below)
+    readable = max(contrast(back, pixel) for pixel in {pixel for row in below for pixel in row}) > 4.5
+    check(lightness(back) < 0.1 and readable,
           "and is dark, with words that can be read, though no other window was opened")
     check(any(MARKED in row for row in lines[:picture.height // 3]), "and the chosen row stands out")
-    dial = (press_dial, turn_left, turn_right)
-    check(all(app.sends(key) == layer(0, 0x6E + key) for key in dial), "the dial is lent the neutral keys")
-
+    # The picture may have taken longer than the list stays: then it is opened again.
     press(process, turn_right)
+    if not within(1, lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]):
+        press(process, LEFT)
+        press(process, turn_right)
     check(within(2, lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]), "a turn moves the choice")
     press(process, press_dial)
     check(within(2, lambda: not shown()), "the dial's press closes the list")
@@ -920,7 +925,8 @@ def picker_tests(app, started):
           "--quit while it is open ends the app")
     for name in os.listdir(app.data):
         with open(os.path.join(app.data, name), "rb") as f:
-            if any(folder in f.read() for folder in (b"Quince", b"Medlar", b"Sorrel")):
+            held = f.read()
+            if any(folder in held for folder in (b"Quince", b"Medlar", b"Sorrel")):
                 fail(name + " holds the name of a folder")
     check(True, "no file holds the name of a folder")
 

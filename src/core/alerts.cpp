@@ -8,25 +8,24 @@ constexpr double kPatience = 5;  // seconds, in which a request may be answered 
 }  // namespace
 
 std::vector<SessionInfo> Alerts::look(const std::vector<SessionInfo> &sessions, double now, AlertWhen when,
-                                      const std::function<bool(const SessionInfo &)> &atHand) {
-    std::map<std::pair<std::string, std::string>, Wait> waits;  // without those that are gone
+                                      const std::function<bool(const SessionInfo &)> &atHand, bool quiet) {
+    std::map<std::pair<std::string, std::string>, double> handled;  // without the sessions that are gone
     std::vector<SessionInfo> told;
     for (const SessionInfo &session : sessions) {
         const std::pair key(session.tool, session.session);
-        const auto before = waits_.find(key);
-        Wait wait = before == waits_.end() ? Wait{} : before->second;
-        if (session.status == Status::Attention) {
-            // An older one, seen again once a newer is answered, was handled with it.
-            if (session.asked > wait.asked) wait = {session.asked, false};
-            if (!wait.handled && when == AlertWhen::Away) wait.handled = atHand(session);
-            if (!wait.handled && when != AlertWhen::Off && now - session.asked >= kPatience) {
-                wait.handled = true;
+        const auto before = handled_.find(key);
+        double last = before == handled_.end() ? -1 : before->second;
+        if (session.status == Status::Attention && session.asked > last && when != AlertWhen::Off) {
+            if (when == AlertWhen::Away && atHand(session)) {
+                last = session.asked;
+            } else if (!quiet && now - session.asked >= kPatience) {
+                last = session.asked;
                 told.push_back(session);
             }
         }
-        waits.emplace(key, wait);
+        handled.emplace(key, last);
     }
-    waits_ = std::move(waits);
+    handled_ = std::move(handled);
     return told;
 }
 

@@ -55,8 +55,8 @@ struct World {
     virtual void letGoOfLent() = 0;
     // The app in which the keypad itself last had the key that dictates, and when; nullptr if there was none.
     virtual std::pair<const Tool *, double> lentTo() = 0;
-    // The open list, to be drawn as it is now; nothing if there is none any more. While it is open the dial is to
-    // come to Tapalight, whatever the keypad sends for it otherwise.
+    // The open list, to be drawn as it is now; nothing if there is none any more. Until it is nothing the dial is to
+    // come to Tapalight, whatever the keypad sends for it otherwise. A list without rows is not drawn.
     virtual void showPicker(const std::optional<PickerView> &view) = 0;
 };
 

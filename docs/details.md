@@ -7,8 +7,9 @@ keys work, the known limits and what nobody has seen yet.
 
 0.8 adds an action, **Choose an AI session**: a key opens a list of your chats, with the folder each works in, and the
 dial chooses from it. Going to a chat of Claude's desktop app now goes to that very chat. If you turn it on, a Windows
-message says when a chat has waited for you. All of it has been tried with a pretend keypad only, but for the link to a
-Claude chat, which was tried by hand without Tapalight.
+message says when a chat has waited for you. Its parts have been tried by the unit tests, with a pretend keypad. The list
+on the screen and the new settings have not been looked at yet, and nothing of it has been tried on a real keypad. The
+link to a Claude chat was tried by hand, without Tapalight.
 0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
 before. When it starts and finds keys of the keypad still set for it from an earlier run, it says so once, in a short
 Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
@@ -176,7 +177,8 @@ how long, has finished or is working. Those that need you come first, the newest
   to the chat that asked last.
 - **Stop** closes the list and stops, also if it is on the dial's press. Any other key whose action Tapalight does closes
   the list and does its action.
-- After 4 seconds without a turn the list goes by itself, and nothing is opened.
+- After 4 seconds without a turn the list goes by itself, and nothing is opened. A press of the dial within the next second
+  does nothing and says so, unless it is Stop, as it was probably meant for the list.
 - The list never takes the keyboard: what you type goes on to the program in front.
 - The dial's turn needs an action of any kind, as Tapalight otherwise leaves it alone. While the list is open it moves
   the choice; afterwards it does its own action again.
@@ -403,6 +405,7 @@ in it, was not noted; other AI chats in them may treat Enter and Esc differently
 
 New in 0.8:
 
+- How the list, and the alert on **Status lights**, look on the screen.
 - All of it on a real keypad: the list, how soon after a press the dial moves in it, and that a dial that does the volume
   does so again afterwards.
 - Going to a chat from the list for real, with Claude behind another program, or after Claude was started again; and to a

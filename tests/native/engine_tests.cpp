@@ -65,7 +65,8 @@ struct Around : Desk {
     Front front() override {
         const std::lock_guard lock(mutex);
         const Tool *tool = findTool(inFront);
-        return {tool, inFront == "terminal", tool ? std::wstring(tool->app->programs.front()) : L""};
+        return {tool, inFront == "terminal", tool ? std::wstring(tool->app->programs.front()) : L"",
+                inFront == "editor"};
     }
     std::vector<ScanCodes> layouts() override {
         const std::lock_guard lock(mutex);
@@ -1088,11 +1089,13 @@ TEST(engine_alerts_nobody_while_paused) {
     CHECK(a.told().empty());
 }
 
-TEST(engine_takes_a_terminal_in_front_for_a_chat_that_may_be_in_it) {
-    const Asked a("terminal", AlertWhen::Away);
-    a.send("PermissionRequest", "maybe");
-    a.send("PermissionRequest", "in-its-app", "local_1");
-    CHECK(a.told() == std::vector<std::string>{"in-its-app"});
+TEST(engine_takes_a_terminal_or_editor_in_front_for_a_chat_that_may_be_in_it) {
+    for (const char *front : {"terminal", "editor"}) {
+        const Asked a(front, AlertWhen::Away);
+        a.send("PermissionRequest", "maybe");
+        a.send("PermissionRequest", "in-its-app", "local_1");
+        CHECK(a.told() == std::vector<std::string>{"in-its-app"});
+    }
 }
 
 TEST(engine_alerts_nobody_of_a_chat_whose_app_is_in_front) {

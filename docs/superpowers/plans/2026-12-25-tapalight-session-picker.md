@@ -15,7 +15,7 @@ waited long enough.
 
 **Base:** `main` at 18f4ffa, which holds 0.7.2. Branch `session-picker`, in its own worktree.
 
-Status: **carried out on 2026-12-25 on the branch `session-picker`**, with a pretend keypad only. Built otherwise than
+Status: **carried out on 2026-12-25 on the branch `session-picker`**, with unit tests only so far. Built otherwise than
 written: the window of the list is made anew at each opening, so that it has the scale of the screen it opens on;
 `picker_first` needs no number of rows; the tray takes the alerts that are due from the engine (`takeAlerts`), which keeps
 only those that still wait, in place of a count in `Snapshot`. 

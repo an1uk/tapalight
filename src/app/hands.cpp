@@ -18,6 +18,7 @@ constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
 constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered, or the list is open
 constexpr UINT kPatience = 1000;
 constexpr double kSameAgain = 10;  // seconds until the user is told the same thing again
+constexpr double kLinger = 1;  // seconds for which the dial stays with us once the list went by itself
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
@@ -66,6 +67,14 @@ void Bindings::pressed(int key, double now, double waited) {
     memory_.notice.reset();
     if (choosing() && usesList(key, now)) return tellWhy(memory_, now);
     const Action &action = actionOf(keys_, key);
+    if (lapsed_ && action.id != "ai-choose") {
+        const bool meant = key == static_cast<int>(Control::Press) && !action.atOnce && now - *lapsed_ < kLinger;
+        hide();
+        if (meant) {  // for the list: its own action may approve something
+            memory_.notice = "The list had just closed, so that press did nothing.";
+            return tellWhy(memory_, now);
+        }
+    }
     if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
         letGo();
         world_.letGoOfLent();
@@ -77,7 +86,7 @@ void Bindings::pressed(int key, double now, double waited) {
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
     if (choosing()) {
-        world_.showPicker(memory_.picker.view(now));
+        showList(now);
         if (actionOf(keys_, static_cast<int>(Control::TurnRight)).id == "own")
             memory_.notice = "To move in this list, give the dial's turn an action in Tapalight's settings.";
     }
@@ -88,7 +97,7 @@ void Bindings::pressed(int key, double now, double waited) {
 bool Bindings::usesList(int key, double now) {
     if (key == static_cast<int>(Control::TurnLeft) || key == static_cast<int>(Control::TurnRight)) {
         memory_.picker.turn(key == static_cast<int>(Control::TurnRight), now);
-        world_.showPicker(memory_.picker.view(now));
+        showList(now);
         return true;
     }
     // Before anything is opened, as a Stop may come meanwhile.
@@ -100,9 +109,35 @@ bool Bindings::usesList(int key, double now) {
     return true;
 }
 
+void Bindings::showList(double now) {
+    shown_ = true;  // first, as whatever fails is then put right by tick()
+    lapsed_.reset();
+    world_.showPicker(memory_.picker.view(now));
+}
+
+// The list goes by itself. The dial stays with us for a moment, as a press of it may be on its way that is meant for
+// the list, and that would be Enter, say, if the keypad had its key back.
+void Bindings::lapse(double now) {
+    memory_.picker.close();
+    lapsed_ = now;
+    world_.showPicker(PickerView{});
+}
+
+// Throws nothing, or a Stop would be lost with it: tick() tries again.
+void Bindings::hide() {
+    lapsed_.reset();
+    if (!shown_) return;
+    try {
+        world_.showPicker(std::nullopt);
+        shown_ = false;
+    } catch (const std::exception &) {
+        // out of memory
+    }
+}
+
 std::optional<SessionInfo> Bindings::closeList() {
     auto chosen = memory_.picker.close();
-    if (chosen) world_.showPicker(std::nullopt);
+    hide();
     return chosen;
 }
 void Bindings::pressedMeanwhile(int key, double now) {
@@ -135,13 +170,14 @@ void Bindings::tick(double now) {
     if (memory_.dictating.active() || memory_.dictating.owes()) memory_.dictating.tick(world_, now);
     if (!memory_.dictating.active()) held_.reset();
     tellHeld();
-    if (!choosing()) return;
-    if (memory_.picker.expired(now)) {
-        closeList();
-        return;
+    if (!shown_) return;
+    if (choosing()) {
+        if (!memory_.picker.expired(now)) memory_.picker.refresh(world_.sessions());
+        if (choosing() && !memory_.picker.expired(now)) showList(now);
+        else lapse(now);
+    } else if (!lapsed_ || now - *lapsed_ >= kLinger) {
+        hide();
     }
-    memory_.picker.refresh(world_.sessions());
-    world_.showPicker(choosing() ? std::optional(memory_.picker.view(now)) : std::nullopt);
 }
 
 void Bindings::releaseAll() {
@@ -261,7 +297,7 @@ struct Hands::State {
         }
         working = false;
         if (!window) return;
-        const UINT every = bindings->busy() ? kPollEvery : bindings->owing() || bindings->choosing() ? kOwedEvery : 0;
+        const UINT every = bindings->busy() ? kPollEvery : bindings->owing() || bindings->showing() ? kOwedEvery : 0;
         if (every != polling) {
             polling = every;
             if (polling) SetTimer(at, kPoll, polling, nullptr);

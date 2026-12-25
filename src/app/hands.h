@@ -41,6 +41,7 @@ public:
     bool busy() const { return held_ || memory_.dictating.active(); }
     bool owing() const { return memory_.dictating.owes(); }  // a release is to be tried again, by tick()
     bool choosing() const { return memory_.picker.isOpen(); }  // the list is open, and tick() keeps it up to date
+    bool showing() const { return shown_; }  // or it is still to be taken away, or the dial to be given back, by tick()
     bool mayBeDown() const { return memory_.dictating.mayBeDown(); }  // it is of a key that may still be down
     std::optional<std::string> problem() const;
     // While set, presses are shown to it and not acted on.
@@ -60,11 +61,16 @@ private:
     unsigned taken_ = 0, grabbed_ = 0, refused_ = 0;
     Memory memory_;
     std::optional<Held> held_;  // one at most: only dictation holds anything
+    bool shown_ = false;             // the list was shown, and has not been taken away since
+    std::optional<double> lapsed_;  // when it went by itself, for a moment after that
     std::function<void(int)> seen_;
     int told_ = -1;  // what World::holding() was last told
     std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
     void letGo();
+    void showList(double now);
+    void lapse(double now);
+    void hide();
     std::optional<SessionInfo> closeList();
     bool usesList(int key, double now);
     void tellHeld();

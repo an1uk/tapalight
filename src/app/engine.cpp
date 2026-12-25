@@ -164,7 +164,7 @@ struct Engine::State {
         controller.tick(now);
         keeper.letGoOwed();
         tendKeys();
-        if (!asleep && !controller.paused()) lookForWaits(now);
+        if (!asleep) lookForWaits(now);
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
             keypad = check();
@@ -179,7 +179,7 @@ struct Engine::State {
             if (!front) front = desk->front();
             return (front->tool && front->tool->hook->id == session.tool) ||
                    (session.host.empty() && (front->terminal || front->editor));
-        });
+        }, controller.paused());
         const std::lock_guard lock(mutex);
         // Those nobody has taken yet are told of only while they wait, and none of them twice.
         std::erase_if(toTell, [&](const SessionInfo &told) {

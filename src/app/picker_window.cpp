@@ -55,15 +55,9 @@ void PickerWindow::show(const std::optional<PickerView> &view, const Looks &look
     rows_ = std::move(rows);
     chosen_ = view->chosen;
     if (!window_ && !open()) return;
-    if (simulated_) {
-        std::wstring text;
-        for (size_t i = 0; i < rows_.size(); i++) {
-            const auto &[tool, folder, state] = rows_[i].words;
-            text += (i ? L"\n" : L"") + std::wstring(i == chosen_ ? L"> " : L"  ") + tool + L", " + folder + L", " +
-                    state;
-        }
-        SetWindowTextW(window_, text.c_str());
-    }
+    std::vector<PickerRow> lines;
+    for (const Row &row : rows_) lines.push_back(row.words);
+    SetWindowTextW(window_, picker_title(lines, chosen_, simulated_).c_str());
     if (resized) layOut();
     InvalidateRect(window_, nullptr, FALSE);
     UpdateWindow(window_);

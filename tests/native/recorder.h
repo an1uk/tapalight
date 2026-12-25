@@ -45,6 +45,7 @@ struct Recorder : World {
     bool lentModifier = false;                     // and whether that key is Ctrl, Shift, Alt or Win
     std::pair<const Tool *, double> keypadIn{};  // what lentTo() says
     std::string list;                            // as last shown
+    bool dialLent = false;                       // for the list, or for a moment after it went
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
     bool up(const tl::Chord &chord) override {
@@ -85,7 +86,8 @@ struct Recorder : World {
     // The ids of its rows, and after > that of the chosen one. The same list again is no news.
     void showPicker(const std::optional<PickerView> &view) override {
         std::string now = "list";
-        if (view) {
+        dialLent = view.has_value();
+        if (view && !view->rows.empty()) {
             for (const SessionInfo &row : view->rows) now += " " + row.session;
             now += " > " + view->rows.at(view->chosen).session;
         } else {

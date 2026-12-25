@@ -111,3 +111,31 @@ TEST(what_is_in_front_is_only_asked_for_a_wait_and_only_for_away) {
     alerts.look({waiting(20)}, 22, AlertWhen::Away, count);
     CHECK(asked == 1);
 }
+
+TEST(a_newer_request_that_is_answered_at_once_does_not_bring_back_the_older) {
+    for (const bool seen : {false, true}) {  // told of, or seen in its app
+        Rig r;
+        r.atHand = seen;
+        CHECK(r.look({waiting(10)}, 15) == (seen ? 0u : 1u));
+        r.atHand = false;
+        CHECK(r.look({waiting(20)}, 20) == 0);
+        CHECK(r.look({waiting(10)}, 22) == 0);
+    }
+    Rig r;  // and one that was neither is told of
+    CHECK(r.look({waiting(10)}, 11) == 0);
+    CHECK(r.look({waiting(12)}, 12) == 0);
+    CHECK(r.look({waiting(10)}, 15) == 1);
+}
+
+TEST(what_was_in_front_counts_also_while_nothing_is_to_be_told) {
+    Rig r;
+    const auto quietly = [&](double asked, double now) {
+        return r.alerts.look({waiting(asked)}, now, r.when, [&](const SessionInfo &) { return r.atHand; }, true).size();
+    };
+    r.atHand = true;
+    CHECK(quietly(10, 11) == 0);
+    r.atHand = false;
+    CHECK(r.look({waiting(10)}, 20) == 0);
+    CHECK(quietly(30, 40) == 0);
+    CHECK(r.look({waiting(30)}, 41) == 1);  // nobody saw that one
+}

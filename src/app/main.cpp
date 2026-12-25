@@ -275,15 +275,19 @@ struct Host {
             // out of memory: the app must stay up, and the engine soon tells of a change again
         }
     }
-    // Before the keypad, which may take seconds, and again for a key pressed meanwhile.
+    // Before the keypad, which may take seconds, and again for a key pressed meanwhile. The list has been closed by
+    // then, but this thread would only hear of it afterwards.
     void lettingGo(void (Engine::*restore)()) {
         hands->releaseAll();
+        picker->show(std::nullopt, tray->looks());
         (engine->*restore)();
         updateHands();
         hands->releaseAll();
+        picker->show(std::nullopt, tray->looks());
     }
     bool stop() {
         hands->stop();
+        picker->show(std::nullopt, tray->looks());
         return engine->stop();
     }
 };

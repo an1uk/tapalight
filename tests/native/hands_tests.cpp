@@ -944,3 +944,84 @@ TEST(Hands_end_the_list_by_themselves) {
     b.press(kPress);  // which does nothing, but waits for the thread
     CHECK(b.world->take() == Log{"list closed"});
 }
+
+TEST(A_press_of_the_dial_just_after_the_list_went_by_itself_does_nothing) {
+    const std::function<void(Choosing &)> ways[] = {
+        [](Choosing &d) { d.bindings.tick(104); },
+        [](Choosing &d) {  // the chosen chat ends
+            d.world.all.pop_back();
+            d.bindings.tick(104);
+        },
+    };
+    for (const auto &way : ways) {
+        Choosing d("ai-accept");
+        d.open();
+        way(d);
+        CHECK(d.world.take() == Log{"list closed"});
+        CHECK(d.world.dialLent);  // or a press would still be Enter, if that is what the keypad sends for it
+        d.bindings.pressed(kPress, 104.3);
+        CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+        CHECK(!d.world.dialLent);
+        d.bindings.pressed(kPress, 104.6);  // the next is meant
+        CHECK(d.world.take() == tapped("Enter"));
+    }
+}
+
+TEST(The_dial_is_its_own_again_a_moment_after_the_list_went) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    d.bindings.tick(104.5);
+    CHECK(d.world.dialLent);
+    CHECK(d.bindings.showing());
+    d.bindings.tick(105);
+    CHECK(!d.world.dialLent);
+    CHECK(!d.bindings.showing());
+    d.bindings.pressed(kPress, 105.1);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
+TEST(Other_keys_act_at_once_after_the_list_went) {
+    Choosing d("ai-stop");
+    for (const int key : {kRight, kPress}) {
+        d.open();
+        d.bindings.tick(104);
+        d.world.take();
+        d.bindings.pressed(key, 104.1);
+        CHECK(d.world.take() == tapped("Esc"));
+        CHECK(!d.world.dialLent);
+    }
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    d.bindings.pressed(kLeft, 104.1);
+    CHECK(d.world.take() == Log{"list c b a > c"});
+}
+
+TEST(A_list_that_could_not_be_taken_away_is_tried_again_and_Stop_acts) {
+    struct Stuck : Pumping {
+        int fails = 0;
+        void showPicker(const std::optional<PickerView> &view) override {
+            if (!view && fails && fails--) throw std::bad_alloc();
+            Pumping::showPicker(view);
+        }
+    } world;
+    ClaudeHearsPrograms with;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    world.inFront = at::claude;
+    world.all = {Choosing::chat("c", 1)};
+    Keys keys = chosen();
+    keys.left.action = "ai-choose";
+    bindings.set(keys, kAll);
+    bindings.pressed(kLeft, 100);
+    world.take();
+    world.fails = 1;
+    bindings.pressed(kRight, 101);
+    CHECK(world.take() == tapped("Esc"));
+    CHECK(bindings.showing());
+    bindings.tick(101.3);
+    CHECK(world.take() == Log{"list closed"});
+    CHECK(!bindings.showing());
+}

@@ -480,8 +480,9 @@ struct SimulatedWorld : EngineWorld {
     }
     // How many rows there are, and which is chosen, counted from 1.
     void showPicker(const std::optional<PickerView> &view) override {
-        const std::string now = view ? "list " + std::to_string(view->rows.size()) + " " + std::to_string(view->chosen + 1)
-                                     : "list closed";
+        const std::string now = view && !view->rows.empty() ? "list " + std::to_string(view->rows.size()) + " " +
+                                                                  std::to_string(view->chosen + 1)
+                                                            : "list closed";
         if (std::exchange(list, now) != now) say(now);
         EngineWorld::showPicker(view);
     }

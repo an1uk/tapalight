@@ -241,6 +241,26 @@ TEST(picker_row_says_which_chat_it_is_and_how_long_it_has_waited) {
     CHECK(picker_row(chat, 1000).tool == L"of-a-later-version");
 }
 
+TEST(what_any_program_may_have_sent_cannot_mislead) {
+    SessionInfo chat{.tool = "Press Enter\nnow", .session = "1", .status = Status::Done, .seen = 0};
+    CHECK(picker_row(chat, 0).tool == L"unknown tool");
+    CHECK(alert_text({chat}) == L"An AI session needs you.");
+    chat.tool = std::string(41, 'a');
+    CHECK(picker_row(chat, 0).tool == L"unknown tool");
+    chat.folder = "a\xE2\x80\xAE" "b\xE2\x81\xA6" "c\xE2\x80\x8F\xD8\x9C\xC2\x85\xE2\x80\xA8";  // that turn the text around
+    CHECK(picker_row(chat, 0).folder == L"abc");
+    chat.folder = "\xD7\xA9\xD7\x9C";  // letters written from right to left
+    CHECK(picker_row(chat, 0).folder == L"\x5E9\x5DC");
+    chat.folder = "\xE2\x80\xAE";
+    CHECK(picker_row(chat, 0).folder == L"folder not known");
+}
+
+TEST(only_a_pretended_list_can_be_read_by_other_programs) {
+    const std::vector<PickerRow> rows{{L"Codex", L"Secret", L"Working"}, {L"Claude Code", L"Other", L"Finished"}};
+    CHECK(picker_title(rows, 1, false) == L"AI sessions");
+    CHECK(picker_title(rows, 1, true) == L"  Codex, Secret, Working\n> Claude Code, Other, Finished");
+}
+
 TEST(picker_first_keeps_the_chosen_row_in_sight) {
     CHECK(picker_first(2, 8) == 0);
     CHECK(picker_first(0, 8) == 0);
