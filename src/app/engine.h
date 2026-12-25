@@ -75,6 +75,8 @@ public:
     void letGoOfLent();
     // Keys pressed are only to be seen: what the keypad would send for an action is held back meanwhile.
     void setWatching(bool watching);
+    // The list is open: the dial's own controls that have an action come to Tapalight, to choose from it.
+    void setPicking(bool picking);
     // Before sleep: restores the lights and keys, and touches neither until wake(). Returns when restored, or
     // after 8 s.
     void sleep();

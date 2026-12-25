@@ -15,7 +15,7 @@ constexpr const wchar_t *kClass = L"Tapalight.Keys";
 constexpr UINT kUpdate = WM_APP, kRelease = WM_APP + 1, kEnd = WM_APP + 2;
 constexpr UINT_PTR kPoll = 1;
 constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
-constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered
+constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered, or the list is open
 constexpr UINT kPatience = 1000;
 constexpr double kSameAgain = 10;  // seconds until the user is told the same thing again
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
@@ -37,10 +37,10 @@ int keyOf(WPARAM hotkey) {
 }  // namespace
 
 void Bindings::set(const Keys &keys, unsigned taken) {
-    if (keys != keys_ || taken != taken_) {
-        releaseAll();
-        memory_.problem.reset();  // it may be about what has just been changed
-    }
+    // The dial is lent another key when the list opens, and gets its own back when that closes: neither ends anything.
+    if (keys != keys_) releaseAll();
+    else if (held_ && !(taken & 1u << held_->key)) letGo();
+    if (keys != keys_ || taken != taken_) memory_.problem.reset();  // it may be about what has just been changed
     keys_ = keys;
     taken_ = taken;
     for (int key = 0; key < kKeys; key++) {
@@ -64,9 +64,10 @@ void Bindings::pressed(int key, double now, double waited) {
     if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
     memory_.problem.reset();
     memory_.notice.reset();
+    if (choosing() && usesList(key, now)) return tellWhy(memory_, now);
     const Action &action = actionOf(keys_, key);
     if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
-        releaseAll();
+        letGo();
         world_.letGoOfLent();
     }
     if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
@@ -75,9 +76,35 @@ void Bindings::pressed(int key, double now, double waited) {
                   memory_, waited});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
+    if (choosing()) {
+        world_.showPicker(memory_.picker.view(now));
+        if (actionOf(keys_, static_cast<int>(Control::TurnRight)).id == "own")
+            memory_.notice = "To move in this list, give the dial's turn an action in Tapalight's settings.";
+    }
     tellWhy(memory_, now);
 }
 
+// What a key does to the open list. False if the list is closed and the key is to do its own action.
+bool Bindings::usesList(int key, double now) {
+    if (key == static_cast<int>(Control::TurnLeft) || key == static_cast<int>(Control::TurnRight)) {
+        memory_.picker.turn(key == static_cast<int>(Control::TurnRight), now);
+        world_.showPicker(memory_.picker.view(now));
+        return true;
+    }
+    // Before anything is opened, as a Stop may come meanwhile.
+    const auto chosen = closeList();
+    const Action &action = actionOf(keys_, key);
+    if (action.id != "ai-choose" && (key != static_cast<int>(Control::Press) || action.atOnce)) return false;
+    world_.letGoOfLent();
+    goTo({world_, bindingOf(keys_, key), keys_.dictation, false, now, memory_}, *chosen);
+    return true;
+}
+
+std::optional<SessionInfo> Bindings::closeList() {
+    auto chosen = memory_.picker.close();
+    if (chosen) world_.showPicker(std::nullopt);
+    return chosen;
+}
 void Bindings::pressedMeanwhile(int key, double now) {
     if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
     const Action &action = actionOf(keys_, key);
@@ -104,13 +131,25 @@ void Bindings::tellWhy(const Memory &memory, double now) {
 
 void Bindings::tick(double now) {
     // The release first, or dictation could begin just after the key was let go.
-    if (held_ && !grabber_.held(held_->key)) releaseAll();
+    if (held_ && !grabber_.held(held_->key)) letGo();
     if (memory_.dictating.active() || memory_.dictating.owes()) memory_.dictating.tick(world_, now);
     if (!memory_.dictating.active()) held_.reset();
     tellHeld();
+    if (!choosing()) return;
+    if (memory_.picker.expired(now)) {
+        closeList();
+        return;
+    }
+    memory_.picker.refresh(world_.sessions());
+    world_.showPicker(choosing() ? std::optional(memory_.picker.view(now)) : std::nullopt);
 }
 
 void Bindings::releaseAll() {
+    closeList();
+    letGo();
+}
+
+void Bindings::letGo() {
     if (!held_) return;
     const Held held = *std::exchange(held_, std::nullopt);
     held.action->release({world_, held.binding, held.dictation, false, 0, memory_});
@@ -222,7 +261,8 @@ struct Hands::State {
         }
         working = false;
         if (!window) return;
-        if (const UINT every = bindings->busy() ? kPollEvery : bindings->owing() ? kOwedEvery : 0; every != polling) {
+        const UINT every = bindings->busy() ? kPollEvery : bindings->owing() || bindings->choosing() ? kOwedEvery : 0;
+        if (every != polling) {
             polling = every;
             if (polling) SetTimer(at, kPoll, polling, nullptr);
             else KillTimer(at, kPoll);

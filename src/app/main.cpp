@@ -358,8 +358,9 @@ int run(const Options &options, HINSTANCE instance) {
     Connections connections(options.data, !options.testData && !options.simulate);
     // With --simulate no hotkey is taken, no key sent and nothing opened.
     const auto world = [&] {
-        if (options.simulate) return simulatedWorld(engine, options.data);
-        return realWorld(engine, [told](const std::string &text) { told->say(text); });
+        const Pick pick = [](const std::optional<PickerView> &) {};
+        if (options.simulate) return simulatedWorld(engine, options.data, pick);
+        return realWorld(engine, [told](const std::string &text) { told->say(text); }, pick);
     };
     Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
     if (options.simulate) readThemeFrom([data = options.data] { return simulatedTheme(data); });

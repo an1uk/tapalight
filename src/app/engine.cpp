@@ -44,7 +44,7 @@ struct Engine::State {
     std::shared_ptr<Desk> desk;
     Keys keys;  // what the user chose for them
     int holding = -1;
-    bool watching = false;
+    bool watching = false, picking = false;
     std::pair<const Tool *, double> lentTo{};
     std::function<Keypad()> check;
     std::function<void()> changed;
@@ -102,6 +102,14 @@ struct Engine::State {
             if (front.tool && actionOf(keys, key).sent && wishes[key].now != neutralKey(key))
                 lentTo = {front.tool, seconds()};
             wishes[key].shown = watching && !wishes[key].keys.empty();
+        }
+        for (const Control control : {Control::Press, Control::TurnLeft, Control::TurnRight}) {
+            const int key = static_cast<int>(control);
+            KeyWish &wish = wishes[key];
+            if (!picking || wish.keys.empty()) continue;
+            if (std::ranges::find(wish.keys, neutralKey(key)) == wish.keys.end()) wish.keys.push_back(neutralKey(key));
+            wish.now = neutralKey(key);
+            wish.realOnly = false;
         }
         // What Tapalight is sending meanwhile would end with the key it is held by.
         if (holding >= 0 && !wishes[holding].realOnly && !wishes[holding].keys.empty())
@@ -333,6 +341,10 @@ void Engine::letGoOfLent() {
 
 void Engine::setWatching(bool watching) {
     state_->post([state = state_.get(), watching] { state->watching = watching; });
+}
+
+void Engine::setPicking(bool picking) {
+    state_->post([state = state_.get(), picking] { state->picking = picking; });
 }
 
 void Engine::setConfig(const Config &config) {

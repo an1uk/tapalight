@@ -53,7 +53,7 @@ TEST(Action_ids_are_unique_and_every_action_is_whole) {
         CHECK(action->press);
     }
     for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-mode", "ai-open",
-                           "ai-new",
+                           "ai-new", "ai-choose",
                            "lights-pause", "lights-clear", "shortcut", "copy",
                            "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
                            "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
@@ -525,6 +525,18 @@ TEST(Going_to_a_chosen_session_says_only_what_is_true_of_it) {
     r.world.open.clear();
     goTo(r.call(false, 0), finished);
     CHECK(noticeOf(r) == "No window was found for that AI chat.");
+}
+
+TEST(Choosing_a_session_opens_the_list_and_nothing_else) {
+    Rig r;
+    CHECK(r.pressed("ai-choose").empty());
+    CHECK(noticeOf(r) == "Tapalight has heard of no AI chat that is running, waiting for you or just finished.");
+    CHECK(!r.memory.picker.isOpen());
+    r.world.all = {hosted("local_1", Status::Attention)};
+    CHECK(r.pressed("ai-choose").empty());  // whoever runs the action shows it
+    CHECK(noticeOf(r) == "");
+    CHECK(r.memory.picker.isOpen());
+    CHECK(findAction("ai-choose", Kind::Key).common == 0);
 }
 
 TEST(An_unsafe_session_id_never_reaches_a_link) {

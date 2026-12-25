@@ -838,6 +838,53 @@ TEST(engine_has_every_key_that_is_only_to_be_seen_come_to_Tapalight) {
     CHECK(taken(*r.e, 0));
 }
 
+TEST(engine_has_the_dial_come_to_Tapalight_while_the_list_is_open) {
+    const int press = static_cast<int>(Control::Press), left = static_cast<int>(Control::TurnLeft),
+              right = static_cast<int>(Control::TurnRight);
+    const unsigned dial = 1u << press | 1u << left | 1u << right;
+    // Its own function, that of another key, and the key that the app in front dictates with.
+    for (const std::string action : {"media-mute", "media-play", "ai-dictate"}) {
+        Room r("claude");
+        const auto sent = [&](int key) {
+            const std::lock_guard lock(r.pad->mutex);
+            return r.pad->port.keys[key];
+        };
+        Config config;
+        config.keys.left.action = "copy";
+        config.keys.press.action = action;
+        config.keys.turn.action = action == "media-mute" ? "volume" : "tabs";
+        const unsigned usual = action == "ai-dictate" ? 1u << press : 0;
+        r.e->setConfig(config);
+        REQUIRE(taken(*r.e, usual));
+        const Record before[] = {sent(press), sent(left), sent(right)};
+        r.e->setPicking(true);
+        CHECK(taken(*r.e, dial));  // and Copy is still the keypad's to send
+        for (const int key : {press, left, right}) CHECK(sends(sent(key), neutralKey(key)));
+        r.e->setPicking(false);
+        CHECK(taken(*r.e, usual));
+        CHECK(sent(press) == before[0]);
+        CHECK(sent(left) == before[1]);
+        CHECK(sent(right) == before[2]);
+        r.e->setPicking(true);
+        REQUIRE(taken(*r.e, dial));
+        CHECK(r.e->stop());
+        CHECK(r.pad->port.keys == r.own);
+    }
+}
+
+TEST(engine_leaves_a_dial_that_keeps_its_own_function_alone_while_the_list_is_open) {
+    Room r;
+    Config config;
+    config.keys.left.action = "ai-choose";
+    r.e->setConfig(config);
+    REQUIRE(taken(*r.e, 1u << static_cast<int>(Control::Left)));
+    r.e->setPicking(true);
+    Sleep(200);
+    CHECK(r.e->snapshot().keysTaken == 1u << static_cast<int>(Control::Left));
+    for (const Control key : {Control::Press, Control::TurnLeft, Control::TurnRight})
+        CHECK(r.pad->port.keys[static_cast<int>(key)] == r.own[static_cast<int>(key)]);
+}
+
 TEST(engine_lends_nothing_for_an_app_in_front_while_it_sleeps) {
     Room r;
     r.e->sleep();

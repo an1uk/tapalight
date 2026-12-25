@@ -141,6 +141,10 @@ void attention(const Call &call) {
                                  : "No AI chat is waiting for you, and the app or terminal to go to is already in front.";
 }
 
+void choose(const Call &call) {
+    if (!call.memory.picker.open(call.world.sessions(), call.now)) call.memory.notice = kNoChat;
+}
+
 // Where Enter and Esc may go. In an editor they may land in the text too: that is all there is to go by.
 bool answers(const Front &front) { return front || front.editor; }
 
@@ -241,6 +245,8 @@ constexpr Action kActions[] = {
      .press = attention, .caption = L"Go to session", .common = 4},
     {.id = "ai-mode", .name = L"Switch mode", .group = kGroup, .kind = Kind::Key, .press = mode, .caption = L"Mode",
      .common = 5},
+    {.id = "ai-choose", .name = L"Choose an AI session", .group = kGroup, .kind = Kind::Key, .press = choose,
+     .caption = L"Choose chat"},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
