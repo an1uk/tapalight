@@ -177,8 +177,9 @@ how long, has finished or is working. Those that need you come first, the newest
   to the chat that asked last.
 - **Stop** closes the list and stops, also if it is on the dial's press. Any other key whose action Tapalight does closes
   the list and does its action.
-- After 4 seconds without a turn the list goes by itself, and nothing is opened. A press of the dial within the next second
-  does nothing and says so, unless it is Stop, as it was probably meant for the list.
+- After 4 seconds without a turn the list goes by itself, and nothing is opened. The dial does nothing for a second after
+  that, or after its last turn in that time, and Tapalight says so, as you probably meant the list. If its press is Stop
+  it still acts, and if it is **Choose an AI session** it opens the list again.
 - The list never takes the keyboard: what you type goes on to the program in front.
 - The dial's turn needs an action of any kind, as Tapalight otherwise leaves it alone. While the list is open it moves
   the choice; afterwards it does its own action again.

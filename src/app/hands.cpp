@@ -68,10 +68,14 @@ void Bindings::pressed(int key, double now, double waited) {
     if (choosing() && usesList(key, now)) return tellWhy(memory_, now);
     const Action &action = actionOf(keys_, key);
     if (lapsed_ && action.id != "ai-choose") {
-        const bool meant = key == static_cast<int>(Control::Press) && !action.atOnce && now - *lapsed_ < kLinger;
-        hide();
+        const bool turn = key == static_cast<int>(Control::TurnLeft) || key == static_cast<int>(Control::TurnRight);
+        const bool still = now - *lapsed_ < kLinger;
+        const bool meant = (turn || key == static_cast<int>(Control::Press)) && !action.atOnce && still;
+        if (!turn || !still) hide();
+        else if (meant) lapsed_ = now;  // a press is likely to follow
         if (meant) {  // for the list: its own action may approve something
-            memory_.notice = "The list had just closed, so that press did nothing.";
+            memory_.notice = turn ? "The list had just closed, so that turn did nothing."
+                                  : "The list had just closed, so that press did nothing.";
             return tellWhy(memory_, now);
         }
     }

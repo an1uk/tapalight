@@ -901,11 +901,16 @@ def picker_tests(app, started):
           "and is dark, with words that can be read, though no other window was opened")
     check(any(MARKED in row for row in lines[:picture.height // 3]), "and the chosen row stands out")
     # The picture may have taken longer than the list stays: then it is opened again.
+    moved = lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]
     press(process, turn_right)
-    if not within(1, lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]):
+    if not within(1, moved):
         press(process, LEFT)
-        press(process, turn_right)
-    check(within(2, lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]), "a turn moves the choice")
+        check(within(2, lambda: all(app.sends(key) == layer(0, 0x6E + key) for key in dial)), "and again")
+        for _ in range(4):  # Tapalight hears of the dial only a moment after the keypad does
+            press(process, turn_right)
+            if within(0.5, moved):
+                break
+    check(moved(), "a turn moves the choice")
     press(process, press_dial)
     check(within(2, lambda: not shown()), "the dial's press closes the list")
     check(app.done()[-2:] == ["list closed", "link claude://code/continue?session=local_e2e-1"], "and opens that chat")

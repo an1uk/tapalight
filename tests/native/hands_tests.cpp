@@ -1025,3 +1025,21 @@ TEST(A_list_that_could_not_be_taken_away_is_tried_again_and_Stop_acts) {
     CHECK(world.take() == Log{"list closed"});
     CHECK(!bindings.showing());
 }
+
+TEST(A_turn_of_the_dial_just_after_the_list_went_is_still_meant_for_it) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    for (const double now : {104.4, 105.2}) {  // the second is more than a second after the list went
+        d.bindings.pressed(kTurnRight, now);
+        for (const std::string &done : d.world.take())
+            CHECK(done == "tell The list had just closed, so that turn did nothing.");
+        CHECK(d.world.dialLent);
+    }
+    d.bindings.tick(105.5);
+    CHECK(d.world.dialLent);
+    d.bindings.pressed(kPress, 106.1);
+    CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+    CHECK(!d.world.dialLent);
+}
