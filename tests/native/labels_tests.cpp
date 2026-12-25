@@ -217,3 +217,34 @@ TEST(Why_the_keypad_cannot_send_a_shortcut_itself) {
                              L"Shift, Alt and Win.");
     CHECK(why("Ctrl+F13") == L"The keypad has to send this one itself, and it cannot send that key.");
 }
+
+TEST(picker_row_says_which_chat_it_is_and_how_long_it_has_waited) {
+    SessionInfo chat{.tool = "claude", .session = "1", .status = Status::Attention, .seen = 0, .since = 1000,
+                     .asked = 1000, .folder = "Tapalight"};
+    const auto state = [&](double now) { return picker_row(chat, now).state; };
+    CHECK(picker_row(chat, 1000).tool == findTool("claude")->name);
+    CHECK(picker_row(chat, 1000).folder == L"Tapalight");
+    CHECK(state(990) == L"Needs you, under 1 min");
+    CHECK(state(1059) == L"Needs you, under 1 min");
+    CHECK(state(1060) == L"Needs you, 1 min");
+    CHECK(state(1190) == L"Needs you, 3 min");
+    CHECK(state(1000 + 7199) == L"Needs you, 1 h");
+    CHECK(state(1000 + 7200) == L"Needs you, 2 h");
+    for (const auto &[status, words] : {std::pair{Status::Done, L"Finished"}, {Status::Failed, L"Failed"},
+                                        {Status::Running, L"Working"}}) {
+        chat.status = status;
+        CHECK(state(1190) == words);
+    }
+    chat.folder.clear();
+    CHECK(picker_row(chat, 1000).folder == L"folder not known");
+    chat.tool = "of-a-later-version";
+    CHECK(picker_row(chat, 1000).tool == L"of-a-later-version");
+}
+
+TEST(picker_first_keeps_the_chosen_row_in_sight) {
+    CHECK(picker_first(2, 8) == 0);
+    CHECK(picker_first(0, 8) == 0);
+    CHECK(picker_first(7, 8) == 0);
+    CHECK(picker_first(9, 8) == 2);
+    CHECK(picker_first(11, 8) == 4);
+}

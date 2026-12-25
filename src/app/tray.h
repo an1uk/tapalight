@@ -29,6 +29,7 @@ public:
     // With later it may wait its turn behind another message; otherwise it is shown now or never.
     void say(const std::wstring &text, bool later = false);
     HWND dialog() const { return window_.handle(); }
+    const Looks &looks() const { return model_.config.looks; }
     // Takes away the window and the icon, for good.
     void close();
 

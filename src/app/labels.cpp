@@ -149,6 +149,21 @@ std::wstring cap_name(std::wstring_view control, const Action &action, const Bin
     return name;
 }
 
+PickerRow picker_row(const SessionInfo &session, double now) {
+    const Tool *tool = findTool(session.tool);
+    std::wstring state = status_text(session.status, false);
+    if (session.status == Status::Attention) {
+        const auto minutes = static_cast<long long>(std::max(0.0, now - session.since) / 60);
+        state += minutes < 1    ? L", under 1 min"
+                 : minutes < 60 ? L", " + std::to_wstring(minutes) + L" min"
+                                : L", " + std::to_wstring(minutes / 60) + L" h";
+    }
+    return {tool ? tool->name : shown_text(session.tool),
+            session.folder.empty() ? L"folder not known" : shown_text(session.folder), std::move(state)};
+}
+
+size_t picker_first(size_t chosen, size_t shown) { return chosen < shown ? 0 : chosen + 1 - shown; }
+
 std::wstring pressed_text(int key) {
     constexpr const wchar_t *kNames[] = {L"right key",     L"middle key",        L"left key",
                                          L"dial, pressed", L"dial, turned left", L"dial, turned right"};

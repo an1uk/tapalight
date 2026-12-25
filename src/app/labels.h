@@ -42,6 +42,14 @@ std::wstring chosen_text(const Action &action, const Binding &binding);
 std::wstring cap_text(const Action &action, const Binding &binding);
 // What a screen reader calls that keycap: the control, then all of what it does.
 std::wstring cap_name(std::wstring_view control, const Action &action, const Binding &binding);
+// A chat in the list to choose from: whose it is, where it works, and how it is or for how long it has waited.
+struct PickerRow {
+    std::wstring tool, folder, state;
+    bool operator==(const PickerRow &) const = default;
+};
+PickerRow picker_row(const SessionInfo &session, double now);
+// The row at the top, where the list shows that many at once.
+size_t picker_first(size_t chosen, size_t shown);
 // Which control was pressed, 0 to 5 in the keypad's own order.
 std::wstring pressed_text(int key);
 // Why a typed or recorded shortcut cannot be used; empty if it can.
