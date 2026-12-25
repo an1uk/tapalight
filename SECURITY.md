@@ -25,9 +25,13 @@ Only the latest release is supported.
 - All GitHub Actions are pinned to exact commits, the compiler download is pinned by checksum, and the fuzzing
   image is pinned by digest.
 - The code is scanned by CodeQL, and supply-chain practices are checked by OpenSSF Scorecard.
-- What Tapalight reads from outside itself (JSON settings files, what an AI tool hands the hook, the hook's messages,
-  the keypad's replies) is fuzzed with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer. One
-  thing is not: Codex's `config.toml`, which Tapalight only reads, is read by two small readers of its own.
+- These readers of what comes from outside Tapalight are fuzzed with ClusterFuzzLite under AddressSanitizer and
+  UndefinedBehaviorSanitizer: the JSON reader that reads every JSON settings file before anything in it is used or
+  changed, the hook's reader of what an AI tool hands it, the app's reader of the hook's messages, the reader of
+  the keypad's replies, and the two readers of Codex's `config.toml`. The making of the packet that writes a key is
+  fuzzed with them. Nothing else is: not the search of a tool's settings file for the hook's name before the tool
+  is disconnected, not what Tapalight makes of a settings file once it has been read as JSON, of a shortcut you
+  typed or of the events over time, nor what it takes from Windows and from its own pipe.
 
 ## What Tapalight does with your keyboard and keypad
 

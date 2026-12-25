@@ -6,9 +6,10 @@ keys work, the known limits and what nobody has seen yet.
 ## Status: early (0.7)
 
 0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
-before. This was tried with the tests' pretend opening only. When it starts and finds keys of the keypad still set for
-it from an earlier run, it says so once, in a short Windows message. Only the finding has been tried, with a pretend
-keypad: the message has not been seen.
+before. When it starts and finds keys of the keypad still set for it from an earlier run, it says so once, in a short
+Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own, which GitHub has not built or
+run yet. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
+message has not been seen.
 
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
 Tapalight more than half a second late. The hook says nothing for input that bears Cursor's mark. Git Bash's window and
@@ -421,6 +422,11 @@ The lights and the program, not tried with 0.2 either:
   Cursor is still shown as Claude.
 - New in 0.7.1: the fuzzing of what an AI tool hands the hook was tried on Windows with a small random driver only.
   GitHub's fuzzer has not built or run it yet.
+- New in 0.7.2: the fuzz target for Codex's `config.toml` readers was written on Windows, where the compiler used for
+  Tapalight refuses `-fsanitize=fuzzer`, so no fuzzer has run it. Its rules were tried there by the unit tests, on a few
+  inputs and on readers made wrong on purpose, and by a small random driver over almost 6 million inputs, some 300,000
+  of them under AddressSanitizer and UndefinedBehaviorSanitizer. GitHub's fuzzer has not built or run it yet. There it
+  runs with a stand-in for Windows' reading of UTF-8.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking
@@ -433,13 +439,13 @@ of a long list. It is not shipped. One group of the tests with the pretend keypa
 ### Checks on GitHub
 
 Every change is built and tested there: the unit tests, the real app with a pretend keypad, a CodeQL security scan,
-fuzzing of most of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer
-there and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
+fuzzing of the readers that SECURITY.md names, and an OpenSSF Scorecard. A tag `v*` builds the installer there and
+drafts a release with its checksum and signed build provenance. [SECURITY.md](../SECURITY.md) has the details.
 
 ### Adding an AI tool
 
-Everything about a tool is in its own files in `src/tools`; nothing in `src/app`, `src/actions` or `src/core` names
-one, but for the part that reads the settings of 0.3.0. To add a tool that takes hooks in a JSON settings file:
+Everything about a tool is in its own files in `src/tools`, but for its fuzz target, if it has one; nothing in
+`src/app`, `src/actions` or `src/core` names one, but for the part that reads the settings of 0.3.0. To add a tool that takes hooks in a JSON settings file:
 
 1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program, and the marks of
    any other program that runs its hooks. The second says where its settings file is, which events to ask for and what a
@@ -450,3 +456,6 @@ one, but for the part that reads the settings of 0.3.0. To add a tool that takes
 The window, the actions and the dictation settings then offer it, and leave out what the tool does not have. Tools whose
 apps are the same program share one dictation shortcut for it. A tool with another kind of settings file also gives its
 own functions to connect, disconnect and look (see `tool.h`).
+
+A tool that reads a file of its own that is not JSON gives those readers rules and a fuzz target of their own, as
+`src/tools/codex_rules.h` and `fuzz/fuzz_codex.cpp` are, and a line in `.clusterfuzzlite/build.sh`.

@@ -1,7 +1,8 @@
 // libFuzzer target for what Tapalight reads from outside itself: JSON, what an AI tool hands the hook, the hook's
 // messages and the keypad's replies. Besides crashes it looks for JSON that is read but cannot be read again once
 // written, for a hook message that is not one plain object, and for a key packet that is anything but a write of
-// one key. A tool's own settings that are not JSON are read by that tool's file and are not fuzzed here.
+// one key. A tool's own settings that are not JSON are read by that tool's own files, and fuzzed by a target
+// of that tool's own beside this one.
 #include <algorithm>
 #include <cctype>
 #include <cstddef>

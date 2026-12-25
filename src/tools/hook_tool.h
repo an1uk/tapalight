@@ -1,5 +1,6 @@
 // What the hook program needs to know about a tool. Data only: the hook includes this, so it must not
-// pull in tool.h or any settings code. The fuzz target, which is built on Linux, includes it too.
+// pull in tool.h or any settings code. The shared fuzz target (fuzz/fuzz_parsers.cpp), which is built on Linux,
+// includes it too.
 #pragma once
 #include <span>
 #include <string_view>
