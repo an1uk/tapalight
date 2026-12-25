@@ -1,7 +1,10 @@
-// libFuzzer target for what Tapalight reads from outside itself: JSON, the hook's messages and the keypad's
-// replies. Besides crashes it looks for JSON that is read but cannot be read again once written, and for a
-// key packet that is anything but a write of one key.
+// libFuzzer target for what Tapalight reads from outside itself: JSON, what an AI tool hands the hook, the hook's
+// messages and the keypad's replies. Besides crashes it looks for JSON that is read but cannot be read again once
+// written, for a hook message that is not one plain object, and for a key packet that is anything but a write of
+// one key. A tool's own settings that are not JSON are read by that tool's own files, and fuzzed by a target
+// of that tool's own beside this one.
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -12,6 +15,8 @@
 #include "core/json.h"
 #include "core/packets.h"
 #include "core/status.h"
+#include "hook/message.h"
+#include "tools/list.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const std::string_view text(reinterpret_cast<const char *>(data), size);
@@ -22,6 +27,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!again || tl::writeJson(*again, "\n") != written) std::abort();
     }
     tl::parseEvent(text);
+
+    // What an AI tool hands the hook. Whatever it is, the hook says nothing, or one object of plain names and
+    // values that the app can read. An empty task of two bytes becomes "unknown", hence four times the size.
+    for (const tl::HookTool &tool : tl::kHookTools) {
+        const std::string said = tl::hook::message(text, tool);
+        if (said.empty()) continue;
+        if (said.size() > 4 * size + 64) std::abort();
+        for (const char c : said)
+            if (!isalnum(static_cast<unsigned char>(c)) &&
+                std::string_view("_.:-\"{}[],").find(c) == std::string_view::npos)
+                std::abort();
+        auto object = tl::parseJson(said);
+        if (!object || object->kind != tl::Json::Kind::Object) std::abort();
+        const auto event = tl::parseEvent(said);
+        if (event.has_value() != (object->find("hook_event_name") && object->find("session_id"))) std::abort();
+        if (event && event->tool != tool.id) std::abort();
+    }
 
     tl::Packet reply{};
     std::copy_n(data, std::min(size, reply.size()), reply.begin());

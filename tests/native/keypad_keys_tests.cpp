@@ -802,3 +802,84 @@ TEST(a_replug_is_seen_by_the_key_that_was_lent) {
     l.give(kRightCtrl);
     CHECK(l.keys.replaced().empty());
 }
+
+TEST(a_neutral_key_left_by_an_earlier_run_is_found) {
+    for (const bool stillWanted : {false, true}) {
+        TempDir dir;
+        KeyPort port;
+        KeypadKeys(dir.path).apply(port, take({kLeft}));  // which ends without giving it back
+        KeypadKeys next(dir.path);
+        CHECK(!next.foundLeft());  // nothing is known before the keypad is looked at
+        next.apply(port, stillWanted ? take({kLeft}) : KeyWishes{});
+        CHECK(next.foundLeft());
+        next.apply(port, {});
+        CHECK(next.foundLeft());  // for as long as this runs
+        CHECK(port.keys == kOwn);
+    }
+}
+
+TEST(what_this_run_lent_itself_is_never_found_left) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys keys(dir.path);
+    keys.apply(port, take({kLeft, kMiddle}));
+    keys.forgetLent();  // as after a keypad that seemed gone and was not
+    keys.apply(port, take({kLeft}));
+    keys.apply(port, {});
+    CHECK(!keys.foundLeft());
+}
+
+TEST(keys_that_the_keypad_has_forgotten_are_not_found_left) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys(dir.path).apply(port, take({kLeft}));
+    port.keys = kOwn;  // unplugged since, or without power
+    KeypadKeys next(dir.path);
+    REQUIRE(next.owed());
+    next.apply(port, take({kLeft}));
+    CHECK(!next.foundLeft());
+}
+
+TEST(a_shortcut_left_by_an_earlier_run_is_not_found_left) {
+    Lender l;
+    l.give(kRightCtrl);
+    KeypadKeys next(l.dir.path);
+    next.apply(l.port, {});
+    CHECK(!next.foundLeft());  // it did something meanwhile
+    CHECK(l.port.keys == kOwn);
+}
+
+TEST(a_neutral_key_of_the_users_own_is_not_found_left) {
+    TempDir dir;
+    KeyPort port;
+    port.keys[kLeft] = neutral(kLeft, kOwn[kLeft]);
+    const auto own = port.keys;
+    KeypadKeys(dir.path).apply(port, take({kLeft, kMiddle}));
+    port.keys = own;  // replugged
+    KeypadKeys next(dir.path);
+    next.apply(port, take({kLeft, kMiddle}));
+    CHECK(!next.foundLeft());
+}
+
+TEST(a_look_that_could_not_be_finished_is_not_the_first) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys(dir.path).apply(port, take({kLeft}));
+    KeypadKeys next(dir.path);
+    port.unstable = kPress;
+    CHECK_THROWS(next.apply(port, take({kLeft})), PortError);
+    CHECK(!next.foundLeft());
+    port.unstable = -1;
+    next.apply(port, take({kLeft}));
+    CHECK(next.foundLeft());
+}
+
+TEST(a_key_of_ours_in_a_record_that_someone_changed_is_not_found_left) {
+    TempDir dir;
+    KeyPort port;
+    KeypadKeys(dir.path).apply(port, take({kLeft}));
+    port.keys[kLeft][0x18] = 0x01;  // a configurator changed its second layer
+    KeypadKeys next(dir.path);
+    next.apply(port, take({kLeft}));
+    CHECK(!next.foundLeft());  // Tapalight writes nothing there, so it could not say it had put it right
+}

@@ -17,6 +17,7 @@ constexpr double kWaitForApp = 2;     // seconds for the app to come to the fron
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
 constexpr double kStopOwed = 60;      // seconds; the tap would start an app that has stopped by itself since
+constexpr double kTooLate = 0.5;      // seconds after which Accept no longer acts: what it approves may have changed
 
 // Whether that is where it is to be. Tools may share an app, which is then said to be the first one's.
 bool isAt(const Front &front, const Front &wanted) {
@@ -120,6 +121,10 @@ Sent sentToDictate(const Dictation &dictation, const Scene &scene) {
 
 constexpr const char *kNoChat = "Tapalight has heard of no AI chat that is running, waiting for you or just finished.";
 constexpr const char *kNoWindow = "No window was found for that AI chat.";
+constexpr const char *kAcceptHeld = "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of "
+                                    "it and press Accept again.";
+constexpr const char *kAcceptLate = "That press of Accept reached Tapalight more than half a second late, so it "
+                                    "pressed nothing. Press it again if you still mean it.";
 
 void attention(const Call &call) {
     const auto session = mostPressing(call.world.sessions());
@@ -146,8 +151,12 @@ void stop(const Call &call) {
 // One Enter for each press, and from Tapalight: a key that the keypad sends repeats while it is held, and would
 // approve one thing after another.
 void accept(const Call &call) {
-    if (answers(call.world.front())) tap(call.world, {{VK_RETURN}});
-    else call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
+    if (!answers(call.world.front()))
+        call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
+    else if (call.waited > kTooLate) call.memory.notice = kAcceptLate;
+    // With Ctrl, Shift, Alt or the Windows key Enter is another key: a new line, or another answer.
+    else if (call.world.modifierHeld()) call.memory.notice = kAcceptHeld;
+    else tap(call.world, {{VK_RETURN}});
 }
 
 // Both do nothing for a tool that this version does not know, or that has no app.
@@ -226,7 +235,7 @@ constexpr Action kActions[] = {
      .warning = L"Accept presses Enter in AI apps, terminals, VS Code and Cursor. Read what it approves.",
      .caption = L"Accept", .common = 1},
     {.id = "ai-stop", .name = L"Stop or reject (Esc)", .group = kGroup, .kind = Kind::Key, .press = stop,
-     .caption = L"Stop", .common = 2},
+     .caption = L"Stop", .common = 2, .atOnce = true},
     {.id = "ai-dictate", .name = L"Dictate (hold to talk)", .group = kGroup, .kind = Kind::Key,
      .detail = Detail::Dictation, .press = startDictating, .release = stopDictating, .sent = sentToDictate,
      .caption = L"Dictate", .common = 3},

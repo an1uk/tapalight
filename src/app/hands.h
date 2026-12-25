@@ -31,7 +31,10 @@ public:
     // Takes the keys of the controls that are both in taken (bits) and have an action. If anything is
     // different from before, it lets go of what is held first. Tries again for a key it could not have.
     void set(const Keys &keys, unsigned taken);
-    void pressed(int key, double now);
+    void pressed(int key, double now, double waited = 0);  // waited: how long the press lay unseen
+    // A press that comes while pressed() is still doing another action. Done at once if its action may be,
+    // apart from what the other action holds and has to say. Any other press is ignored.
+    void pressedMeanwhile(int key, double now);
     void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
     void releaseAll();
     bool busy() const { return held_ || memory_.dictating.active(); }
@@ -60,7 +63,7 @@ private:
     std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
     void tellHeld();
-    void tellWhy(double now);
+    void tellWhy(const Memory &memory, double now);
 };
 
 // The thread that owns the hotkeys and does the actions: opening something may take a while. Its window, of

@@ -21,8 +21,9 @@ struct Rig {
     Binding binding;
     Dictation dictation;
     Memory memory;
+    double waited = 0;  // how long the press is said to have waited
 
-    Call call(bool right, double now) { return {world, binding, dictation, right, now, memory}; }
+    Call call(bool right, double now) { return {world, binding, dictation, right, now, memory, waited}; }
     void press(const char *id, double now = 0) { findAction(id, Kind::Key).press(call(false, now)); }
     void release(const char *id, double now = 0) { findAction(id, Kind::Key).release(call(false, now)); }
     Log pressed(const char *id, const char *tool = nullptr) {
@@ -167,6 +168,21 @@ TEST(Only_dictation_has_something_to_let_go) {
     for (const Action *action : allActions()) CHECK((action->release != nullptr) == (action->id == "ai-dictate"));
 }
 
+TEST(Only_Stop_may_be_done_while_another_action_is_under_way) {
+    for (const Action *action : allActions()) {
+        CHECK(action->atOnce == (action->id == "ai-stop"));
+        if (!action->atOnce) continue;
+        CHECK(!action->release && !action->keys && !action->sent);
+        for (const Place &place : {at::none, at::claude, at::codex, at::terminal, at::editor}) {
+            Rig r;
+            r.world.inFront = place;
+            action->press(r.call(false, 0));
+            for (const std::string &line : r.world.take()) CHECK(line.starts_with("down ") || line.starts_with("up "));
+            CHECK(!r.memory.problem && !r.memory.session && !r.memory.dictating.active());
+        }
+    }
+}
+
 TEST(Own_and_none_do_nothing) {
     Rig r;
     for (const char *id : {"own", "none"}) {
@@ -285,6 +301,42 @@ TEST(Accept_sends_one_Enter_to_an_AI_app_a_terminal_or_an_editor_only) {
         CHECK(r.pressed("ai-accept") == tapped("Enter"));
         CHECK(noticeOf(r) == "");
     }
+}
+
+TEST(Accept_presses_nothing_while_a_modifier_is_held) {
+    Rig r;
+    r.world.inFront = at::claude;
+    r.world.modifier = true;  // with Shift it would be a new line, with Ctrl or Alt another answer
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == "Accept does nothing while Ctrl, Shift, Alt or the Windows key is held. Let go of it and "
+                         "press Accept again.");
+    r.world.modifier = false;
+    CHECK(r.pressed("ai-accept") == tapped("Enter"));
+    CHECK(noticeOf(r) == "");
+    r.world.inFront = at::none;  // where it works is said first
+    r.world.modifier = true;
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.");
+}
+
+TEST(Accept_presses_nothing_for_a_press_that_waited) {
+    Rig r;
+    r.world.inFront = at::claude;
+    const std::string late = "That press of Accept reached Tapalight more than half a second late, so it pressed "
+                             "nothing. Press it again if you still mean it.";
+    r.waited = 0.6;  // what it would approve may not be what was there at the press
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == late);
+    r.world.modifier = true;  // that is said first: letting go of a key would not make the press any newer
+    CHECK(r.pressed("ai-accept").empty());
+    CHECK(noticeOf(r) == late);
+    r.world.modifier = false;
+    r.waited = 0.5;
+    CHECK(r.pressed("ai-accept") == tapped("Enter"));
+    CHECK(noticeOf(r) == "");
+    r.waited = 60;  // Stop is better late than never
+    CHECK(r.pressed("ai-stop") == tapped("Esc"));
+    CHECK(noticeOf(r) == "");
 }
 
 TEST(An_editor_is_neither_dictated_to_nor_given_another_mode) {

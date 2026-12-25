@@ -5,6 +5,16 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.7)
 
+0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
+before. When it starts and finds keys of the keypad still set for it from an earlier run, it says so once, in a short
+Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own, which GitHub has not built or
+run yet. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
+message has not been seen.
+
+0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
+Tapalight more than half a second late. The hook says nothing for input that bears Cursor's mark. Git Bash's window and
+ConEmu count as terminals. None of it has been tried on a real keypad or with a real AI app.
+
 0.7 says when Codex is still waiting for you to trust Tapalight's hooks, and where in Codex to do that. It has been
 tried with a pretend keypad and made-up Codex files only.
 
@@ -123,7 +133,10 @@ While every control is still its own, the page opens with the first of them draw
 layout** set up to 0.5.
 
 - **Accept or send** presses Enter once for each press, and only while an AI app, a terminal, VS Code or Cursor is in
-  front. It approves what is asked there, so read it first. Holding the key does not repeat it.
+  front. It approves what is asked there, so read it first. Holding the key does not repeat it. While you hold Ctrl,
+  Shift, Alt or the Windows key it presses nothing and says so: with one of them Enter is another key. It also
+  presses nothing, and says so, if the press reached Tapalight more than half a second late, as it can while Tapalight
+  opens something or the PC is very busy.
 - **Stop or reject** presses Esc, in the same places only.
 - **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
   that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
@@ -153,6 +166,9 @@ always and is not shown.
 
 While Tapalight runs, it lends the keypad other keys. **Nothing is saved to the keypad.** Your own keys are put back
 when you quit, sign out or put the PC to sleep, and unplugging the keypad should too (seen for the left key).
+If Tapalight ends without doing that, as when it crashes or is ended from outside, the keypad may be left with the lent
+keys until it is unplugged or Tapalight runs again, and a key that sends F19 to F24 does nothing by itself meanwhile.
+When Tapalight next starts and finds such a key, it asks Windows to say so once, as soon as the keys are right again.
 
 | Sent by | Actions |
 |---|---|
@@ -196,7 +212,8 @@ AI tool there, and its shortcuts and notes are shown. **OK** stores what you cha
 none of it. Do not give Codex's system-wide dictation the same key as Claude's. If no AI app or terminal is in
 front, Tapalight first goes to the one chosen there: the session that needs you, the app used last, Claude or
 Codex. What Tapalight itself holds down or has started ends after 5 minutes at most. Pressing another key whose action
-Tapalight does ends any dictation.
+Tapalight does ends any dictation. One case differs: a Stop that Windows hands to Tapalight while it is still opening
+the app to dictate to presses Esc, and the dictation begins all the same.
 
 If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
 come back to Codex within a minute. After that, look whether it is still listening.
@@ -243,7 +260,9 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
   names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
-  which the link to that session needs.
+  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
+  its documentation, which now calls the app Grok Build, what it hands a hook has `cursor_version` in it, and the hook
+  then passes on nothing.
 
 ## Size
 
@@ -281,8 +300,12 @@ measured on a copy using the pretend keypad.
   content from before it.
 - Windows ignores keys that Tapalight sends to a program that runs as administrator, so those actions do nothing
   there, and no message says so.
-- If Tapalight crashes while the keypad has a lent key, start it again or replug the keypad. A version before 0.3.2
-  does not know a lent shortcut as its own, so before going back to one, quit Tapalight or replug the keypad.
+- If Tapalight crashes or is ended from outside while the keypad has a lent key, the keypad's keys may do nothing until
+  you start Tapalight again or replug the keypad. When it starts and finds them so, a short Windows message says so
+  once, if Windows shows it. Nothing is said if only a shortcut or media key was left, if the keypad had its own keys
+  back by then, if `--quit` or the installer gave the keys back first, or for as long as Tapalight has something else to
+  report about what the keypad's keys are set to. A version before 0.3.2 does not know a lent shortcut as its own, so
+  before going back to one, quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
 - Dark windows need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray menu is
   Windows' own dim grey (a contrast of 2.7 to 1; the settings window says the same in full), and the small black arrow
@@ -295,10 +318,22 @@ measured on a copy using the pretend keypad.
 - Accept, Stop and Switch mode go by which program is in front, not by what it is showing. Accept presses Enter in
   an AI app or a terminal whatever is asked there, and in VS Code and Cursor wherever the focus is: in a file it
   starts a new line. Dictation and Switch mode do not work in those two.
+- A terminal is known by the program its window belongs to, and by nothing it shows: Windows Terminal, the Windows
+  console, WezTerm, Alacritty, mintty (Git Bash, MSYS2, Cygwin) and ConEmu (Cmder), and any window that PowerShell or
+  the Command Prompt makes itself. One that shows another computer, over SSH say, counts all the same. In any other
+  terminal, Accept and Stop only say where they do work. When Go to the session goes to a terminal, it brings the one
+  used last to the front (or one kept always on top), whichever the chat is in: look before you press Accept. While a
+  terminal is in front the Dictate key is a held Space unless you set another, whatever runs there.
+- A key pressed while Tapalight is still opening something is done when that is finished, or is lost. Accept then
+  presses nothing if more than half a second has passed. Stop is treated differently. If Windows hands Tapalight the
+  press during the opening, Stop acts at once, as at any other time. If Windows keeps the press until the opening is
+  finished, Stop acts then, late, on whatever is in front by that time, which may be the window that has just opened.
 - Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
   a chat that is not waiting can only say so.
 - Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
   terminal.
+- Another program that runs the hooks in Claude's `settings.json`, as Devin does by its documentation, is shown as
+  Claude.
 
 ## What is unverified
 
@@ -319,6 +354,24 @@ pressed. What Claude made of them was not noted.
 Tried on 2026-12-24 with 0.6.2 on that keypad, and reported to work: the message that says why a key did nothing, the
 dial's longer scroll, and Accept and Stop in an AI chat in VS Code or Cursor. Which of the two editors, and which chat
 in it, was not noted; other AI chats in them may treat Enter and Esc differently.
+
+Keys, new in 0.7.2:
+
+- Stop pressed while Tapalight opens something for real. Whether Windows hands the press over during the opening or
+  only after it is not known for a file, a link or an app, nor where the Esc then lands. Only the tests' pretend
+  opening was tried.
+- Whether what is being opened still comes to the front after a Stop pressed meanwhile.
+- The message about keys left lent: all of it on a real keypad, and the message itself anywhere. The tests see only that
+  the app knows of such keys. Not known: whether Windows shows it when Tapalight starts with Windows, during Do not
+  disturb, in the first hour of a new Windows account or after a Windows upgrade, or behind another message; and whether
+  the keypad still has lent keys after the PC was restarted or switched off.
+
+Keys, new in 0.7.1:
+
+- Accept with a modifier held on a real keyboard, and with the keypad's own key held to dictate.
+- A late Accept with real keys: that the time Windows gives a press is the moment it was made.
+- Git Bash's window and ConEmu: nothing was tried in either. In Git Bash, Claude Code may need winpty to run at all,
+  and Switch mode and Dictate there are not known to work.
 
 Keys and dial, new in 0.6:
 
@@ -364,6 +417,16 @@ The lights and the program, not tried with 0.2 either:
 - New in 0.7: the row that waits for Codex, against a real Codex. The names of the places in Codex are from its own
   page on hooks, read on 2026-12-24, and were not looked up in the app. **Open Codex** in the message was only
   recorded by the tests, not used.
+- New in 0.7.1: the mark for Cursor is from its documentation, which gives it for Cursor's own hooks and does not say
+  what a hook from Claude's file is given. It was tried with made-up input only. If Cursor leaves it out there,
+  Cursor is still shown as Claude.
+- New in 0.7.1: the fuzzing of what an AI tool hands the hook was tried on Windows with a small random driver only.
+  GitHub's fuzzer has not built or run it yet.
+- New in 0.7.2: the fuzz target for Codex's `config.toml` readers was written on Windows, where the compiler used for
+  Tapalight refuses `-fsanitize=fuzzer`, so no fuzzer has run it. Its rules were tried there by the unit tests, on a few
+  inputs and on readers made wrong on purpose, and by a small random driver over almost 6 million inputs, some 300,000
+  of them under AddressSanitizer and UndefinedBehaviorSanitizer. GitHub's fuzzer has not built or run it yet. There it
+  runs with a stand-in for Windows' reading of UTF-8.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking
@@ -376,19 +439,24 @@ of a long list. It is not shipped. One group of the tests with the pretend keypa
 ### Checks on GitHub
 
 Every change is built and tested there: the unit tests, the real app with a pretend keypad, a CodeQL security scan,
-fuzzing of what Tapalight reads from outside itself, and an OpenSSF Scorecard. A tag `v*` builds the installer there
-and drafts a release with its checksum and signed build provenance. [SECURITY.md](SECURITY.md) has the details.
+fuzzing of the readers that SECURITY.md names, and an OpenSSF Scorecard. A tag `v*` builds the installer there and
+drafts a release with its checksum and signed build provenance. [SECURITY.md](../SECURITY.md) has the details.
 
 ### Adding an AI tool
 
-Everything about a tool is in its own files in `src/tools`; nothing in `src/app`, `src/actions` or `src/core` names
-one, but for the part that reads the settings of 0.3.0. To add a tool that takes hooks in a JSON settings file:
+Everything about a tool is in its own files in `src/tools`, but for its fuzz target, if it has one; nothing in
+`src/app`, `src/actions` or `src/core` names one, but for the part that reads the settings of 0.3.0. To add a tool that
+takes hooks in a JSON settings file:
 
-1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program. The second
-   says where its settings file is, which events to ask for and what a hook entry looks like. It may also describe the
-   tool's desktop app (its programs, links and dictation shortcut) and its dictation key in a terminal.
+1. Write its two files, as `codex.h` and `codex.cpp` are. The first holds its id for the hook program, and the marks of
+   any other program that runs its hooks. The second says where its settings file is, which events to ask for and what a
+   hook entry looks like. It may also describe the tool's desktop app (its programs, links and dictation shortcut) and
+   its dictation key in a terminal.
 2. Add a line for it in `list.h` and one in `all.cpp`.
 
 The window, the actions and the dictation settings then offer it, and leave out what the tool does not have. Tools whose
 apps are the same program share one dictation shortcut for it. A tool with another kind of settings file also gives its
 own functions to connect, disconnect and look (see `tool.h`).
+
+A tool that reads a file of its own that is not JSON gives those readers rules and a fuzz target of their own, as
+`src/tools/codex_rules.h` and `fuzz/fuzz_codex.cpp` are, and a line in `.clusterfuzzlite/build.sh`.

@@ -42,6 +42,7 @@ struct Recorder : World {
     std::vector<SessionInfo> all;
     int held = -1;  // the control last said to be held
     bool lentDown = false;                         // whether the keypad holds a key by itself
+    bool lentModifier = false;                     // and whether that key is Ctrl, Shift, Alt or Win
     std::pair<const Tool *, double> keypadIn{};  // what lentTo() says
 
     void down(const tl::Chord &chord) override { log.push_back("down " + text(chord)); }
@@ -54,7 +55,7 @@ struct Recorder : World {
     }
     Front front() override { return inFront; }
     unsigned frontProcess() override { return process; }
-    bool modifierHeld() override { return modifier; }
+    bool modifierHeld() override { return modifier || lentModifier; }
     bool openLink(const std::string &uri) override {
         log.push_back("link " + uri);
         return links;
@@ -77,6 +78,7 @@ struct Recorder : World {
     void holding(int key) override { held = key; }
     void letGoOfLent() override {
         if (std::exchange(lentDown, false)) log.push_back("let go");
+        lentModifier = false;
     }
     std::pair<const Tool *, double> lentTo() override { return keypadIn; }
 

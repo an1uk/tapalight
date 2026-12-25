@@ -26,7 +26,8 @@ public:
     bool message(UINT message, WPARAM wParam, LPARAM lParam);
     void refresh();
     // Shows a short message beside the clock for a moment. Windows leaves it out where the user wants quiet.
-    void say(const std::wstring &text);
+    // With later it may wait its turn behind another message; otherwise it is shown now or never.
+    void say(const std::wstring &text, bool later = false);
     HWND dialog() const { return window_.handle(); }
     // Takes away the window and the icon, for good.
     void close();
@@ -48,6 +49,7 @@ private:
     COLORREF colour_ = 0;
     std::wstring tip_;
     bool added_ = false, balloon_ = false, closed_ = false;
+    bool toldNews_ = false;  // Snapshot::keysNews, once
 };
 
 }  // namespace tl

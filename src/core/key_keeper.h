@@ -47,6 +47,9 @@ public:
     unsigned taken() const { return taken_; }
     // Why it failed, or else what keeps one control from its action.
     std::optional<std::string> problem() const { return problem_; }
+    // What to tell the user once: an earlier run left keys lent, and they are now as they should be. Set by the
+    // first keep() that succeeds with nothing else to report once such keys were found, and kept.
+    const std::optional<std::string> &news() const { return news_; }
 
 private:
     unsigned apply(const KeyWishes &wishes, bool everything);
@@ -63,6 +66,7 @@ private:
     std::unique_ptr<LedPort> port_;
     unsigned taken_ = 0;
     std::optional<std::string> problem_;
+    std::optional<std::string> news_;
 };
 
 }  // namespace tl

@@ -161,6 +161,7 @@ struct Engine::State {
             published.keys = keys;
             published.keysTaken = keeper.taken();
             published.keysProblem = keeper.problem();
+            published.keysNews = keeper.news();
             published.sessions = board.sessions(seconds());
             published.lentTo = lentTo;
             published.lent.clear();

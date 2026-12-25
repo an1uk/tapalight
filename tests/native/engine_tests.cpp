@@ -396,6 +396,7 @@ TEST(engine_lends_keys_for_the_chosen_actions_and_gives_them_back) {
     e->setConfig(suggested());
     REQUIRE(taken(*e, kThree));
     CHECK(e->stop());
+    CHECK(!e->snapshot().keysNews);
     CHECK(pad->port.keys == own);
     CHECK(!assigned(dir.path));
     CHECK(e->snapshot().keysTaken == 0);
@@ -460,6 +461,7 @@ TEST(engine_gives_back_the_keys_of_one_that_was_killed) {
         if (stillWanted) CHECK(taken(*e, kThree));
         else CHECK(within(2, [&] { return !assigned(dir.path); }));
         CHECK(e->stop());
+        CHECK(e->snapshot().keysNews.has_value());
         CHECK(pad->port.keys == own);
     }
 }

@@ -123,6 +123,7 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
         if (port.readKey(key) != current[key])
             throw PortError("Key " + std::to_string(key) + " could not be read reliably");
     }
+    const bool first = !std::exchange(looked_, true);
 
     if (damaged) {
         for (const Record &record : current)
@@ -191,6 +192,8 @@ unsigned KeypadKeys::apply(LedPort &port, const KeyWishes &wishes, bool everythi
                                  "Quit Tapalight and start it again to use it.";
             continue;
         }
+        // Exactly as an earlier run left it. Only at the first look: later it is this run's own.
+        if (first && current[key] != own && sends(current[key], neutralKey(key))) left_ = true;
         if (wished && (hears || sends(next, neutralKey(key)))) taken |= 1u << key;
         if (next != current[key]) wanted[key] = next;
         // Taken away now, or gone from the keypad since it was given.

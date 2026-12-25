@@ -1,7 +1,8 @@
 name: fuzz
 
-# Fuzzes what Tapalight reads from outside itself: JSON settings files, the hook's messages and the keypad's
-# replies (harness in fuzz/), with ClusterFuzzLite under AddressSanitizer and UndefinedBehaviorSanitizer.
+# Fuzzes these readers of what comes from outside Tapalight: JSON, what an AI tool hands the hook, the hook's
+# messages, the keypad's replies and Codex's config.toml (harnesses in fuzz/), with ClusterFuzzLite under
+# AddressSanitizer and UndefinedBehaviorSanitizer. fuzz-seconds is for all the targets together.
 # Pull requests fuzz the change; pushes to main and the weekly run fuzz for longer.
 
 on:
@@ -35,5 +36,5 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           sanitizer: ${{ matrix.sanitizer }}
           mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
-          fuzz-seconds: ${{ github.event_name == 'pull_request' && 120 || 600 }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 240 || 1200 }}
           output-sarif: false

@@ -47,6 +47,9 @@ public:
     const std::vector<KeypadKey> &replaced() const { return replaced_; }
     // What the user should know after the last apply(), though it did not fail.
     const std::optional<std::string> &notice() const { return notice_; }
+    // Whether the first whole look at the keypad found a control sending its neutral key in place of the user's
+    // own: an earlier run lent it and did not take it back. Stays so for as long as this runs.
+    bool foundLeft() const { return left_; }
 
 private:
     std::filesystem::path file_;
@@ -56,6 +59,7 @@ private:
     std::array<std::optional<Record>, kKeys> theirs_;   // what someone else put there, even if it looks like ours
     std::array<std::optional<KeypadKey>, kKeys> lent_;
     std::vector<KeypadKey> replaced_;
+    bool looked_ = false, left_ = false;  // every control was read once; what foundLeft() says
 };
 
 }  // namespace tl
