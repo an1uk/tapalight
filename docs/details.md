@@ -304,8 +304,8 @@ measured on a copy using the pretend keypad.
   you start Tapalight again or replug the keypad. When it starts and finds them so, a short Windows message says so
   once, if Windows shows it. Nothing is said if only a shortcut or media key was left, if the keypad had its own keys
   back by then, if `--quit` or the installer gave the keys back first, or for as long as Tapalight has something else to
-  report about the keys. A version before 0.3.2 does not know a lent shortcut as its own, so before going back to one,
-  quit Tapalight or replug the keypad.
+  report about what the keypad's keys are set to. A version before 0.3.2 does not know a lent shortcut as its own, so
+  before going back to one, quit Tapalight or replug the keypad.
 - A window that does not tell Windows its keyboard layout, as some consoles do not, may get the letters of another.
 - Dark windows need Windows 10 2004 or later; older ones stay light. In the dark, the status line of the tray menu is
   Windows' own dim grey (a contrast of 2.7 to 1; the settings window says the same in full), and the small black arrow

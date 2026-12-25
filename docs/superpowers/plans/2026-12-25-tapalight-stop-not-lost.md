@@ -3,9 +3,9 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or
 > superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status of this plan:** nothing is built. Every line of code below was checked by reading the code of 0.7.1, and
-type-checked in copies kept outside the repository (the project's flags, `-fsyntax-only`). Nothing was linked, run,
-installed or pushed: every "FAIL" and "PASS" below is a trace by reading, not something seen.
+**Status of this plan:** carried out on branch `stop-not-lost`. One test was added outside the plan
+(`pressedMeanwhile` catches what an action throws), so every test count below is one too low: the branch ends at 599.
+The rest is as it was written, before anything was built.
 
 **Goal:** three small changes that each mend a promise Tapalight already makes: Stop always acts, your keys are only
 lent, and what is read from outside is fuzzed.
@@ -67,7 +67,7 @@ What 0.7.2 does **not** do:
 - The project's way: `.\build.ps1 -TestsOnly`, then `build\tests.exe`. It has taken 25 to 45 minutes
   while other programs kept it at 100 %.
 - The quick way used for 0.7.1: an incremental `mingw32-make -j8 -k -f <makefile kept outside the repository>` with
-  the same warnings, `-O0` and no `-flto`, output in the git-ignored `obj\` folder directly under the worktree
+  the same warnings, `-O0` and no `-flto`, output in the git-ignored `obj\` folder directly under the worktree.
   Then `obj\tests.exe`.
 - One test: `tests.exe <part of its name>`. Below, `tests.exe` means whichever of the two was built.
 - Two timing tests of unchanged code have failed in full runs on the loaded PC and passed alone
