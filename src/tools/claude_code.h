@@ -8,6 +8,8 @@ namespace tl::claude {
 // every hook: from its documentation, which now calls it Grok Build, read on 2026-12-24.
 inline constexpr std::string_view kForeignFields[] = {"cursor_version"};
 
-inline constexpr HookTool hook{"claude", {}, {}, false, kForeignFields};
+// The variable is in no documentation. A hook run by Claude's app was seen to have it on 2026-12-25.
+inline constexpr HookTool hook{
+    "claude", {}, {}, false, kForeignFields, L"CLAUDE_CODE_HOST_SESSION_ID", "local_"};
 
 }  // namespace tl::claude

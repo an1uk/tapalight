@@ -59,7 +59,8 @@ Worth knowing:
 - It sees no typing. From Windows it takes the keys F19 to F24, which hardly any keyboard has, and no others. It
   also asks Windows which program is in front, whether Ctrl, Shift, Alt or the Windows key is held, whether a key
   it lent to the keypad is down, and which keyboard layouts there are.
-- From an AI tool it is told event names, tool names and IDs. Never prompts, commands, file paths or replies.
+- From an AI tool it is told event names, tool names, IDs and the name of the folder a chat works in, without the
+  rest of the path. That name is kept in memory only. Never prompts, commands, file paths or replies.
 - It does not look for which programs are installed. Of each AI tool it reads only the settings file its hooks go
   in, to see whether it is connected, and for Codex also `config.toml` beside it, to see whether you or Codex's own
   reviewer answers its requests and whether you have trusted the hooks. To bring an AI app or a terminal to the front it looks through the open

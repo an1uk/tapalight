@@ -259,8 +259,10 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
-  names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
-  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
+  names, IDs and the name of the folder a chat works in, never prompts, commands, file paths or replies. Of the
+  folder's path it passes on the last part only, which Tapalight keeps in memory, writes to no file and puts in no
+  Windows message. IDs are shortened, except for the two that a link to a chat needs: a Codex session's, and the one
+  that Claude's desktop app gives a chat, which the hook takes from the variable `CLAUDE_CODE_HOST_SESSION_ID`. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
   its documentation, which now calls the app Grok Build, what it hands a hook has `cursor_version` in it, and the hook
   then passes on nothing.
 

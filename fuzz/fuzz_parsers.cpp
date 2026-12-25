@@ -28,13 +28,28 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     tl::parseEvent(text);
 
-    // What an AI tool hands the hook. Whatever it is, the hook says nothing, or one object of plain names and
-    // values that the app can read. An empty task of two bytes becomes "unknown", hence four times the size.
+    // What an AI tool hands the hook, after a line of its own, if there are two, for the app's id for the chat.
+    // Whatever it is, the hook says nothing, or one object of plain names and values that the app can read. An empty
+    // task of two bytes becomes "unknown", hence four times the size.
+    const size_t line = text.find('\n');
+    const std::string_view id = line == text.npos ? "" : text.substr(0, line);
+    const std::string_view input = line == text.npos ? text : text.substr(line + 1);
     for (const tl::HookTool &tool : tl::kHookTools) {
-        const std::string said = tl::hook::message(text, tool);
+        // As one that begins as it should: the fuzzer need not find that out.
+        const std::string said = tl::hook::message(input, tool, std::string(tool.hostPrefix).append(id));
         if (said.empty()) continue;
-        if (said.size() > 4 * size + 64) std::abort();
-        for (const char c : said)
+        if (said.size() > 4 * size + 400) std::abort();
+        // A folder's name may hold nearly anything, but is never a path. It is cut out of what was sent.
+        std::string plain = said;
+        constexpr std::string_view kFolder = ",\"folder\":\"";
+        if (const size_t at = said.find(kFolder); at != std::string::npos) {
+            const size_t from = at + kFolder.size(), end = said.find('"', from);
+            if (end == std::string::npos || end == from) std::abort();
+            for (const char c : said.substr(from, end - from))
+                if (c == '/' || c == '\\' || static_cast<unsigned char>(c) < 0x20) std::abort();
+            plain.erase(at, end + 1 - at);
+        }
+        for (const char c : plain)
             if (!isalnum(static_cast<unsigned char>(c)) &&
                 std::string_view("_.:-\"{}[],").find(c) == std::string_view::npos)
                 std::abort();

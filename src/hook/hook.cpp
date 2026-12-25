@@ -19,6 +19,19 @@ std::string read_all() {
     return data;
 }
 
+// What the variable holds, or "" if that is not short plain text.
+std::string variable(const wchar_t *name) {
+    wchar_t value[80];
+    const DWORD length = name ? GetEnvironmentVariableW(name, value, 80) : 0;
+    if (length >= 80) return {};  // too long, and value was not filled in
+    std::string text;
+    for (DWORD i = 0; i < length; ++i) {
+        if (value[i] > 0x7E) return {};
+        text += static_cast<char>(value[i]);
+    }
+    return text;
+}
+
 void send(const std::string &text) {
     int port = 47652;
     wchar_t env[8];
@@ -44,7 +57,8 @@ void send(const std::string &text) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
     try {
-        const std::string out = tl::hook::message(read_all(), tl::hook::toolFor(arguments));
+        const tl::HookTool &tool = tl::hook::toolFor(arguments);
+        const std::string out = tl::hook::message(read_all(), tool, variable(tool.hostVariable));
         if (!out.empty()) send(out);
     } catch (...) {
         // Reporting a status must never affect the task being watched.

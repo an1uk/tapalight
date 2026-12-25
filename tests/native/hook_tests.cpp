@@ -22,11 +22,13 @@ using namespace tl;
 
 namespace {
 
+constexpr const wchar_t *kHost = L"CLAUDE_CODE_HOST_SESSION_ID";
+
 // A UDP socket on a free loopback port, which TAPALIGHT_PORT names while this lives.
 struct Listener {
     SOCKET socket_ = INVALID_SOCKET;
-    wchar_t before[16] = {};
-    DWORD had = 0;
+    wchar_t before[16] = {}, hostBefore[128] = {};
+    DWORD had = 0, hadHost = 0;
 
     Listener() {
         WSADATA wsa;
@@ -42,8 +44,12 @@ struct Listener {
         had = GetEnvironmentVariableW(L"TAPALIGHT_PORT", before, 16);
         // Without this the hook would send to the port of the owner's running app.
         REQUIRE(SetEnvironmentVariableW(L"TAPALIGHT_PORT", std::to_wstring(ntohs(address.sin_port)).c_str()));
+        // Set if the tests are run from a chat in Claude's app, whose id the hook would pass on.
+        hadHost = GetEnvironmentVariableW(kHost, hostBefore, 128);
+        SetEnvironmentVariableW(kHost, nullptr);
     }
     ~Listener() {
+        SetEnvironmentVariableW(kHost, hadHost > 0 && hadHost < 128 ? hostBefore : nullptr);
         SetEnvironmentVariableW(L"TAPALIGHT_PORT", had > 0 && had < 16 ? before : nullptr);
         closesocket(socket_);
         WSACleanup();
@@ -143,7 +149,7 @@ void garbage(std::string_view input) { CHECK(!sentBy(input)); }
 
 TEST(Sends_only_allowed_fields_with_the_last_eight_of_each_id) {
     const auto sent = sentBy(R"({"hook_event_name":"PreToolUse","session_id":"0123456789abcdef","tool_use_id":"toolu_AAAABBBBCCCC","tool_name":"Bash",
- "cwd":"C:\\SECRET","prompt":"SECRET","tool_input":{"command":"SECRET","session_id":"SECRET"},
+ "cwd":"C:\\SECRET\\shop","prompt":"SECRET","tool_input":{"command":"SECRET","session_id":"SECRET"},
  "background_tasks":[{"type":"subagent","command":"SECRET"}],"source":"has spaces SECRET"})");
     Json root = parsed(sent);
     CHECK(sent->find("SECRET") == std::string::npos);
@@ -151,6 +157,7 @@ TEST(Sends_only_allowed_fields_with_the_last_eight_of_each_id) {
     CHECK(textAt(root, "session_id") == "89abcdef");
     CHECK(textAt(root, "tool_use_id") == "BBBBCCCC");
     CHECK(textAt(root, "tool_name") == "Bash");
+    CHECK(textAt(root, "folder") == "shop");
     const Json *tasks = root.find("background_tasks");
     REQUIRE(tasks && tasks->kind == Json::Kind::Array && tasks->items.size() == 1);
     CHECK(tasks->items[0].text == "subagent");
@@ -210,15 +217,73 @@ TEST(hook_takes_every_listed_tool_as_its_argument) {
 TEST(an_ordinary_run_never_forwards_prompt_command_path_or_reply) {
     for (const HookTool &tool : kHookTools) {
         const auto sent = sentBy(R"({"hook_event_name":"Stop","session_id":"0123456789abcdef","turn_id":"turn-1",
- "prompt":"SECRETPROMPT","command":"SECRETCOMMAND","cwd":"C:\\SECRETPATH","transcript_path":"SECRETPATH",
+ "prompt":"SECRETPROMPT","command":"SECRETCOMMAND","cwd":"C:\\SECRETPATH\\shop","transcript_path":"SECRETPATH",
  "agent_transcript_path":"SECRETPATH","tool_input":{"command":"SECRETCOMMAND","file_path":"SECRETPATH"},
  "tool_response":"SECRETREPLY","last_assistant_message":"SECRETREPLY","message":"SECRETREPLY",
  "stop_hook_active":false,"background_tasks":[{"type":"shell","command":"SECRETCOMMAND","description":"SECRETPROMPT"}]})",
                                  wide(tool.id));
         Json root = parsed(sent);
         CHECK(sent->find("SECRET") == std::string::npos);
-        CHECK(root.members.size() == 5);  // app, hook_event_name, session_id, turn_id, background_tasks
+        CHECK(root.members.size() == 6);  // app, folder, hook_event_name, session_id, turn_id, background_tasks
     }
+}
+
+TEST(only_the_last_part_of_the_folder_is_passed_on) {
+    using hook::folderOf;
+    CHECK(folderOf(R"(C:\\work\\my shop)") == "my shop");
+    CHECK(folderOf(R"(C:\\work\\shop\\)") == "shop");
+    CHECK(folderOf("/home/me/shop/") == "shop");
+    CHECK(folderOf(R"(C:\\work\/shop)") == "shop");
+    CHECK(folderOf(R"(\\\\server\\share)") == "share");
+    CHECK(folderOf("C:\\\\work\\\\Stra\xC3\x9F" "e") == "Stra\xC3\x9F" "e");
+    CHECK(folderOf("C:\\\\\xF0\x9F\x9A\x80") == "\xF0\x9F\x9A\x80");
+    for (const char *none : {"", R"(C:\\)", "C:", "/", R"(\\)", R"(C:\\a\\b\u0041)", R"(C:\\a\\b\n)", R"(C:\\a\\b\")",
+                             "C:\\\\a\\\\b\x7F", "C:\\\\a\\\\b\x01"})
+        CHECK(folderOf(none).empty());
+    // What is no valid UTF-8 would make the app drop the whole message: cut short, too long a form, half a pair,
+    // beyond the last character, a lone second byte.
+    for (const char *bad : {"\xC3", "a\xC3z", "\xE2\x82", "\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80",
+                            "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\x80", "\xFF"})
+        CHECK(folderOf("C:\\\\a\\\\" + std::string(bad)).empty());
+    CHECK(folderOf("C:\\\\" + std::string(255, 'a')).size() == 255);
+    CHECK(folderOf("C:\\\\" + std::string(256, 'a')).empty());
+    // Something odd higher up in the path does no harm.
+    CHECK(folderOf("C:\\\\\xFF\\\\\\u0041\\\\shop") == "shop");
+}
+
+TEST(only_a_cwd_that_is_text_at_the_top_names_the_folder) {
+    const auto said = [](std::string_view input) { return hook::message(input, claude::hook); };
+    CHECK(said(R"({"session_id":"s","cwd":7})") == R"({"app":"claude","session_id":"s"})");
+    CHECK(said(R"({"session_id":"s","tool_input":{"cwd":"C:\\x"}})") == R"({"app":"claude","session_id":"s"})");
+    CHECK(said(R"({"session_id":"s","cwd":"C:\\x","cwd":"C:\\"})") == R"({"app":"claude","session_id":"s"})");
+    const auto event = parseEvent(said("{\"hook_event_name\":\"Stop\",\"session_id\":\"s\",\"cwd\":\"C:\\\\\xC3\xA9 a\"}"));
+    CHECK(event.has_value());
+}
+
+TEST(the_host_id_is_passed_on_only_if_it_looks_like_one) {
+    constexpr std::string_view in = R"({"hook_event_name":"Stop","session_id":"s"})";
+    const auto said = [&](std::string_view host) { return hook::message(in, claude::hook, host); };
+    CHECK(said("local_09c7-A1") ==
+          R"({"app":"claude","hook_event_name":"Stop","host":"local_09c7-A1","session_id":"s"})");
+    CHECK(said("local_" + std::string(64, 'a')).find("host") != std::string::npos);
+    for (const auto &bad : {std::string(), std::string("09c7"), std::string("local_"), std::string("local_a\"b"),
+                            std::string("local_a_b"), std::string("local_a b"), "local_" + std::string(65, 'a')})
+        CHECK(said(bad) == R"({"app":"claude","hook_event_name":"Stop","session_id":"s"})");
+    CHECK(hook::message(in, codex::hook, "local_09c7").find("host") == std::string::npos);
+}
+
+TEST(the_built_hook_reads_the_host_id_from_its_variable) {
+    constexpr std::string_view input = R"({"hook_event_name":"Stop","session_id":"s"})";
+    const auto sentWith = [&](const wchar_t *host, const wchar_t *tool) {
+        Listener listener;
+        REQUIRE(SetEnvironmentVariableW(kHost, host));
+        CHECK(runHook(tool, input).exit == 0);
+        return parsed(listener.receive());
+    };
+    CHECK(textIn(sentWith(L"local_test-1", L"claude"), "host") == "local_test-1");
+    CHECK(!sentWith(L"local_test-1", L"codex").find("host"));
+    CHECK(!sentWith(L"local_t\u00E9st", L"claude").find("host"));
+    CHECK(!sentWith((L"local_" + std::wstring(500, L'a')).c_str(), L"claude").find("host"));
 }
 
 TEST(hook_forwards_a_tools_extra_names_and_ids) {
@@ -266,15 +331,25 @@ TEST(whatever_it_is_given_the_hook_says_nothing_or_one_plain_object) {
         R"({"hook_event_name":"has \" quote","session_id":"sp ace","tool_name":"new\nline","source":""})",
         R"({"background_tasks":[{},{},{"type":"shell"},{"type":"two words"},7,"x"],"hook_event_name":"Stop"})",
         R"({"hook_event_name":"Stop","session_id":"s"} trailing)",
+        R"({"hook_event_name":"Stop","session_id":"s","cwd":"C:\\a, {b} [c]\\it's: 100% \\"})",
+        "{\"cwd\":\"/\xC3\xA9\xC3\"}",
     };
     int said = 0, events = 0;
     for (const HookTool &tool : kHookTools)
         for (const std::string &input : inputs) {
-            const std::string out = hook::message(input, tool);
+            const std::string out = hook::message(input, tool, "local_1");
             if (out.empty()) continue;
             ++said;
-            CHECK(out.size() <= 4 * input.size() + 64);  // an empty task of two bytes becomes "unknown"
-            CHECK(std::ranges::all_of(out, [](char c) {
+            CHECK(out.size() <= 4 * input.size() + 400);  // an empty task of two bytes becomes "unknown"
+            // The folder's name may hold nearly anything; all else is plain. It is cut out of what was sent.
+            std::string plain = out;
+            if (const size_t at = out.find(R"(,"folder":")"); at != std::string::npos) {
+                const size_t from = at + 11, end = out.find('"', from);
+                REQUIRE(end != std::string::npos && end > from);
+                CHECK(out.substr(from, end - from).find_first_of("/\\") == std::string::npos);
+                plain.erase(at, end + 1 - at);
+            }
+            CHECK(std::ranges::all_of(plain, [](char c) {
                 return isalnum(static_cast<unsigned char>(c)) ||
                        std::string_view("_.:-\"{}[],").find(c) != std::string_view::npos;
             }));
@@ -285,8 +360,8 @@ TEST(whatever_it_is_given_the_hook_says_nothing_or_one_plain_object) {
             CHECK(!event || event->tool == tool.id);
             events += event.has_value();
         }
-    CHECK(said == 12);   // all but the first, the third and the last, for each of the two tools
-    CHECK(events == 2);  // of which only the fourth is an event
+    CHECK(said == 16);   // all but the first, the third and the ninth, for each of the two tools
+    CHECK(events == 4);  // of which only the fourth and the tenth are events
 }
 
 TEST(a_field_that_only_another_program_writes_silences_the_hook) {
@@ -320,7 +395,7 @@ TEST(cursor_running_claudes_hooks_does_not_speak_as_claude) {
         R"({"session_id":"abc123","cwd":"C:\\p","hook_event_name":"PreToolUse","tool_name":"Bash",)"
         R"("tool_input":{"command":"npm test","cursor_version":"x"},"tool_use_id":"toolu_01ABC123"})";
     CHECK(hook::message(ours, claude::hook) ==
-          R"({"app":"claude","hook_event_name":"PreToolUse","session_id":"abc123","tool_name":"Bash",)"
+          R"({"app":"claude","folder":"p","hook_event_name":"PreToolUse","session_id":"abc123","tool_name":"Bash",)"
           R"("tool_use_id":"01ABC123"})");
     CHECK(sentBy(ours).has_value());
 }
