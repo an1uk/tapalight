@@ -14,7 +14,7 @@ take you to the session that is waiting.
 | Green | Finished |
 | Red | The turn failed |
 
-This is early software (0.7), and its keys have been tried only briefly on one real keypad.
+This is early software (0.8), and its keys have been tried only briefly on one real keypad.
 [docs/details.md](docs/details.md) has what has and has not been tried, the known limits and everything else that
 used to be on this page.
 
@@ -38,7 +38,8 @@ You need Windows 10 (1809) or later, 64-bit, and a FiiO KB1 on firmware `0903`.
    | Dial, turned | Scroll |
    | Dial, pressed | Go to the session that needs you |
 
-   To change one, click it in the picture of the keypad, or press it on the keypad, and choose what it does.
+   To change one, click it in the picture of the keypad, or press it on the keypad, and choose what it does. With
+   several chats at once, try **Choose an AI session**: the key opens a list, the dial moves in it.
 
 The colours and styles of the lights are on **Status lights**. Everything applies at once.
 
