@@ -264,6 +264,7 @@ ABOUT_ICON, MESSAGE_TEXT, MESSAGE_OTHER = 320, 331, 332
 TOOL_LIST, ABOUT, SOURCE_LINK, SUPPORT_LINK, ABOUT_NAME, DICTATION_NOTE = 112, 113, 321, 322, 323, 316
 SWEEP_NOTE, TOOLS_NOTE, TRY, LIGHTS_PAGE, KEYS_PAGE, TOOLS_PAGE = 103, 104, 150, 0, 1, 2
 PICK_COLOUR, PRESET, PRESET_SPAN, MN_GETHMENU = 500, 510, 16, 0x1E1
+MN_BUTTONDOWN, MN_BUTTONUP = 0x1ED, 0x1EF
 PRESETS = ["Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "White"]
 STYLES = ["Solid", "Pulse", "Sweep", "Sweep there and back"]
 FIRST_TOOL, TOOL_SPAN, NAME, STATE, BUTTON, CANNOT = 200, 4, 0, 1, 2, 3
@@ -1032,6 +1033,7 @@ def review_tests(app, started):
 def tray_controls(process):
     """Drive only the simulated app's own menu loop, including nested submenus."""
     owner = windows(process.pid, "Tapalight.Events")[0]
+    by_position = False
 
     def menus():
         return [w for w in windows(process.pid, "#32768") if user32.IsWindowVisible(w)]
@@ -1052,33 +1054,48 @@ def tray_controls(process):
             fail("the dashboard did not open")
         return menus()[0]
 
-    def highlight(window, name):
-        def selected():
-            return next((text for text, lit in entries(window) if lit), None)
+    def activate(window, name, key):
+        nonlocal by_position
+        items = entries(window)
+        position = next((i for i, (text, _) in enumerate(items) if text.startswith(name)), None)
+        if position is None:
+            fail("the menu had no " + name + " in " + str(items))
 
-        user32.PostMessageW(owner, WM_KEYDOWN, VK_HOME, 1)
-        if not within(2, lambda: selected() is not None):
-            fail("the dashboard did not respond to Home")
-        for _ in entries(window):
-            before = selected()
-            if before and before.startswith(name):
-                return
-            user32.PostMessageW(owner, WM_KEYDOWN, VK_DOWN, 1)
-            if not within(1, lambda: selected() is not None and selected() != before):
-                break
-        fail("the menu had no " + name + " in " + str(entries(window)))
+        def selected():
+            return next((i for i, (_, lit) in enumerate(entries(window)) if lit), None)
+
+        # Wine handles posted menu keys. Windows can ignore them on the hidden tray owner.
+        # Only navigate until the row is confirmed, so the command is always sent just once.
+        if not by_position:
+            user32.PostMessageW(owner, WM_KEYDOWN, VK_HOME, 1)
+            if within(0.5, lambda: selected() is not None):
+                for _ in items:
+                    before = selected()
+                    if before == position:
+                        user32.PostMessageW(owner, WM_KEYDOWN, key, 1)
+                        return
+                    user32.PostMessageW(owner, WM_KEYDOWN, VK_DOWN, 1)
+                    if not within(1, lambda: selected() not in (None, before)):
+                        break
+            by_position = True
+
+        # Click the item by position on this process's popup, without moving the system pointer.
+        current = entries(window) if window in menus() else []
+        if position >= len(current) or current[position][0] != items[position][0]:
+            fail("the popup changed before selecting " + name)
+        for message in (MN_BUTTONDOWN, MN_BUTTONUP):
+            if not user32.PostMessageW(window, message, position, 0):
+                fail("could not select " + name)
 
     def submenu(window, title):
         previous = set(menus())
-        highlight(window, title)
-        user32.PostMessageW(owner, WM_KEYDOWN, VK_RIGHT, 1)
+        activate(window, title, VK_RIGHT)
         if not within(2, lambda: set(menus()) - previous):
             fail("no submenu for " + title)
         return next(w for w in menus() if w not in previous)
 
     def choose(window, name):
-        highlight(window, name)
-        user32.PostMessageW(owner, WM_KEYDOWN, VK_RETURN, 1)
+        activate(window, name, VK_RETURN)
         if not within(2, lambda: not menus()):
             fail("the menu stayed open after choosing " + name)
 
