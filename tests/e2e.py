@@ -3059,7 +3059,16 @@ def main(exe, only=()):
                     continue
                 print("--  " + name, flush=True)
                 os.mkdir(os.path.join(root, name))
-                tests(App(program, os.path.join(root, name)), started)
+                try:
+                    tests(App(program, os.path.join(root, name)), started)
+                except (SystemExit, Exception) as error:
+                    # Show the failing group and assertion on the PR, even without the full Windows log.
+                    if os.environ.get("GITHUB_ACTIONS") == "true":
+                        frame = error.__traceback__.tb_next or error.__traceback__
+                        detail = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                        print(f"::error file=tests/e2e.py,line={frame.tb_lineno},title=End-to-end test ({name})::{detail}",
+                              flush=True)
+                    raise
         finally:
             for process in started:  # only ones started here
                 if process.poll() is None:
