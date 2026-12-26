@@ -110,6 +110,41 @@ TEST(Parallel_call_finishing_does_not_clear_attention) {
           Status::Attention);
 }
 
+TEST(Parallel_calls_of_the_same_tool_use_the_request_id_in_either_completion_order) {
+    for (bool otherFirst : {false, true}) {
+        Board b;
+        CHECK(b.Feed({Prompt(), Pre("a"), Pre("b"), E("PermissionRequest", {.tool = "Bash", .call = "a"})}) ==
+              Status::Attention);
+        if (otherFirst) CHECK(b.Feed({Post("b")}) == Status::Attention);
+        CHECK(b.Feed({Post("a")}) == Status::Running);
+    }
+}
+
+TEST(A_permission_with_an_id_does_not_need_a_matching_pre_tool_event) {
+    Board b;
+    CHECK(b.Feed({Prompt(), Pre("b"), E("PermissionRequest", {.tool = "Bash", .call = "a"}), Post("b")}) ==
+          Status::Attention);
+    CHECK(b.Feed({Post("a")}) == Status::Running);
+}
+
+TEST(Answering_a_question_keeps_an_outstanding_permission_and_vice_versa) {
+    for (bool questionFirst : {false, true}) {
+        Board b;
+        const Event answer = E("ElicitationResult");
+        CHECK(b.Feed({Prompt(), Pre("a"), Ask(), E("Elicitation")}) == Status::Attention);
+        CHECK(b.Feed({questionFirst ? answer : Post("a")}) == Status::Attention);
+        CHECK(b.Feed({questionFirst ? Post("a") : answer}) == Status::Running);
+    }
+}
+
+TEST(Only_the_matching_question_is_answered) {
+    Board b;
+    CHECK(b.Feed({Prompt(), E("Elicitation", {.call = "1"}), E("Elicitation", {.call = "2"}),
+                  E("ElicitationResult", {.call = "2"}), E("ElicitationResult", {.call = "2"})}) == Status::Attention);
+    CHECK(b.Feed({E("ElicitationResult", {.call = "1"})}) == Status::Running);
+    CHECK(b.Feed({E("Notification", {.notice = "elicitation_dialog"}), E("ElicitationResult")}) == Status::Running);
+}
+
 TEST(Failed_tool_call_clears_its_own_prompt) {
     Board b;
     CHECK(b.Feed({Prompt(), Pre("a"), Ask(), E("PostToolUseFailure", {.tool = "Bash", .call = "a"})}) ==

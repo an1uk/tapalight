@@ -190,15 +190,22 @@ void StatusBoard::take(Session &s, const Key &key, const Event &e, double now) {
                 std::erase_if(s.calls, [&](const Call &c) { return c.id == *e.toolUseId; });
                 s.calls.push_back({*e.toolUseId, e.toolName, e.agent});
             }
+        } else if (e.name == "Elicitation") {
+            s.pending.push_back({++nextRequest_, e.toolUseId, e.toolName, e.agent, now, now + e.quietFor, false, true});
+            s.set(Status::Attention, now);
         } else {
-            // The newest open call of this tool and agent that nothing is asking about yet.
-            const auto match = std::find_if(s.calls.rbegin(), s.calls.rend(), [&](const Call &c) {
-                return c.tool == e.toolName && c.agent == e.agent &&
-                       std::none_of(s.pending.begin(), s.pending.end(), [&](const Ask &p) { return p.call == c.id; });
-            });
-            std::optional<std::string> call;
-            if (match != s.calls.rend()) call = match->id;
-            s.pending.push_back({call, e.toolName, e.agent, now, now + e.quietFor, e.looseAsk});
+            // A request can arrive after a later call to the same tool, or without our seeing its PreToolUse.
+            auto call = e.toolUseId;
+            if (!call) {
+                const auto match = std::find_if(s.calls.rbegin(), s.calls.rend(), [&](const Call &c) {
+                    return c.tool == e.toolName && c.agent == e.agent &&
+                           std::none_of(s.pending.begin(), s.pending.end(), [&](const Ask &p) {
+                               return !p.question && p.call == c.id;
+                           });
+                });
+                if (match != s.calls.rend()) call = match->id;
+            }
+            s.pending.push_back({++nextRequest_, call, e.toolName, e.agent, now, now + e.quietFor, e.looseAsk});
             s.set(Status::Attention, now);
         }
         return;
@@ -208,7 +215,8 @@ void StatusBoard::take(Session &s, const Key &key, const Event &e, double now) {
     if (e.name == "Notification") {
         if ((e.notification == "permission_prompt" || e.notification == "elicitation_dialog") &&
             s.state == Status::Running) {
-            s.pending.push_back({{}, {}, {}, now, now});
+            s.pending.push_back({++nextRequest_, e.toolUseId, {}, e.agent, now, now, false,
+                                 e.notification == "elicitation_dialog"});
             s.set(Status::Attention, now);
         }
     } else if (e.name == "PostToolUse" || e.name == "PostToolUseFailure" || e.name == "PermissionDenied" ||
@@ -220,6 +228,7 @@ void StatusBoard::take(Session &s, const Key &key, const Event &e, double now) {
             s.set(Status::Running, now);
         } else if (s.state == Status::Attention && e.name != "PostToolBatch") {
             std::erase_if(s.pending, [&](const Ask &p) {
+                if (p.question) return false;
                 return p.call ? p.call == e.toolUseId : !p.tool || (p.tool == e.toolName && p.agent == e.agent);
             });
             s.answered(now);
@@ -236,7 +245,12 @@ void StatusBoard::take(Session &s, const Key &key, const Event &e, double now) {
             }
         }
     } else if (e.name == "ElicitationResult") {
-        if (s.state == Status::Attention) s.set(Status::Running, now);
+        // Without a call id, answer just the oldest question from this agent.
+        const auto question = std::ranges::find_if(s.pending, [&](const Ask &p) {
+            return p.question && p.agent == e.agent && (!e.toolUseId || p.call == e.toolUseId);
+        });
+        if (question != s.pending.end()) s.pending.erase(question);
+        s.answered(now);
     } else if (e.name == "Stop" || e.name == "StopFailure" || e.name == "Interrupt") {
         end(s, e, now);
     }
@@ -306,6 +320,9 @@ std::vector<SessionInfo> StatusBoard::sessions(double now) const {
                                                                   : session.since;
         all.push_back({key.first, key.second, status, session.seen, since, asks ? asks->second : 0, session.folder,
                        session.host});
+        if (asks)
+            for (const Ask &ask : session.pending)
+                if (now >= ask.shownFrom) all.back().requests.push_back({ask.shownFrom, ask.serial});
     }
     std::stable_sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) {
         return a.status != b.status ? a.status > b.status : a.seen > b.seen;

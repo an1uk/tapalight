@@ -9,9 +9,9 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
-#include <iterator>
 #include <limits>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -67,7 +67,7 @@ struct Engine::State {
     bool stopping = false;
     Snapshot published;
     std::map<std::string, double> heard;
-    std::vector<SessionInfo> toTell;  // for takeAlerts()
+    std::set<std::uint64_t> toTell;  // request serials for takeAlerts()
 
     SOCKET socket = INVALID_SOCKET;
 
@@ -164,7 +164,6 @@ struct Engine::State {
         controller.tick(now);
         keeper.letGoOwed();
         tendKeys();
-        if (!asleep) lookForWaits(now);
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
             keypad = check();
@@ -172,32 +171,36 @@ struct Engine::State {
     }
 
     // Nothing says where a chat runs that its app has not given an id: it may be in the app, a terminal or an editor.
-    void lookForWaits(double now) {
-        const std::vector<SessionInfo> sessions = board.sessions(now);
+    std::vector<std::uint64_t> lookForWaits(const std::vector<SessionInfo> &sessions, double now) {
+        if (asleep) return {};
         std::optional<Front> front;
-        std::vector<SessionInfo> waited = alerts.look(sessions, now, alertWhen, [&](const SessionInfo &session) {
+        return alerts.look(sessions, now, alertWhen, [&](const SessionInfo &session) {
             if (!front) front = desk->front();
             return (front->tool && front->tool->hook->id == session.tool) ||
                    (session.host.empty() && (front->terminal || front->editor));
         }, controller.paused());
-        const std::lock_guard lock(mutex);
-        // Those nobody has taken yet are told of only while they wait, and none of them twice.
-        std::erase_if(toTell, [&](const SessionInfo &told) {
-            const auto same = [&](const SessionInfo &s) { return s.tool == told.tool && s.session == told.session; };
-            const auto now = std::ranges::find_if(sessions, same);
-            return now == sessions.end() || now->status != Status::Attention || std::ranges::any_of(waited, same);
-        });
-        toTell.insert(toTell.end(), std::make_move_iterator(waited.begin()), std::make_move_iterator(waited.end()));
     }
 
     void publish() {
+        const double at = seconds();
+        auto sessions = board.sessions(at);
+        const auto waited = lookForWaits(sessions, at);
         {
             const std::lock_guard lock(mutex);
             published.keys = keys;
             published.keysTaken = keeper.taken();
             published.keysProblem = keeper.problem();
             published.keysNews = keeper.news();
-            published.sessions = board.sessions(seconds());
+            published.sessions = std::move(sessions);
+            // A chat can still be waiting after the request we meant to tell of was answered.
+            if (!toTell.empty()) {
+                std::set<std::uint64_t> pending;
+                for (const auto &session : published.sessions)
+                    for (const auto &request : session.requests)
+                        if (toTell.contains(request.serial)) pending.insert(request.serial);
+                toTell.swap(pending);
+            }
+            toTell.insert(waited.begin(), waited.end());
             published.lentTo = lentTo;
             published.lent.clear();
             for (int key = 0; key < kKeys; key++)
@@ -349,7 +352,13 @@ void Engine::clearFinished() {
 
 std::vector<SessionInfo> Engine::takeAlerts() {
     const std::lock_guard lock(state_->mutex);
-    return std::exchange(state_->toTell, {});
+    std::vector<SessionInfo> waiting;
+    if (state_->toTell.empty()) return waiting;
+    for (const auto &session : state_->published.sessions)
+        if (std::ranges::any_of(session.requests, [&](const Request &r) { return state_->toTell.contains(r.serial); }))
+            waiting.push_back(session);  // Windows gets one summary of the chats in this batch
+    state_->toTell.clear();
+    return waiting;
 }
 
 void Engine::deviceChanged() {

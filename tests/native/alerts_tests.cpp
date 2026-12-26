@@ -8,7 +8,7 @@ namespace {
 
 SessionInfo waiting(double asked, const char *id = "a") {
     return {.tool = "claude", .session = id, .status = Status::Attention, .seen = asked, .since = asked,
-            .asked = asked};
+            .asked = asked, .requests = {{asked, 1}}};
 }
 
 struct Rig {
@@ -63,6 +63,34 @@ TEST(a_second_request_in_the_same_wait_is_told_too) {
     CHECK(seen.look({waiting(10)}, 15) == 0);
     seen.atHand = false;
     CHECK(seen.look({waiting(20)}, 25) == 1);
+}
+
+TEST(overlapping_requests_in_one_chat_each_get_their_own_five_seconds) {
+    StatusBoard board;
+    Rig r;
+    r.when = AlertWhen::Always;
+    const auto ask = [&](const char *tool, double now) {
+        Event e;
+        e.tool = "claude";
+        e.session = "chat";
+        e.name = "PermissionRequest";
+        e.toolName = tool;
+        board.handle(e, now);
+    };
+    ask("Bash", 2);
+    CHECK(r.look(board.sessions(2), 2) == 0);
+    ask("Edit", 5);
+    CHECK(r.look(board.sessions(5), 5) == 0);
+    CHECK(r.look(board.sessions(7), 7) == 1);
+    CHECK(r.look(board.sessions(9), 9) == 0);
+    CHECK(r.look(board.sessions(10), 10) == 1);
+    CHECK(r.look(board.sessions(12), 12) == 0);
+
+    // The engine clock can give two different requests the very same time.
+    ask("Read", 15);
+    ask("Write", 15);
+    CHECK(r.look(board.sessions(20), 20) == 2);
+    CHECK(r.look(board.sessions(21), 21) == 0);
 }
 
 TEST(each_chat_is_told_of_by_itself) {
