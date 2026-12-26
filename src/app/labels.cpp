@@ -297,12 +297,15 @@ PickerRow picker_row(const SessionInfo &session, double now, std::string_view fa
 std::vector<PickerRow> PickerLabels::rows(const PickerView &view) {
     std::vector<PickerRow> lines;
     std::map<std::pair<std::wstring, std::wstring>, std::vector<size_t>> groups;
-    for (const auto &session : view.rows) {
-        const auto &row = lines.emplace_back(picker_row(session, view.now, view.failedLink));
+    const auto chat = [&](size_t i) -> const SessionInfo & {
+        return i < view.rows.size() ? view.rows[i] : view.hidden[i - view.rows.size()];
+    };
+    for (size_t i = 0; i < view.rows.size() + view.hidden.size(); ++i) {
+        const auto &row = lines.emplace_back(picker_row(chat(i), view.now, view.failedLink));
         // Compare the names after stripping invisible characters, including unknown names.
-        groups[{row.tool, row.folder}].push_back(lines.size() - 1);
+        groups[{row.tool, row.folder}].push_back(i);
     }
-    const auto key = [&](size_t i) { return std::pair(view.rows[i].tool, view.rows[i].session); };
+    const auto key = [&](size_t i) { return std::pair(chat(i).tool, chat(i).session); };
     decltype(letters_) next;
     for (const auto &[name, group] : groups) {
         std::set<size_t> used;
@@ -327,6 +330,7 @@ std::vector<PickerRow> PickerLabels::rows(const PickerView &view) {
         }
     }
     letters_ = std::move(next);
+    lines.resize(view.rows.size());  // only the visible chats are drawn
     return lines;
 }
 

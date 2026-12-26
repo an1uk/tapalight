@@ -166,10 +166,12 @@ void Bindings::selectFromList(int key, double now) {
     }
     // Recheck before acting, even if the press landed between two refreshes.
     picker.refresh(world_.sessions());
-    if (!choosing() || !stillOffered(choice, picker.selected())) {
+    const bool changed = picker.linkChanged();
+    if (!choosing() || changed || !stillOffered(choice, picker.selected())) {
         memory_.acceptAfter = now + kLinger;
-        memory_.notice = choosing() ? "That action changed. Open the list again to see the current choices."
-                                    : "That chat is no longer in the list.";
+        if (!choosing()) memory_.notice = "That chat is no longer in the list.";
+        else if (changed) memory_.notice = "That chat changed. Open the list again to see the current chats.";
+        else memory_.notice = "That action changed. Open the list again to see the current choices.";
         closeForNow(now, true);
         return;
     }
@@ -306,6 +308,8 @@ void Bindings::tick(double now) {
 }
 
 void Bindings::releaseAll() {
+    // A tray layout change releases the old keys before installing the new ones.
+    if (choosing()) memory_.acceptAfter = (clock_ ? clock_() : seconds()) + kLinger;
     closeList();
     letGo();
 }

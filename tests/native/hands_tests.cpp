@@ -982,6 +982,49 @@ TEST(Switching_layouts_needs_no_chat_and_guards_Accept_even_on_the_new_keys) {
     CHECK(d.world.take() == tapped("Enter"));
 }
 
+TEST(A_tray_layout_change_guards_Accept_from_the_moment_it_closes_the_chat_list) {
+    Recorder world;
+    world.inFront = at::claude;
+    world.all = {Choosing::chat("one", 1)};
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys, [] { return 102.0; }};
+    bindings.set(findLayout("multi")->keys, kAll);
+    bindings.pressed(kPress, 100);
+    CHECK(bindings.choosing());
+    bindings.releaseAll();  // the tray releases the controls before applying the new layout
+    bindings.set(findLayout("vibe")->keys, kAll);
+    CHECK(!bindings.choosing());
+    world.take();
+    bindings.pressed(kLeft, 102.25);
+    CHECK(world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+    bindings.pressed(kLeft, 103.1, 0.2);  // queued during the guard
+    CHECK(world.take().empty());
+    bindings.pressed(kLeft, 103.1);
+    CHECK(world.take() == tapped("Enter"));
+}
+
+TEST(A_chat_link_change_needs_a_fresh_choice_even_after_a_refresh_or_a_dial_hold) {
+    for (int mode = 0; mode < 3; ++mode) {
+        Choosing d;
+        d.bindings.set(findLayout("multi")->keys, kAll);
+        d.world.all = {{.tool = "claude", .session = "same", .status = Status::Running, .seen = 1, .host = "local_old"}};
+        d.bindings.pressed(kPress, 100);
+        REQUIRE(d.bindings.choosing());
+        d.world.all.front().host = "local_new";
+        if (mode == 1) d.bindings.tick(100.25);
+        if (mode == 2) d.holdDial(100.25);
+        d.world.take();
+        d.bindings.pressed(kPress, 101);
+        CHECK(!d.bindings.choosing());
+        CHECK(d.world.take() == Log{"list closed", "tell That chat changed. Open the list again to see the current chats."});
+        d.bindings.pressed(kPress, 103);
+        REQUIRE(d.bindings.choosing());
+        d.world.take();
+        d.bindings.pressed(kPress, 103.25);
+        CHECK(d.world.take() == Log{"list closed", "link claude://code/continue?session=local_new"});
+    }
+}
+
 TEST(Two_quick_presses_go_to_the_newest_wait) {
     Choosing d;
     d.open();

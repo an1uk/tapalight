@@ -30,6 +30,7 @@ struct PickerView {
     std::vector<PickerOption> options = {};
     size_t option = 0;
     bool canManage = false;
+    std::vector<SessionInfo> hidden = {};  // still live, so their folder letters stay reserved
 };
 
 class Picker {
@@ -44,20 +45,23 @@ public:
     bool hasOptions() const { return !options_.empty(); }
     const PickerOption &option() const { return options_.at(option_); }
     const SessionInfo &selected() const { return rows_.at(chosen_); }
+    bool linkChanged() const;
     bool waitingOnly() const { return waitingOnly_; }
     void turn(bool right, double now);  // stops at the ends
     // Brings each row up to date where it stands, so that no chat slides under the choice. New ones go last, and those
     // that are gone are taken out. It closes if the chosen one is.
-    void refresh(const std::vector<SessionInfo> &sessions);
+    void refresh(std::vector<SessionInfo> sessions);
     bool expired(double now) const;      // it was not touched for a while
     std::optional<SessionInfo> close();  // the chosen one; nothing if it was not open
-    PickerView view(double now) const { return {rows_, chosen_, now, failedLink_, options_, option_}; }
+    PickerView view(double now) const { return {rows_, chosen_, now, failedLink_, options_, option_, false, hidden_}; }
 
 private:
-    std::vector<SessionInfo> rows_;
+    void filter(std::vector<SessionInfo> &sessions);
+    std::vector<SessionInfo> rows_, hidden_;
     std::string failedLink_;
     bool waitingOnly_ = false;
     size_t chosen_ = 0;
+    std::string linkAtSelection_;  // a refresh can change the destination without changing the session id
     double touched_ = 0;
     std::vector<PickerOption> options_;
     size_t option_ = 0;
