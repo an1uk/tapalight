@@ -1,6 +1,7 @@
 #include "core/status.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "core/json.h"
 
@@ -60,6 +61,7 @@ void StatusBoard::Session::set(Status next, double now) {
         state = next;
         since = now;
         expired = false;
+        completion = 0;
     }
     if (next != Status::Attention) pending.clear();
 }
@@ -96,10 +98,11 @@ std::optional<std::pair<double, double>> StatusBoard::Session::asking(double now
     std::optional<std::pair<double, double>> all;
     if (state != Status::Attention) return all;
     for (const Ask &ask : pending) {
-        if (now < ask.shownFrom) continue;
-        if (!all) all.emplace(ask.shownFrom, ask.shownFrom);
-        all->first = std::min(all->first, ask.shownFrom);
-        all->second = std::max(all->second, ask.shownFrom);
+        const double at = ask.showAt();
+        if (now < at) continue;
+        if (!all) all.emplace(at, at);
+        all->first = std::min(all->first, at);
+        all->second = std::max(all->second, at);
     }
     return all;
 }
@@ -115,6 +118,29 @@ void StatusBoard::Session::noteWait(double now) {
 
 void StatusBoard::forget(std::string_view tool) {
     std::erase_if(sessions_, [&](const auto &entry) { return entry.first.first == tool; });
+}
+
+void StatusBoard::nickname(const std::string &tool, const std::string &id, std::wstring name, double now) {
+    const auto found = sessions_.find({tool, id});
+    if (found != sessions_.end() && visible(found->second, now) != Status::Idle)
+        found->second.nickname = std::move(name);
+}
+
+void StatusBoard::remind(std::uint64_t serial, Reminder choice, double now) {
+    for (auto &[key, session] : sessions_) {
+        const auto ask = std::ranges::find(session.pending, serial, &Ask::serial);
+        if (ask == session.pending.end() || now < ask->shownFrom) continue;
+        if (choice == Reminder::Restore && now >= ask->mutedUntil) return;
+        session.noteWait(now);
+        switch (choice) {
+            case Reminder::Seen: ask->mutedUntil = std::numeric_limits<double>::infinity(); break;
+            case Reminder::FiveMinutes: ask->mutedUntil = now + 5 * 60; break;
+            case Reminder::FifteenMinutes: ask->mutedUntil = now + 15 * 60; break;
+            case Reminder::Restore: ask->mutedUntil = now; break;
+        }
+        session.noteWait(now);
+        return;
+    }
 }
 
 void StatusBoard::handle(const Event &e, double now) {
@@ -141,6 +167,7 @@ void StatusBoard::handle(const Event &e, double now) {
     s.place(e);
     s.noteWait(now);
     take(s, key, e, now);
+    if (!s.completion && (s.state == Status::Done || s.state == Status::Failed)) s.completion = ++nextCompletion_;
     s.noteWait(now);
 }
 
@@ -272,6 +299,13 @@ void StatusBoard::end(Session &s, const Event &e, double now) {
     }
     if (e.name == "Stop") s.proven = true;
     s.endedAs.reset();
+    // We may have missed the new prompt. A distinct turn finishing in the same state is a new result too.
+    // A repeated Stop with this turn id was already filtered out in take().
+    if (e.turn && s.completion) {
+        s.since = now;
+        s.expired = false;
+        s.completion = 0;
+    }
     // s.turn may be that of a sub-agent, which goes on.
     if (const auto &turn = e.turn ? e.turn : s.turn) ended.insert(*turn);
     s.calls.clear();
@@ -292,7 +326,7 @@ Status StatusBoard::visible(const Session &s, double now) const {
         if (now - s.seen > limit) return Status::Idle;
     }
     if (s.state == Status::Attention &&
-        std::all_of(s.pending.begin(), s.pending.end(), [&](const Ask &p) { return now < p.shownFrom; }))
+        std::all_of(s.pending.begin(), s.pending.end(), [&](const Ask &p) { return now < p.showAt(); }))
         return Status::Running;
     if (s.fork && s.state == Status::Running && !s.proven && now - s.since <= ForkHide) return Status::Idle;
     return s.state;
@@ -320,9 +354,13 @@ std::vector<SessionInfo> StatusBoard::sessions(double now) const {
                                                                   : session.since;
         all.push_back({key.first, key.second, status, session.seen, since, asks ? asks->second : 0, session.folder,
                        session.host});
-        if (asks)
-            for (const Ask &ask : session.pending)
-                if (now >= ask.shownFrom) all.back().requests.push_back({ask.shownFrom, ask.serial});
+        all.back().completion = session.completion;
+        all.back().nickname = session.nickname;
+        for (const Ask &ask : session.pending) {
+            if (now < ask.shownFrom) continue;  // still giving the tool a chance to answer itself
+            auto &list = now < ask.mutedUntil ? all.back().muted : all.back().requests;
+            list.push_back({ask.showAt(), ask.serial, ask.question, ask.tool.value_or(""), ask.at});
+        }
     }
     std::stable_sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) {
         return a.status != b.status ? a.status > b.status : a.seen > b.seen;
@@ -333,6 +371,11 @@ std::vector<SessionInfo> StatusBoard::sessions(double now) const {
 void StatusBoard::clearFinished(double) {
     for (auto &[key, s] : sessions_)
         if (s.state == Status::Done || s.state == Status::Failed) s.expired = true;
+}
+
+void StatusBoard::dismissFinished(const std::set<std::uint64_t> &completions) {
+    for (auto &[key, s] : sessions_)
+        if (s.completion && completions.contains(s.completion)) s.expired = true;
 }
 
 }  // namespace tl

@@ -8,12 +8,15 @@
 #include <optional>
 #include <string>
 
+#include "core/chat_slots.h"
 #include "core/lighting.h"
 
 namespace tl {
 
 // Opens the keypad. Throws PortError or Unsupported.
 using Connect = std::function<std::unique_ptr<LedPort>()>;
+
+enum class DialLight { Normal, Solid, Pulse };
 
 class Controller {
 public:
@@ -25,7 +28,15 @@ public:
 
     // Repaints on the next tick.
     void setLooks(const Looks &looks);
-    void setPaused(bool paused) { paused_ = paused; }
+    void setPaused(bool paused) {
+        paused_ = paused;
+        resumeAt_.reset();
+    }
+    void pauseUntil(double until) {
+        paused_ = true;
+        resumeAt_ = until;
+    }
+    std::optional<double> resumeAt() const { return resumeAt_; }
     // Shows that status's look from the next tick, for kPreview seconds, paused or not. Ignored while
     // suspended or quiet, and, unless paused, cancelled by a real "needs you".
     void preview(Status status, double now);
@@ -38,7 +49,8 @@ public:
     void resume();
     // As suspend(), ending by itself at that time.
     void quietUntil(double until);
-    void tick(double now);
+    void tick(double now, DialLight dial = DialLight::Normal, DictationCue voice = {},
+              std::optional<ChatLights> chats = {});
     // Puts the user's own lighting back now. False if a status colour may still be showing.
     bool restore();
     // What the keypad was last asked to show, a preview included.
@@ -67,6 +79,8 @@ private:
     std::unique_ptr<LedPort> port_;
     Looks looks_;
     std::optional<Status> requested_, preview_;
+    KeypadLights::Overrides overrides_{};
+    std::optional<double> resumeAt_;
     std::optional<Sweep> sweep_;
     std::optional<std::string> problem_;
     double checked_ = 0, previewUntil_ = 0, quietUntil_ = 0;

@@ -17,6 +17,7 @@
 
 #include "actions/action.h"
 #include "core/alerts.h"
+#include "core/chat_slots.h"
 #include "core/key_keeper.h"
 #include "tools/tool.h"
 
@@ -26,6 +27,8 @@ namespace {
 constexpr double kEverySecond = 1, kKeypadCheck = 3, kOwedCheck = 10, kQuiet = 60;
 constexpr double kKeysCheck = 30, kNever = std::numeric_limits<double>::infinity();
 constexpr double kKeyPoll = 0.02;     // while a key that is down holds up a change
+constexpr double kVoicePoll = 0.1;    // while the keypad sends a real dictation shortcut
+constexpr double kHeldForVoice = 0.2;  // filter short presses on another keyboard
 constexpr double kDevicePause = 0.2;  // Windows tells of one change many times over
 constexpr double kReview = 300;       // a tool's own reviewer has long answered by then; Codex's gives up after 90 s
 constexpr double kSettling = 5;       // a keypad just plugged in may take this long to answer
@@ -40,6 +43,7 @@ double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
 struct Engine::State {
     // The engine thread's alone, once it runs.
     StatusBoard board;
+    ChatSlots slots;
     LightingStore store;
     KeypadLights lights;
     Controller controller;
@@ -47,6 +51,9 @@ struct Engine::State {
     std::shared_ptr<Desk> desk;
     Keys keys;  // what the user chose for them
     int holding = -1;
+    DictationCue voice, indicated;
+    int physicalKey = -1;
+    double physicalSince = 0;
     bool watching = false, picking = false;
     std::pair<const Tool *, double> lentTo{};
     Alerts alerts;
@@ -66,6 +73,7 @@ struct Engine::State {
     std::deque<std::function<void()>> urgent, work;  // urgent: sleep, wake, sign-out, stop
     bool stopping = false;
     Snapshot published;
+    std::optional<std::wstring> requestedLayout;
     std::map<std::string, double> heard;
     std::set<std::uint64_t> toTell;  // request serials for takeAlerts()
 
@@ -83,11 +91,16 @@ struct Engine::State {
     }
 
     void apply(const Config &config) {
+        {
+            const std::lock_guard lock(mutex);
+            published.layoutNames = layoutNames(config);
+        }
         controller.setLooks(config.looks);
         board.setDoneTimeout(config.clearMinutes * 60.0, seconds());
         alertWhen = config.alert;
         if (config.keys == keys) return;
         keys = config.keys;
+        slots.configure(keys);
         keysSoon(0);
     }
 
@@ -159,9 +172,47 @@ struct Engine::State {
         wake.notify_one();
     }
 
+    // The keypad itself sends some dictation shortcuts. Check only a key already lent for that purpose.
+    // Ignore a brief tap (often a space typed on another keyboard).
+    int physicalDictation() const {
+        if (watching || asleep || controller.paused() || holding >= 0 || voice.state == Voice::Return ||
+            seconds() < quietUntil) return -1;
+        for (int key = 0; key < kLeds; ++key) {
+            const auto &lent = keeper.lent(key);
+            if (lent && *lent != neutralKey(key) && bindingOf(keys, key).action == "ai-dictate") return key;
+        }
+        return -1;
+    }
+
+    DictationCue feedback(double now) {
+        const int key = physicalDictation();
+        if (key >= 0 && desk->down(*keeper.lent(key))) {
+            if (physicalKey != key) physicalSince = now;
+            physicalKey = key;
+            if (now - physicalSince >= kHeldForVoice) {
+                if (voice.state == Voice::Ready) voice = {};
+                return {key, Voice::Active};
+            }
+        } else {
+            physicalKey = -1;
+        }
+        if (watching || voice.key < 0 || bindingOf(keys, voice.key).action != "ai-dictate") return {};
+        if (voice.state == Voice::Ready && holding < 0 && key != voice.key) return {};
+        return voice;
+    }
+
     void step() {
         const double now = seconds();
-        controller.tick(now);
+        auto sessions = board.sessions(now);
+        const auto chats = slots.assign(sessions);
+        DialLight dial = DialLight::Normal;
+        const bool waitingOnly = keys.press.action == "ai-review-waiting";
+        if (keys.press.action == "ai-review" || waitingOnly)
+            dial = picking || reviewLink(sessions, waitingOnly).empty() ? DialLight::Pulse : DialLight::Solid;
+        // A press can arrive during the keypad writes. It must already see the choice the new light advertises.
+        publishSessions(std::move(sessions));
+        indicated = feedback(now);
+        controller.tick(now, dial, indicated, chats);
         keeper.letGoOwed();
         tendKeys();
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
@@ -181,17 +232,20 @@ struct Engine::State {
         }, controller.paused());
     }
 
+    void publishSessions(std::vector<SessionInfo> sessions) {
+        const std::lock_guard lock(mutex);
+        published.sessions = std::move(sessions);
+    }
+
     void publish() {
-        const double at = seconds();
-        auto sessions = board.sessions(at);
-        const auto waited = lookForWaits(sessions, at);
+        // This thread is the only writer. Other threads only take copies of these sessions.
+        const auto waited = lookForWaits(published.sessions, seconds());
         {
             const std::lock_guard lock(mutex);
             published.keys = keys;
             published.keysTaken = keeper.taken();
             published.keysProblem = keeper.problem();
             published.keysNews = keeper.news();
-            published.sessions = std::move(sessions);
             // A chat can still be waiting after the request we meant to tell of was answered.
             if (!toTell.empty()) {
                 std::set<std::uint64_t> pending;
@@ -221,6 +275,8 @@ struct Engine::State {
         const std::lock_guard lock(mutex);
         published.shown = controller.shown();
         published.paused = controller.paused();
+        published.resumeAt = controller.resumeAt();
+        published.voice = indicated.state;
         published.restoreOwed = owed;
         published.problem = problem ? problem : configProblem;
         published.keypad = keypad;
@@ -251,8 +307,24 @@ struct Engine::State {
                 // A light of a sweep is due. Only this thread touches the controller.
                 if (!asleep) wait = std::clamp(controller.due() - now, 0.005, wait);
                 if (keeper.waiting()) wait = std::min(wait, kKeyPoll);
-                wake.wait_for(lock, std::chrono::duration<double>(wait),
-                              [&] { return stopping || !urgent.empty() || !work.empty(); });
+                const auto ready = [&] { return stopping || !urgent.empty() || !work.empty(); };
+                // Polling a held shortcut need not re-read the configuration or publish at that rate.
+                const double due = now + wait;
+                for (;;) {
+                    const bool poll = wait > kVoicePoll && physicalDictation() >= 0;
+                    const auto delay = std::chrono::duration<double>(poll ? kVoicePoll : wait);
+                    if (wake.wait_for(lock, delay, ready) || !poll) break;
+                    lock.unlock();
+                    bool changedCue = false;
+                    try {
+                        changedCue = feedback(seconds()) != indicated;
+                    } catch (const std::exception &) {
+                        changedCue = true;  // iterate() reports the problem
+                    }
+                    lock.lock();
+                    if (changedCue) break;
+                    wait = due - seconds();
+                }
                 auto &next = urgent.empty() ? work : urgent;
                 if (!next.empty()) {
                     action = std::move(next.front());
@@ -338,6 +410,10 @@ void Engine::setPaused(bool paused) {
     state_->post([state = state_.get(), paused] { state->controller.setPaused(paused); });
 }
 
+void Engine::pauseFor(double duration) {
+    state_->post([state = state_.get(), duration] { state->controller.pauseUntil(seconds() + duration); });
+}
+
 void Engine::forget(std::string tool) {
     state_->post([state = state_.get(), tool = std::move(tool)] {
         state->board.forget(tool);
@@ -348,6 +424,39 @@ void Engine::forget(std::string tool) {
 
 void Engine::clearFinished() {
     state_->post([state = state_.get()] { state->board.clearFinished(seconds()); });
+}
+
+void Engine::dismissFinished(std::set<std::uint64_t> completions) {
+    state_->post([state = state_.get(), ids = std::move(completions)] { state->board.dismissFinished(ids); });
+}
+
+void Engine::remind(std::uint64_t serial, Reminder choice) {
+    state_->post([state = state_.get(), serial, choice] { state->board.remind(serial, choice, seconds()); });
+}
+
+void Engine::pin(ChatSlot slot, const SessionInfo &session, bool pinned) {
+    state_->post([state = state_.get(), slot, tool = session.tool, id = session.session, pinned] {
+        if (state->board.sessionStatus(tool, id, seconds()) != Status::Idle)
+            state->slots.pin(slot, tool, id, pinned);
+    });
+}
+
+void Engine::nickname(const SessionInfo &session, std::wstring name) {
+    state_->post([state = state_.get(), tool = session.tool, id = session.session, name = std::move(name)] {
+        state->board.nickname(tool, id, name, seconds());
+    });
+}
+
+void Engine::requestLayout(std::wstring name) {
+    state_->post([state = state_.get(), name = std::move(name)] {
+        const std::lock_guard lock(state->mutex);
+        state->requestedLayout = name;
+    });
+}
+
+std::optional<std::wstring> Engine::takeLayout() {
+    const std::lock_guard lock(state_->mutex);
+    return std::exchange(state_->requestedLayout, std::nullopt);
 }
 
 std::vector<SessionInfo> Engine::takeAlerts() {
@@ -372,8 +481,11 @@ void Engine::frontChanged() {
     state_->post([] {});  // each step looks at what is in front by then
 }
 
-void Engine::setHolding(int key) {
-    state_->post([state = state_.get(), key] { state->holding = key; });
+void Engine::setHolding(int key, DictationCue cue) {
+    state_->post([state = state_.get(), key, cue] {
+        state->holding = key;
+        state->voice = cue;
+    });
 }
 
 void Engine::letGoOfLent() {
@@ -425,6 +537,9 @@ bool call(const std::shared_ptr<State> &state, std::function<void()> action) {
     auto finished = done->get_future();
     if (!state->post([raw = state.get(), action = std::move(action), done] {
             action();
+            auto sessions = raw->board.sessions(seconds());
+            raw->slots.assign(sessions);
+            raw->publishSessions(std::move(sessions));
             raw->publish();
             done->set_value();
         }, true))

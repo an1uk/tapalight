@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iterator>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 
 #include "core/text.h"
@@ -86,6 +87,38 @@ std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<s
     return text;
 }
 
+std::wstring voice_text(Voice voice) {
+    switch (voice) {
+        case Voice::Ready: return L"Ready for dictation";
+        case Voice::Active: return L"Dictation shortcut active";
+        case Voice::Return: return L"Return to the dictation app to finish";
+        case Voice::Off: return {};
+    }
+    return {};
+}
+
+std::vector<std::pair<Status, std::wstring>> tray_counts(const std::vector<SessionInfo> &sessions) {
+    std::vector<std::pair<Status, std::wstring>> lines;
+    for (Status status : {Status::Attention, Status::Running, Status::Done, Status::Failed}) {
+        const auto n = std::ranges::count(sessions, status, &SessionInfo::status);
+        if (!n) continue;
+        if (status == Status::Running) {
+            const auto quiet = std::ranges::count_if(sessions, [](const auto &session) {
+                return session.status == Status::Running && !session.muted.empty();
+            });
+            std::wstring line;
+            if (quiet < n) line = std::to_wstring(n - quiet) + L" working";
+            if (quiet) line += (line.empty() ? L"" : L", ") + std::to_wstring(quiet) + L" waiting quietly";
+            lines.emplace_back(status, std::move(line));
+            continue;
+        }
+        const auto what = status == Status::Attention ? (n == 1 ? L" chat needs you" : L" chats need you")
+                          : status == Status::Done    ? L" finished" : L" failed";
+        lines.emplace_back(status, std::to_wstring(n) + what);
+    }
+    return lines;
+}
+
 std::wstring window_problem_text(const std::string &action, const std::vector<std::string> &problems,
                                  const std::vector<std::pair<std::wstring, std::string>> &tools) {
     const auto ofATool = [&](const std::string &message) {
@@ -104,18 +137,74 @@ std::wstring window_problem_text(const std::string &action, const std::vector<st
     return all;
 }
 
-std::wstring menu_text(std::string_view problem) {
-    constexpr size_t kMost = 80, kHead = 30;
-    std::wstring text = shown_text(problem);
-    if (text.size() > kMost) {
+static std::wstring menu_line(std::wstring text, size_t limit, size_t keep) {
+    if (text.size() > limit) {
         // The start says which file and the end what is wrong with it, so the middle goes.
-        size_t head = kHead, tail = text.size() - (kMost - kHead - 1);
+        size_t head = keep, tail = text.size() - (limit - keep - 1);
         if (text[head - 1] >= 0xD800 && text[head - 1] <= 0xDBFF) head--;
         if (text[tail] >= 0xDC00 && text[tail] <= 0xDFFF) tail++;
         text = text.substr(0, head) + L'\u2026' + text.substr(tail);
     }
     for (size_t at = text.find(L'&'); at != std::wstring::npos; at = text.find(L'&', at + 2)) text.insert(at, 1, L'&');
     return text;
+}
+
+std::wstring menu_text(std::string_view problem) { return menu_line(shown_text(problem), 80, 30); }
+
+std::wstring tray_chat(const PickerRow &row, bool showDestination) {
+    return menu_line(row.tool, 24, 16) + L"  " + menu_line(row.folder, 30, 18) + L"\t" + row.state +
+           (showDestination ? L"  \u00b7  " + row.destination : L"");
+}
+
+// Match the hook's name grammar even for datagrams from another program. Never display arguments or paths.
+static std::wstring operation(const Request &request) {
+    const auto &name = request.toolName;
+    if (name.empty() || name.size() > 80 || !std::ranges::all_of(name, [](unsigned char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                   c == '_' || c == '.' || c == '-' || c == ':';
+        })) return {};
+    return menu_line(shown_text(name), 26, 12);
+}
+
+static std::wstring requestLabel(const Request &request, double now) {
+    const auto op = operation(request);
+    std::wstring label = request.question ? L"Question" : op.empty() ? L"Permission" : op + L" permission";
+    label += L" #" + std::to_wstring(request.serial);
+    const auto age = static_cast<long long>(std::max(0.0, now - request.requested));
+    label += L"  \u00b7  " + (age < 60 ? std::to_wstring(age) + L" sec" :
+                             age < 3600 ? std::to_wstring(age / 60) + L" min" : std::to_wstring(age / 3600) + L" h");
+    if (std::isinf(request.shownFrom)) label += L"  (seen)";
+    else if (request.shownFrom > now)
+        label += L"  (snoozed for " + std::to_wstring(static_cast<int>(std::ceil((request.shownFrom - now) / 60))) +
+                 L" min)";
+    return label;
+}
+
+std::wstring tray_request(const PickerRow &row, const Request &request, double now) {
+    return menu_line(row.tool, 24, 16) + L"  " + menu_line(row.folder, 30, 18) + L"  " + requestLabel(request, now);
+}
+
+PickerRow option_row(const PickerOption &option, double now) {
+    const bool first = option.slot == ChatSlot::A;
+    std::wstring action, detail;
+    switch (option.command) {
+        case PickerCommand::Layout: action = option.layout; break;
+        case PickerCommand::Open: action = L"Open chat"; break;
+        case PickerCommand::Pin: action = first ? L"Pin to chat A" : L"Pin to chat B"; break;
+        case PickerCommand::Unpin: action = first ? L"Unpin chat A" : L"Unpin chat B"; break;
+        case PickerCommand::Clear: action = L"Clear finished result"; break;
+        case PickerCommand::Back: action = L"Back to chats"; break;
+        case PickerCommand::Remind:
+            detail = requestLabel(option.request, now);
+            switch (option.reminder) {
+                case Reminder::Seen: action = L"I've seen this"; break;
+                case Reminder::FiveMinutes: action = L"Remind me in 5 minutes"; break;
+                case Reminder::FifteenMinutes: action = L"Remind me in 15 minutes"; break;
+                case Reminder::Restore: action = L"Restore reminder"; break;
+            }
+            break;
+    }
+    return {std::move(action), {}, std::move(detail)};
 }
 
 std::wstring app_name(const Tool &tool) {
@@ -160,29 +249,85 @@ std::wstring known_name(const std::string &id) {
     return plain ? shown_text(id) : L"";
 }
 
-// Without what is not to be seen and what turns the letters after it around.
-std::wstring plain_line(std::string_view text) {
-    std::wstring line = shown_text(text);
-    std::erase_if(line, [](wchar_t c) {
-        return c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x61C || (c >= 0x200B && c <= 0x200F) ||
-               (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF;
-    });
-    return line;
-}
-
 }  // namespace
 
-PickerRow picker_row(const SessionInfo &session, double now) {
-    std::wstring tool = known_name(session.tool), folder = plain_line(session.folder);
+PickerRow picker_row(const SessionInfo &session, double now, std::string_view failedLink) {
+    std::wstring tool = known_name(session.tool), folder = cleanName(session.nickname);
+    if (folder.empty()) folder = cleanName(shown_text(session.folder));
     std::wstring state = status_text(session.status, false);
     if (session.status == Status::Attention) {
-        const auto minutes = static_cast<long long>(std::max(0.0, now - session.since) / 60);
+        const size_t questions = std::ranges::count_if(session.requests, &Request::question);
+        const size_t permissions = session.requests.size() - questions;
+        if (questions) state = std::to_wstring(questions) + (questions == 1 ? L" question" : L" questions");
+        if (permissions)
+            state = (questions ? state + L", " : L"") + std::to_wstring(permissions) +
+                    (permissions == 1 ? L" permission request" : L" permission requests");
+        double since = session.since;
+        if (permissions == 1 && !questions) {
+            const auto op = operation(session.requests.front());
+            if (!op.empty()) {
+                state = op + L" permission";
+                since = session.requests.front().requested;
+            }
+        }
+        const auto minutes = static_cast<long long>(std::max(0.0, now - since) / 60);
         state += minutes < 1    ? L", under 1 min"
                  : minutes < 60 ? L", " + std::to_wstring(minutes) + L" min"
                                 : L", " + std::to_wstring(minutes / 60) + L" h";
     }
+    if (!session.muted.empty()) {
+        if (session.requests.empty()) state = L"Waiting quietly";
+        else state += L", " + std::to_wstring(session.muted.size()) + L" muted";
+    }
+    if (session.slot != ChatSlot::Unassigned) {
+        const bool first = session.slot == ChatSlot::A;
+        const std::wstring key = session.hasKeyLight ? (first ? L"Left key" : L"Middle key")
+                                                    : (first ? L"Chat A" : L"Chat B");
+        state = key + (session.pinned ? L" (pinned), " : L", ") + state;
+    }
+    const auto link = sessionLink(session);
+    const wchar_t *destination = !failedLink.empty() && link.uri == failedLink ? L"Link failed"
+                               : link.destination == Destination::Chat        ? L"Chat link"
+                               : link.destination == Destination::WaitingList ? L"Waiting list"
+                                                                              : L"Check tab";
     return {tool.empty() ? L"unknown tool" : std::move(tool), folder.empty() ? L"folder not known" : std::move(folder),
-            std::move(state)};
+            std::move(state), destination};
+}
+
+std::vector<PickerRow> PickerLabels::rows(const PickerView &view) {
+    std::vector<PickerRow> lines;
+    std::map<std::pair<std::wstring, std::wstring>, std::vector<size_t>> groups;
+    for (const auto &session : view.rows) {
+        const auto &row = lines.emplace_back(picker_row(session, view.now, view.failedLink));
+        // Compare the names after stripping invisible characters, including unknown names.
+        groups[{row.tool, row.folder}].push_back(lines.size() - 1);
+    }
+    const auto key = [&](size_t i) { return std::pair(view.rows[i].tool, view.rows[i].session); };
+    decltype(letters_) next;
+    for (const auto &[name, group] : groups) {
+        std::set<size_t> used;
+        // Reserve surviving letters first, even if a new arrival is now first in the list.
+        for (size_t i : group) {
+            const auto old = letters_.find(key(i));
+            if (old != letters_.end() && used.insert(old->second).second) next.emplace(old->first, old->second);
+        }
+        if (group.size() == 1) continue;
+        size_t free = 1;
+        for (size_t i : group) {
+            size_t &number = next[key(i)];
+            if (!number) {
+                while (used.contains(free)) ++free;
+                number = free++;
+            }
+            std::wstring letter;
+            for (size_t n = number; n; n = (n - 1) / 26)
+                letter.insert(letter.begin(), static_cast<wchar_t>(L'A' + (n - 1) % 26));
+            // Put the distinction first so that even a long folder name cannot push it out of view.
+            lines[i].folder = L"[" + letter + L"] " + lines[i].folder;
+        }
+    }
+    letters_ = std::move(next);
+    return lines;
 }
 
 std::wstring alert_text(const std::vector<SessionInfo> &waiting) {
@@ -191,12 +336,23 @@ std::wstring alert_text(const std::vector<SessionInfo> &waiting) {
     return (tool ? std::wstring(tool->name) : L"An AI session") + L" needs you.";
 }
 
+static std::wstring picker_line(const PickerRow &row) {
+    std::wstring line = row.tool;
+    for (const auto *part : {&row.folder, &row.state, &row.destination})
+        if (!part->empty()) line += L", " + *part;
+    return line;
+}
+
+std::wstring picker_selection(const std::vector<PickerRow> &rows, size_t chosen) {
+    if (chosen >= rows.size()) return {};
+    return std::to_wstring(chosen + 1) + L" of " + std::to_wstring(rows.size()) + L", " + picker_line(rows[chosen]);
+}
+
 std::wstring picker_title(const std::vector<PickerRow> &rows, size_t chosen, bool simulated) {
     if (!simulated) return L"AI sessions";
     std::wstring text;
     for (size_t i = 0; i < rows.size(); i++)
-        text += (i ? L"\n" : L"") + std::wstring(i == chosen ? L"> " : L"  ") + rows[i].tool + L", " + rows[i].folder +
-                L", " + rows[i].state;
+        text += (i ? L"\n" : L"") + std::wstring(i == chosen ? L"> " : L"  ") + picker_line(rows[i]);
     return text;
 }
 

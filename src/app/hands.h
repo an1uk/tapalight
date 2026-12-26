@@ -26,7 +26,8 @@ struct Grabber {
 // never goes back.
 class Bindings {
 public:
-    Bindings(World &world, Grabber &grabber) : world_(world), grabber_(grabber) {}
+    Bindings(World &world, Grabber &grabber, double (*clock)() = nullptr)
+        : world_(world), grabber_(grabber), clock_(clock) {}
 
     // Takes the keys of the controls that are both in taken (bits) and have an action. If the user has chosen anew, or
     // the control that is held is no longer in taken, it lets go of what is held first. Tries again for a key it could
@@ -36,10 +37,13 @@ public:
     // A press that comes while pressed() is still doing another action. Done at once if its action may be,
     // apart from what the other action holds and has to say. Any other press is ignored.
     void pressedMeanwhile(int key, double now);
+    // Explicit navigation from the tray, independent of the current keypad layout.
+    void visit(const SessionInfo &shown, bool waitingOnly, double now);
     void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
     void releaseAll();  // and closes the list
-    bool busy() const { return held_ || memory_.dictating.active(); }
+    bool busy() const { return held_ || dialDown_ || memory_.dictating.active(); }
     bool owing() const { return memory_.dictating.owes(); }  // a release is to be tried again, by tick()
+    bool ready() const { return memory_.dictating.feedback() == Voice::Ready; }
     bool choosing() const { return memory_.picker.isOpen(); }  // the list is open, and tick() keeps it up to date
     bool showing() const { return shown_; }  // or it is still to be taken away, or the dial to be given back, by tick()
     bool mayBeDown() const { return memory_.dictating.mayBeDown(); }  // it is of a key that may still be down
@@ -57,10 +61,12 @@ private:
 
     World &world_;
     Grabber &grabber_;
+    double (*clock_)();
     Keys keys_;
     unsigned taken_ = 0, grabbed_ = 0, refused_ = 0;
     Memory memory_;
     std::optional<Held> held_;  // one at most: only dictation holds anything
+    std::optional<double> dialDown_;  // a tap chooses on release. A hold opens the options
     bool shown_ = false;             // the list was shown, and has not been taken away since
     // For a moment after the list went, or could not come, a press of the dial does nothing: it was probably meant for
     // the list, and its own action may approve something.
@@ -72,6 +78,8 @@ private:
     std::optional<Linger> linger_;
     std::function<void(int)> seen_;
     int told_ = -1;  // what World::holding() was last told
+    int dictationKey_ = -1;
+    DictationCue cue_;
     std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
     void letGo();
@@ -80,6 +88,7 @@ private:
     void hide();
     std::optional<SessionInfo> closeList();
     bool usesList(int key, double now);
+    void selectFromList(int key, double now);
     void tellHeld();
     void tellWhy(const Memory &memory, double now);
 };
@@ -94,6 +103,7 @@ public:
 
     // As Bindings::set(). Does not wait, and costs little if nothing has changed.
     void set(const Keys &keys, unsigned taken);
+    void visit(const SessionInfo &shown, bool waitingOnly);
     // Lets go of what is held. Returns when that is done, or after 1 s.
     void releaseAll();
     // Lets go of everything, for good. Waits as releaseAll() does.

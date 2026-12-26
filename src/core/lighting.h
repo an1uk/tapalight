@@ -53,7 +53,9 @@ public:
     // May write files.
     bool painted();
     // Nothing restores the user's own lighting. A sweeping look is not for here: see prepare() and step().
-    void apply(LedPort &port, std::optional<Look> look);
+    // Overrides, including a single lit key at idle, are saved in the same write as the other lights.
+    using Overrides = std::array<std::optional<Look>, kLeds>;
+    void apply(LedPort &port, std::optional<Look> look, const Overrides &overrides = {});
 
     // Makes ready for step(): puts on disk that the keypad is painted and every record that these looks can
     // make of any light, and writes nothing to the keypad. Throws as apply() does.

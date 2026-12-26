@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 #include "actions/action.h"
 #include "core/text.h"
@@ -10,14 +11,45 @@
 
 namespace tl {
 
+SessionLink sessionLink(const SessionInfo &session) {
+    const Tool *tool = findTool(session.tool);
+    if (const AiApp *app = tool ? tool->app : nullptr) {
+        if (app->hostLink && safeSessionId(session.host)) return {Destination::Chat, app->hostLink + session.host};
+        if (app->sessionLink && safeSessionId(session.session))
+            return {Destination::Chat, app->sessionLink + session.session};
+        if (app->waitingLink && (session.status == Status::Attention || !session.muted.empty()))
+            return {Destination::WaitingList, app->waitingLink};
+    }
+    return {Destination::AppOrTerminal, {}};
+}
+
+std::string reviewLink(const std::vector<SessionInfo> &sessions, bool waitingOnly) {
+    const SessionInfo *only = nullptr;
+    for (const auto &session : sessions) {
+        if (waitingOnly && session.status != Status::Attention) continue;
+        if (only) return {};
+        only = &session;
+    }
+    if (!only) return {};
+    const auto link = sessionLink(*only);
+    return link.destination == Destination::Chat ? link.uri : std::string{};
+}
+
 namespace {
 
 constexpr const wchar_t *kGroup = L"AI";
 constexpr double kWaitForApp = 2;     // seconds for the app to come to the front
+constexpr double kReadyTime = 5;      // seconds to show that the next press dictates in the app just opened
 constexpr double kLongestTalk = 300;  // seconds after which a held key is let go
 constexpr double kRepeat = 0.03;      // seconds between the repeats of a held key
 constexpr double kStopOwed = 60;      // seconds; the tap would start an app that has stopped by itself since
 constexpr double kTooLate = 0.5;      // seconds after which Accept no longer acts: what it approves may have changed
+constexpr double kAfterSwitch = 1;    // seconds after asking Windows to change chats
+
+double afterOpening(const Call &call) { return call.clock ? call.clock() : call.now; }
+
+// Count from when Windows returned, even if the press of Accept is already waiting in the queue.
+void guardAccept(const Call &call) { call.memory.acceptAfter = afterOpening(call) + kAfterSwitch; }
 
 // Whether that is where it is to be. Tools may share an app, which is then said to be the first one's.
 bool isAt(const Front &front, const Front &wanted) {
@@ -46,13 +78,8 @@ struct Going {
 Going openSession(World &world, const SessionInfo &session) {
     const Front before = world.front();
     const Tool *tool = findTool(session.tool);
-    if (const AiApp *app = tool ? tool->app : nullptr) {
-        std::string link;
-        if (app->hostLink && safeSessionId(session.host)) link = app->hostLink + session.host;
-        else if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
-        else if (app->waitingLink && session.status == Status::Attention) link = app->waitingLink;
-        if (!link.empty() && world.openLink(link)) return {{tool}, Went::Linked};
-    }
+    const auto link = sessionLink(session);
+    if (!link.uri.empty() && world.openLink(link.uri)) return {{tool}, Went::Linked};
     const Front to = bringAppOrTerminal(world, tool);
     return {to, !to ? Went::Nowhere : isAt(before, to) ? Went::AlreadyThere : Went::Forward};
 }
@@ -134,6 +161,7 @@ void attention(const Call &call) {
         return;
     }
     const Went went = openSession(call.world, *session).went;
+    guardAccept(call);
     if (went == Went::Nowhere) call.memory.notice = kNoWindow;
     if (went == Went::AlreadyThere)
         call.memory.notice = session->status == Status::Attention
@@ -143,6 +171,30 @@ void attention(const Call &call) {
 
 void choose(const Call &call) {
     if (!call.memory.picker.open(call.world.sessions(), call.now)) call.memory.notice = kNoChat;
+}
+
+void switchLayout(const Call &call) {
+    call.memory.picker.openLayouts(call.world.layoutNames(), call.now);
+}
+
+// Only skip the list for a link to the sole matching chat. Never jump straight to an arbitrary terminal.
+template <bool waitingOnly> void review(const Call &call) {
+    auto sessions = call.world.sessions();
+    auto link = reviewLink(sessions, waitingOnly);
+    if (!link.empty()) {
+        const bool opened = call.world.openLink(link);
+        guardAccept(call);
+        if (opened) return;
+        call.memory.notice = "The chat link did not open. Check the chat if you go to its app or terminal.";
+    }
+    if (!call.memory.picker.open(std::move(sessions), afterOpening(call), std::move(link), waitingOnly))
+        call.memory.notice = kNoChat;
+}
+
+template <ChatSlot slot> void visitSlot(const Call &call) {
+    for (const auto &session : call.world.sessions())
+        if (session.slot == slot) return goTo(call, session);
+    call.memory.notice = "There is no chat on that key yet.";
 }
 
 // Where Enter and Esc may go. In an editor they may land in the text too: that is all there is to go by.
@@ -159,6 +211,8 @@ void accept(const Call &call) {
     if (!answers(call.world.front()))
         call.memory.notice = "Accept works only while an AI app, a terminal, VS Code or Cursor is in front.";
     else if (call.waited > kTooLate) call.memory.notice = kAcceptLate;
+    else if (call.memory.acceptAfter > 0 && call.now - call.waited < call.memory.acceptAfter)
+        call.memory.notice = "Accept pressed nothing. Check the chat before pressing Accept again.";
     // With Ctrl, Shift, Alt or the Windows key Enter is another key: a new line, or another answer.
     else if (call.world.modifierHeld()) call.memory.notice = kAcceptHeld;
     else tap(call.world, {{VK_RETURN}});
@@ -171,14 +225,17 @@ void notOpened(const Call &call, const Tool &tool) {
 }
 void openApp(const Call &call) {
     const Tool *tool = findTool(call.binding.value);
-    if (tool && tool->app && !call.world.bringForward(*tool) && !call.world.startApp(*tool)) notOpened(call, *tool);
+    if (!tool || !tool->app) return;
+    if (!call.world.bringForward(*tool) && !call.world.startApp(*tool)) notOpened(call, *tool);
+    guardAccept(call);
 }
 
 bool hasNewLink(const Tool &tool) { return tool.app && tool.app->newLink; }
 void newSession(const Call &call) {  // no text goes with the link
     const Tool *tool = findTool(call.binding.value);
-    if (tool && hasNewLink(*tool) && !call.world.openLink(tool->app->newLink) && !call.world.bringForward(*tool))
-        notOpened(call, *tool);
+    if (!tool || !hasNewLink(*tool)) return;
+    if (!call.world.openLink(tool->app->newLink) && !call.world.bringForward(*tool)) notOpened(call, *tool);
+    guardAccept(call);
 }
 
 // The key is the tool's own, and one for each press: held, it would run through the modes. Never Enter.
@@ -227,7 +284,7 @@ void stepSessions(const Call &call) {
 }
 
 void startDictating(const Call &call) {
-    if (!call.memory.dictating.press(call.world, call.dictation, call.now))
+    if (!call.memory.dictating.press(call))
         call.memory.notice = "The app to dictate to was not found. Bring an AI app or a terminal to the front.";
 }
 void stopDictating(const Call &call) { call.memory.dictating.release(call.world); }
@@ -246,7 +303,15 @@ constexpr Action kActions[] = {
     {.id = "ai-mode", .name = L"Switch mode", .group = kGroup, .kind = Kind::Key, .press = mode, .caption = L"Mode",
      .common = 5},
     {.id = "ai-choose", .name = L"Choose an AI session", .group = kGroup, .kind = Kind::Key, .press = choose,
-     .caption = L"Choose chat"},
+     .caption = L"Chats"},
+    {.id = "ai-review", .name = L"Review chats (open one or choose)", .group = kGroup, .kind = Kind::Key,
+     .press = review<false>, .caption = L"Review chats"},
+    {.id = "ai-review-waiting", .name = L"Review waiting chats", .group = kGroup, .kind = Kind::Key,
+     .press = review<true>, .caption = L"Waits"},
+    {.id = "ai-slot-a", .name = L"Go to chat A", .group = kGroup, .kind = Kind::Key,
+     .press = visitSlot<ChatSlot::A>, .caption = L"Chat A"},
+    {.id = "ai-slot-b", .name = L"Go to chat B", .group = kGroup, .kind = Kind::Key,
+     .press = visitSlot<ChatSlot::B>, .caption = L"Chat B"},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
@@ -257,6 +322,8 @@ constexpr Action kActions[] = {
      .press = clearLights, .caption = L"Clear light"},
     {.id = "sessions", .name = L"Step through the AI sessions", .group = kGroup, .kind = Kind::Turn,
      .press = stepSessions, .caption = L"Sessions", .common = 2},
+    {.id = "switch-layout", .name = L"Switch layout", .group = L"Keypad", .kind = Kind::Key,
+     .press = switchLayout, .caption = L"Layout"},
 };
 
 }  // namespace
@@ -265,7 +332,10 @@ namespace ai { extern constinit const std::span<const Action> actions{kActions};
 
 void goTo(const Call &call, const SessionInfo &session) {
     const Went went = openSession(call.world, session).went;
+    guardAccept(call);
     if (went == Went::Nowhere) call.memory.notice = kNoWindow;
+    if (went == Went::Forward && !sessionLink(session).uri.empty())
+        call.memory.notice = "The link did not open. Check which chat is in front before pressing Accept.";
     if (went == Went::AlreadyThere)
         call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat "
                              "itself.";
@@ -277,31 +347,49 @@ bool safeSessionId(std::string_view id) {
     });
 }
 
-bool Dictating::press(World &world, const Dictation &dictation, double now) {
+bool Dictating::press(const Call &call) {
+    World &world = call.world;
+    const double now = call.now;
     release(world);  // a press that is still on has lost its release
     stage_ = Stage::Waiting;  // so that an app that is still listening is not stopped only to be started again
     const bool settled = settle(world, now);
     stage_ = Stage::Idle;
     if (!settled) return true;
-    dictation_ = dictation;
+    dictation_ = call.dictation;
     pressed_ = repeated_ = now;
     place_ = world.front();
     if (listener(world.sessions(), place_)) {
         begin(world);
         return true;
     }
+    stage_ = Stage::Waiting;
     place_ = go(world);
+    if (place_) guardAccept(call);
+    if (stage_ == Stage::Idle) return true;  // Stop arrived during go(). Never start on a later tick.
+    if (!place_) stage_ = Stage::Idle;
     if (hearsRealKeysOnly(listener({}, place_), place_)) {  // the next press is the keypad's own
         last_ = place_;
         lastPressed_ = now;
-    } else if (place_) {
-        stage_ = Stage::Waiting;
+        stage_ = Stage::Idle;
+        readyUntil_ = afterOpening(call) + kReadyTime;
     }
     waiting_.reset();  // from the first tick, as opening the app may have taken a while
     return static_cast<bool>(place_);
 }
 
+void Dictating::cancelPending() {
+    if (stage_ == Stage::Waiting) stage_ = Stage::Idle;
+    readyUntil_.reset();
+}
+
+Voice Dictating::feedback() const {
+    if (stage_ == Stage::Talking) return Voice::Active;
+    if (owes()) return Voice::Return;
+    return stage_ == Stage::Waiting || readyUntil_ ? Voice::Ready : Voice::Off;
+}
+
 void Dictating::release(World &world) {
+    readyUntil_.reset();
     if (stage_ == Stage::Talking) {
         if (!tapped_) {
             if (!world.up(chord_)) up_ = chord_;
@@ -340,6 +428,7 @@ bool Dictating::settle(World &world, double now) {
 }
 
 void Dictating::tick(World &world, double now) {
+    if (readyUntil_ && now >= *readyUntil_) readyUntil_.reset();
     const double elapsed = now - pressed_;
     const bool settled = stage_ == Stage::Talking || settle(world, now);
     if (stage_ == Stage::Waiting) {

@@ -167,3 +167,30 @@ TEST(what_was_in_front_counts_also_while_nothing_is_to_be_told) {
     CHECK(quietly(30, 40) == 0);
     CHECK(r.look({waiting(30)}, 41) == 1);  // nobody saw that one
 }
+
+TEST(A_snooze_rearms_only_its_own_alert_while_another_wait_in_the_chat_stays_visible) {
+    StatusBoard board;
+    Rig r;
+    Event e;
+    e.tool = "claude";
+    e.name = "PermissionRequest";
+    e.session = "chat";
+    board.handle(e, 1);
+    board.handle(e, 2);
+    const auto id = board.sessions(3).front().requests.front().serial;
+    CHECK(r.look(board.sessions(7), 7) == 2);
+    board.remind(id, Reminder::FiveMinutes, 10);
+    CHECK(r.look(board.sessions(15), 15) == 0);
+    CHECK(r.look(board.sessions(310), 310) == 0);
+    CHECK(r.look(board.sessions(314.9), 314.9) == 0);
+    CHECK(r.alerts.look(board.sessions(315), 315, r.when, [](const auto &) { return false; }, true).empty());
+    CHECK(r.alerts.look(board.sessions(316), 316, r.when, [](const auto &) { return false; }) ==
+          std::vector<std::uint64_t>{id});
+    CHECK(r.look(board.sessions(320), 320) == 0);
+    board.remind(id, Reminder::Seen, 321);
+    board.remind(id, Reminder::Restore, 322);
+    r.atHand = true;
+    CHECK(r.look(board.sessions(322), 322) == 0);
+    r.atHand = false;
+    CHECK(r.look(board.sessions(330), 330) == 0);
+}

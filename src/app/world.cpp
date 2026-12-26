@@ -32,14 +32,33 @@ struct EngineWorld : World {
         const auto there = engine.lock();
         return there ? there->snapshot().sessions : std::vector<SessionInfo>{};
     }
+    std::vector<std::wstring> layoutNames() override {
+        const auto there = engine.lock();
+        return there ? there->snapshot().layoutNames : std::vector<std::wstring>{};
+    }
+    void switchLayout(const std::wstring &name) override {
+        if (const auto there = engine.lock()) there->requestLayout(name);
+    }
+    void manageChat(const SessionInfo &chat, const PickerOption &choice) override {
+        const auto there = engine.lock();
+        if (!there) return;
+        switch (choice.command) {
+            case PickerCommand::Pin:
+            case PickerCommand::Unpin:
+                return there->pin(choice.slot, chat, choice.command == PickerCommand::Pin);
+            case PickerCommand::Clear: return there->dismissFinished({choice.completion});
+            case PickerCommand::Remind: return there->remind(choice.request.serial, choice.reminder);
+            default: break;
+        }
+    }
     void togglePause() override {
         if (const auto there = engine.lock()) there->setPaused(!there->snapshot().paused);
     }
     void clearFinished() override {
         if (const auto there = engine.lock()) there->clearFinished();
     }
-    void holding(int key) override {
-        if (const auto there = engine.lock()) there->setHolding(key);
+    void holding(int key, DictationCue cue) override {
+        if (const auto there = engine.lock()) there->setHolding(key, cue);
     }
     void letGoOfLent() override {
         if (const auto there = engine.lock()) there->letGoOfLent();

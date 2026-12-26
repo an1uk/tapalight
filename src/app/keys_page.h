@@ -28,6 +28,7 @@ public:
     void build(HWND dialog);
     // Puts what is configured into the controls.
     void fill();
+    void layoutChanged();  // selected from the tray or keypad
     // While watching, a control that is used is shown here and its action is not done.
     void watch(bool watching);
     // Whether that control of the page is to be seen while the page is: some are there only at times.
@@ -50,7 +51,8 @@ private:
     void choose(const Action &action);
     void chooseFrom(int list);
     void ask(int control, const Action &action);
-    void use(const Keys &keys);
+    void use(const std::wstring &name);
+    void saveAs();
     void store();
     // Takes a choice that is waiting for more to come. One that has to ask something is dropped if it may not.
     void takeWaiting(bool mayAsk);
@@ -74,6 +76,7 @@ private:
     int waiting_ = -1;       // the list that was changed without being opened, or the choices
     const Action *pending_ = nullptr;        // the choice that waits, if it was among the choices
     std::vector<const Action *> places_;     // what each choice shown is; nullptr is "Something else"
+    std::vector<std::wstring> layoutRows_;
     int otherKind_ = -1;                     // the kind of control whose actions the list of the rest holds
 };
 

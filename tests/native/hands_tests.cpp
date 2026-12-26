@@ -611,7 +611,7 @@ TEST(Bindings_keep_what_the_other_action_says_apart_from_a_Stop_meanwhile) {
     CHECK(d.world.take().empty());
 }
 
-TEST(Bindings_still_find_the_release_after_a_Stop_while_dictation_went_to_its_app) {
+TEST(Stop_during_the_opening_cancels_dictation_even_while_the_key_is_still_held) {
     Nested d;
     d.world.inFront = at::editor;
     d.world.all = {{"claude", "c", Status::Attention, 1}};
@@ -619,14 +619,59 @@ TEST(Bindings_still_find_the_release_after_a_Stop_while_dictation_went_to_its_ap
     d.hotkeys.down.insert(kMiddle);
     d.bindings.pressed(kMiddle, 1);
     CHECK(d.world.take() == Log{"down Esc", "up Esc", "link claude://code/needs-input"});
-    CHECK(d.world.held == kMiddle);
+    CHECK(d.world.held == -1 && d.world.cue.state == Voice::Off);
     d.world.inFront = at::claude;
     d.bindings.tick(1.1);
-    CHECK(d.world.take() == Log{"down RightCtrl"});
+    CHECK(d.world.take().empty());
     d.hotkeys.down.clear();
     d.bindings.tick(2);
-    CHECK(d.world.take() == Log{"up RightCtrl"});  // with all of pressed() run meanwhile it stayed down
+    CHECK(d.world.take().empty());
     CHECK(!d.bindings.busy());
+    d.hotkeys.down.insert(kMiddle);
+    d.bindings.pressed(kMiddle, 3);
+    CHECK(d.world.take() == Log{"down RightCtrl"});
+    d.bindings.releaseAll();
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+}
+
+TEST(dictation_feedback_follows_the_shortcut_and_a_deferred_stop) {
+    Rig d;
+    d.world.inFront = at::none;
+    d.world.all = {{"codex", "a", Status::Attention, 1}};
+    d.dictate(1);
+    CHECK(d.world.cue == DictationCue{kMiddle, Voice::Ready});
+    d.world.inFront = at::codex;
+    d.bindings.tick(1.2);
+    CHECK(d.world.cue == DictationCue{kMiddle, Voice::Active});
+    d.world.inFront = at::editor;
+    d.hotkeys.down.clear();
+    d.bindings.tick(1.4);
+    CHECK(d.world.cue == DictationCue{kMiddle, Voice::Return});
+    d.world.inFront = at::codex;
+    d.bindings.tick(2);
+    CHECK(d.world.cue == DictationCue{});
+    CHECK(!d.bindings.owing());
+}
+
+TEST(a_tray_visit_uses_the_session_and_the_accept_guard_even_if_the_dial_is_unassigned) {
+    Rig d;
+    Keys keys = chosen();
+    keys.left.action = "ai-accept";
+    d.bindings.set(keys, kAll);
+    const SessionInfo target{"codex", "chosen", Status::Attention, 0};
+    d.world.all = {{"codex", "new", Status::Attention, 2}, target};
+    d.bindings.visit(target, true, 4);
+    CHECK(d.world.take() == Log{"link codex://threads/chosen"});
+    d.bindings.pressed(kLeft, 4.5);
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+    d.world.all[1].status = Status::Running;
+    d.bindings.visit(target, true, 6);
+    CHECK(d.world.take() == Log{"tell That chat changed. Open the tray menu again to see the current list."});
+    d.bindings.visit(target, false, 7);
+    CHECK(d.world.take() == Log{"link codex://threads/chosen"});
+    d.world.all.pop_back();
+    d.bindings.visit(target, false, 20);
+    CHECK(d.world.take() == Log{"tell That chat changed. Open the tray menu again to see the current list."});
 }
 
 TEST(Bindings_throw_nothing_through_what_is_opening_when_a_Stop_meanwhile_fails) {
@@ -791,6 +836,15 @@ struct Choosing {
         CHECK(world.take() == Log{"list c b a > c"});
         CHECK(bindings.choosing());
     }
+    void holdDial(double now) {
+        hotkeys.down.insert(kPress);
+        bindings.pressed(kPress, now);
+        CHECK(bindings.busy());
+        bindings.tick(now + 0.6);
+        hotkeys.down.erase(kPress);
+        bindings.tick(now + 0.7);
+        CHECK(!bindings.busy());
+    }
 };
 
 }  // namespace
@@ -822,6 +876,112 @@ TEST(The_same_key_or_the_dials_press_goes_to_the_chosen_chat) {
         }
 }
 
+TEST(A_short_dial_press_opens_on_release_and_a_hold_offers_actions_without_opening) {
+    for (bool hold : {false, true}) {
+        Choosing d("ai-choose");
+        d.open();
+        d.hotkeys.down.insert(kPress);
+        d.bindings.pressed(kPress, 101);
+        d.bindings.tick(101.4);
+        CHECK(d.bindings.busy() && d.world.take().empty());
+        if (hold) {
+            d.bindings.tick(101.6);
+            CHECK(d.world.take() == Log{"options 2 > 0"});
+            d.bindings.pressed(kPress, 101.7);  // repeat
+        }
+        d.hotkeys.down.erase(kPress);
+        d.bindings.tick(hold ? 101.8 : 101.5);
+        CHECK(!d.bindings.busy());
+        if (hold) {
+            CHECK(d.world.take().empty() && d.bindings.choosing());
+            d.bindings.pressed(kTurnRight, 102);
+            d.bindings.pressed(kPress, 103);
+            CHECK(d.world.take() == Log{"options 2 > 1", "list c b a > c"});
+        } else CHECK(d.world.take() == Log{"list closed", "link codex://threads/c"});
+    }
+}
+
+TEST(Stop_interrupts_a_dial_hold_before_or_after_the_actions_appear) {
+    for (double duration : {0.2, 0.8}) {
+        Choosing d;
+        d.open();
+        d.hotkeys.down.insert(kPress);
+        d.bindings.pressed(kPress, 101);
+        d.bindings.tick(101 + duration);
+        d.world.take();
+        d.bindings.pressed(kRight, 102);
+        d.hotkeys.down.erase(kPress);
+        d.bindings.tick(103);
+        CHECK(d.world.take() == Log{"list closed", "down Esc", "up Esc"});
+        CHECK(!d.bindings.busy() && !d.bindings.choosing() && !d.world.managed);
+    }
+}
+
+TEST(A_dial_action_stays_with_the_request_shown_when_another_appears) {
+    Choosing d;
+    d.bindings.set(findLayout("multi")->keys, kAll);
+    auto &chat = d.world.all.back();
+    chat.requests = {{30, 42, false, "Bash", 30}};
+    chat.slot = ChatSlot::A;
+    chat.pinned = true;
+    d.bindings.pressed(kPress, 100);
+    d.holdDial(101);
+    CHECK(d.world.take() == Log{"list c b a > c", "options 7 > 0"});
+    chat.requests.insert(chat.requests.begin(), Request{102, 43, false, "Edit", 102});
+    d.bindings.tick(102);
+    for (int i = 0; i < 5; i++) d.bindings.pressed(kTurnRight, 103);
+    d.bindings.pressed(kPress, 104);
+    REQUIRE(d.world.managed);
+    CHECK(d.world.managed->command == PickerCommand::Remind);
+    CHECK(d.world.managed->request.serial == 42 && d.world.managed->reminder == Reminder::FifteenMinutes);
+    CHECK(!d.bindings.choosing());
+}
+
+TEST(A_stale_request_or_finished_result_cannot_be_changed_by_the_dial) {
+    for (bool finished : {false, true}) {
+        Choosing d("ai-choose");
+        d.world.all = {Choosing::chat("c", 30)};
+        auto &only = d.world.all.front();
+        if (finished) {
+            only.status = Status::Done;
+            only.completion = 17;
+        } else only.requests = {{30, 17}};
+        d.bindings.pressed(kPress, 100);
+        d.holdDial(101);
+        d.bindings.pressed(kTurnRight, 102);
+        d.world.take();
+        if (finished) only.completion = 18;
+        else {
+            only.muted = {{500, 17}};
+            only.requests = {{102, 18}};
+        }
+        d.bindings.pressed(kPress, 103);
+        CHECK(!d.world.managed && !d.bindings.choosing());
+        CHECK(d.world.take() == Log{"list closed", "tell That action changed. Open the list again to see the current choices."});
+    }
+}
+
+TEST(Switching_layouts_needs_no_chat_and_guards_Accept_even_on_the_new_keys) {
+    Choosing d;
+    d.world.all.clear();
+    d.keys.middle.action = "switch-layout";
+    d.keys.left.action = "ai-accept";
+    d.bindings.set(d.keys, kAll);
+    d.bindings.pressed(kMiddle, 100);
+    d.bindings.pressed(kTurnRight, 101);
+    CHECK(d.world.take() == Log{"options 2 > 0", "options 2 > 1"});
+    d.bindings.pressed(kLeft, 102);
+    CHECK(d.world.layout.empty() && d.bindings.choosing());
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Press the key that opened the list to choose."});
+    d.bindings.pressed(kPress, 103);
+    CHECK(d.world.layout == L"Second" && d.world.take() == Log{"list closed"});
+    d.bindings.set(findLayout("vibe")->keys, kAll);
+    d.bindings.pressed(kLeft, 103.5);
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+    d.bindings.pressed(kLeft, 104.1);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
 TEST(Two_quick_presses_go_to_the_newest_wait) {
     Choosing d;
     d.open();
@@ -839,13 +999,67 @@ TEST(Stop_closes_the_list_and_acts) {
     }
 }
 
-TEST(Any_other_key_closes_the_list_and_acts) {
+TEST(A_separate_Accept_leaves_the_list_and_its_choice_alone) {
     Choosing d;
     d.keys.right.action = "ai-accept";
     d.bindings.set(d.keys, kAll);
     d.open();
     d.bindings.pressed(kRight, 101);
-    CHECK(d.world.take() == Log{"list closed", "down Enter", "up Enter"});
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Press the key that opened the list to go to the selected chat."});
+    CHECK(d.bindings.choosing());
+    d.bindings.pressed(kLeft, 101.1);
+    CHECK(d.world.take() == Log{"list closed", "link codex://threads/c"});
+    d.bindings.pressed(kRight, 101.5);
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+    d.bindings.pressed(kRight, 102.2, 0.2);  // made before the end of the guard
+    CHECK(d.world.take().empty());
+    d.bindings.pressed(kRight, 102.2);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
+TEST(Review_keeps_Stop_immediate_and_guards_Accept_from_the_end_of_a_slow_opening) {
+    for (bool several : {false, true}) {
+        Pumping world;
+        world.inFront = at::claude;
+        Hotkeys hotkeys;
+        Bindings bindings(world, hotkeys, [] { return 110.0; });  // opening took ten seconds
+        bindings.set(findLayout("review")->keys, kAll);
+        world.all = {Choosing::chat("a", 1)};
+        if (several) {
+            world.all.push_back(Choosing::chat("b", 2));
+            bindings.pressed(kPress, 99);
+            bindings.pressed(kTurnRight, 99.1);
+            CHECK(world.take() == Log{"list b a > b", "list b a > a"});
+        }
+        world.inside = [&] {
+            bindings.pressedMeanwhile(kLeft, 105);
+            bindings.pressedMeanwhile(kRight, 106);
+        };
+        bindings.pressed(kPress, 100);
+        Log expected{"down Esc", "up Esc", "link codex://threads/a"};
+        if (several) expected.insert(expected.begin(), "list closed");
+        CHECK(world.take() == expected);
+        bindings.pressed(kLeft, 110.1, 0.2);
+        CHECK(world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+        bindings.pressed(kRight, 110.2);
+        CHECK(world.take() == tapped("Esc"));
+        bindings.pressed(kLeft, 111.1, 0.2);
+        CHECK(world.take().empty());
+        bindings.pressed(kLeft, 111.1);
+        CHECK(world.take() == tapped("Enter"));
+    }
+}
+
+TEST(A_separate_Accept_just_after_the_picker_expires_cannot_answer_the_window_behind_it) {
+    Choosing d;
+    d.bindings.set(findLayout("review")->keys, kAll);
+    d.bindings.pressed(kPress, 100);
+    d.bindings.tick(104);
+    CHECK(d.world.take() == Log{"list c b a > c", "list closed"});
+    d.bindings.pressed(kLeft, 104.2);
+    CHECK(d.world.take() == Log{"tell Accept pressed nothing. Check the chat before pressing Accept again."});
+    d.bindings.pressed(kLeft, 105.1);
+    CHECK(d.world.take() == tapped("Enter"));
 }
 
 TEST(Stop_acts_while_the_chosen_chat_is_being_opened) {
@@ -909,6 +1123,25 @@ TEST(The_open_list_follows_the_chats) {
     d.world.all.push_back(Choosing::chat("d", 101));
     d.bindings.tick(102);
     CHECK(d.world.take() == Log{"list c b d > c"});
+}
+
+TEST(Waiting_review_never_retargets_a_press_when_the_highlighted_chat_is_answered) {
+    for (bool refreshed : {false, true}) {
+        Choosing d("ai-review-waiting");
+        d.world.all[0].status = Status::Running;
+        d.bindings.pressed(kPress, 100);
+        CHECK(d.world.take() == Log{"list c b > c"});
+        d.world.all[2].status = Status::Running;
+        if (refreshed) d.bindings.tick(100.1);
+        d.bindings.pressed(kPress, 100.2);
+        CHECK(!d.bindings.choosing());
+        const auto result = d.world.take();
+        REQUIRE(result.size() == 2);
+        CHECK(result[0] == "list closed" && result[1].starts_with("tell "));
+        d.bindings.tick(101.3);
+        d.bindings.pressed(kPress, 101.4);
+        CHECK(d.world.take() == Log{"link codex://threads/b"});
+    }
 }
 
 TEST(It_says_so_if_the_dial_cannot_move_the_choice) {

@@ -1,5 +1,5 @@
-// The list of AI chats on the screen, while a key has it open. It never takes the keyboard from the app in front: the
-// keypad alone works it. Used by the window thread alone.
+// The keypad's lists and brief layout message. They leave the keyboard with the app in front.
+// Used by the window thread alone.
 #pragma once
 #include <windows.h>
 
@@ -16,13 +16,15 @@ namespace tl {
 class PickerWindow {
 public:
     // Any program can read a window's text, so it holds no chat, unless they are pretended: simulated, for the tests.
-    PickerWindow(HINSTANCE instance, bool simulated);
+    PickerWindow(HINSTANCE instance, bool simulated, PickerLabels &labels);
     ~PickerWindow() { close(); }
     PickerWindow(const PickerWindow &) = delete;
     PickerWindow &operator=(const PickerWindow &) = delete;
 
-    // Draws the list as it is now, in the middle of the screen that is in use; nothing closes it.
+    // A missing or empty view closes the list. The layout message has its own timer.
     void show(const std::optional<PickerView> &view, const Looks &looks);
+    void flashLayout(const std::wstring &name);
+    void close();
 
 private:
     struct Row {
@@ -33,7 +35,6 @@ private:
 
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     bool open();
-    void close();
     void layOut();
     void paint(HDC dc) const;
     int scaled(int size) const { return MulDiv(size, static_cast<int>(dpi_), 96); }
@@ -44,8 +45,11 @@ private:
     HFONT font_ = nullptr;
     UINT dpi_ = 96;
     int rowHeight_ = 0;
+    PickerLabels &labels_;
     std::vector<Row> rows_;
     size_t chosen_ = 0;
+    std::wstring heading_;
+    bool hint_ = false, flashing_ = false;
 };
 
 }  // namespace tl

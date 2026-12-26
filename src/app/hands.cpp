@@ -8,11 +8,13 @@
 #include <mutex>
 #include <vector>
 
+#include "core/chat_slots.h"
+
 namespace tl {
 namespace {
 
 constexpr const wchar_t *kClass = L"Tapalight.Keys";
-constexpr UINT kUpdate = WM_APP, kRelease = WM_APP + 1, kEnd = WM_APP + 2;
+constexpr UINT kUpdate = WM_APP, kRelease = WM_APP + 1, kVisit = WM_APP + 2, kEnd = WM_APP + 3;
 constexpr UINT_PTR kPoll = 1;
 constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
 constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered, or the list is open
@@ -21,6 +23,8 @@ constexpr double kSameAgain = 10;  // seconds until the user is told the same th
 constexpr double kLinger = 1;  // seconds for which the dial stays with us once the list went by itself, or its press
                                // has opened a chat
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
+constexpr double kManageAfter = 0.55;
+constexpr int kDial = static_cast<int>(Control::Press);
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
 
@@ -34,6 +38,18 @@ double waitedInQueue() {
 // The control that a hotkey's identifier is of, or -1 if it is none of ours.
 int keyOf(WPARAM hotkey) {
     return hotkey < static_cast<WPARAM>(kKeys * kModifiers) ? static_cast<int>(hotkey % kKeys) : -1;
+}
+
+bool chooses(const Action &action) {
+    return action.id == "ai-choose" || action.id == "ai-review" || action.id == "ai-review-waiting";
+}
+
+bool stillOffered(const PickerOption &choice, const SessionInfo &chat) {
+    if (choice.command == PickerCommand::Clear) return choice.completion == chat.completion;
+    if (choice.command == PickerCommand::Unpin) return chat.pinned && chat.slot == choice.slot;
+    if (choice.command != PickerCommand::Remind) return true;
+    const auto &requests = choice.reminder == Reminder::Restore ? chat.muted : chat.requests;
+    return std::ranges::find(requests, choice.request) != requests.end();
 }
 
 }  // namespace
@@ -63,15 +79,18 @@ void Bindings::pressed(int key, double now, double waited) {
     // One we do not have was on its way when it was let go, or is no press at all.
     if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
     if (seen_) return seen_(key);
+    if (key == kDial && dialDown_) return;
     if (held_ && held_->key == key && grabber_.held(key)) return;  // the keyboard's repeat
     memory_.problem.reset();
     memory_.notice.reset();
     if (choosing() && usesList(key, now)) return tellWhy(memory_, now);
     const Action &action = actionOf(keys_, key);
-    if (linger_ && action.id != "ai-choose") {
+    // A wait can disappear between two presses, leaving a different chat as the only direct link.
+    const bool reviewWaits = action.id == "ai-review-waiting";
+    if (linger_ && (!chooses(action) || (reviewWaits && linger_->turns))) {
         const bool turn = key == static_cast<int>(Control::TurnLeft) || key == static_cast<int>(Control::TurnRight);
         const bool still = !linger_->since || now - waited - *linger_->since < kLinger;  // when it was made
-        if (still && !action.atOnce && (turn ? linger_->turns : key == static_cast<int>(Control::Press))) {
+        if (still && !action.atOnce && (turn ? linger_->turns : reviewWaits || key == static_cast<int>(Control::Press))) {
             if (turn) linger_->since = now;  // a press is likely to follow
             memory_.notice = turn ? "The list had just closed, so that turn did nothing." : linger_->why;
             return tellWhy(memory_, now);
@@ -82,17 +101,21 @@ void Bindings::pressed(int key, double now, double waited) {
         letGo();
         world_.letGoOfLent();
     }
-    if (action.release) held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
+    if (action.release) {
+        held_ = {key, &action, bindingOf(keys_, key), keys_.dictation};
+        dictationKey_ = key;
+    }
     tellHeld();
     action.press({world_, bindingOf(keys_, key), keys_.dictation, key == static_cast<int>(Control::TurnRight), now,
-                  memory_, waited});
+                  memory_, waited, clock_});
     if (action.release && !memory_.dictating.active()) held_.reset();  // it could not begin
     tellHeld();
     if (choosing()) {
         showList(now);
         if (actionOf(keys_, static_cast<int>(Control::TurnRight)).id == "own")
             memory_.notice = "To move in this list, give the dial's turn an action in Tapalight's settings.";
-    } else if (action.id == "ai-choose" && memory_.notice) {  // the dial may be pressed before that is read
+    } else if (chooses(action) && memory_.notice) {  // the dial may be pressed before that is read
+        memory_.acceptAfter = now + kLinger;
         linger_ = {now, false, *memory_.notice};
     }
     tellWhy(memory_, now);
@@ -106,25 +129,92 @@ bool Bindings::usesList(int key, double now) {
         return true;
     }
     const Action &action = actionOf(keys_, key);
-    const bool dial = key == static_cast<int>(Control::Press) && action.id != "ai-choose" && !action.atOnce;
-    // Before anything is opened, as a Stop may come meanwhile. A second press of the dial would do its own action, also
-    // one that is made while the chat is being opened, however long that takes.
-    const auto chosen = dial ? closeForNow(std::nullopt, false) : closeList();
-    if (!dial && action.id != "ai-choose") return false;
-    world_.letGoOfLent();
-    goTo({world_, bindingOf(keys_, key), keys_.dictation, false, now, memory_}, *chosen);
+    const bool dial = key == static_cast<int>(Control::Press) && !chooses(action) && !action.atOnce;
+    auto &picker = memory_.picker;
+    // The list never takes focus. A separate Accept would go to whatever is behind the list.
+    if (!dial && action.id == "ai-accept") {
+        memory_.notice = picker.hasOptions() ? "Accept pressed nothing. Press the key that opened the list to choose."
+                                             : "Accept pressed nothing. Press the key that opened the list to go to the selected chat.";
+        return true;
+    }
+    const bool switching = picker.hasOptions() && picker.option().command == PickerCommand::Layout;
+    if (!dial && !chooses(action) && !(switching && action.id == "switch-layout")) {
+        closeList();
+        memory_.acceptAfter = now + kLinger;
+        return false;
+    }
+    if (key == kDial && !picker.hasOptions() && grabber_.held(key)) {
+        dialDown_ = now;  // poll for release without delaying Stop
+        return true;
+    }
+    selectFromList(key, now);
     return true;
+}
+
+void Bindings::selectFromList(int key, double now) {
+    auto &picker = memory_.picker;
+    const auto choice = picker.hasOptions() ? picker.option() : PickerOption{PickerCommand::Open};
+    if (choice.command == PickerCommand::Back) {
+        picker.back(now);
+        return showList(now);
+    }
+    if (choice.command == PickerCommand::Layout) {
+        closeList();
+        memory_.acceptAfter = now + kLinger;
+        world_.letGoOfLent();
+        return world_.switchLayout(choice.layout);
+    }
+    // Recheck before acting, even if the press landed between two refreshes.
+    picker.refresh(world_.sessions());
+    if (!choosing() || !stillOffered(choice, picker.selected())) {
+        memory_.acceptAfter = now + kLinger;
+        memory_.notice = choosing() ? "That action changed. Open the list again to see the current choices."
+                                    : "That chat is no longer in the list.";
+        closeForNow(now, true);
+        return;
+    }
+    const bool guardDial = key == kDial && !chooses(actionOf(keys_, key));
+    const auto chosen = guardDial ? closeForNow(std::nullopt, false) : closeList();
+    if (choice.command != PickerCommand::Open) {
+        memory_.acceptAfter = now + kLinger;
+        return world_.manageChat(*chosen, choice);
+    }
+    world_.letGoOfLent();
+    goTo({world_, bindingOf(keys_, key), keys_.dictation, false, now, memory_, 0, clock_}, *chosen);
+}
+
+void Bindings::visit(const SessionInfo &shown, bool waitingOnly, double now) {
+    releaseAll();
+    memory_.notice.reset();
+    memory_.problem.reset();
+    // Do not use a position in a newer list, nor a link that now goes to a different chat.
+    const auto current = world_.sessions();
+    const auto found = std::ranges::find_if(current, [&](const SessionInfo &s) {
+        return s.tool == shown.tool && s.session == shown.session;
+    });
+    if (found == current.end() || (waitingOnly && found->status != Status::Attention) ||
+        sessionLink(*found).uri != sessionLink(shown).uri) {
+        memory_.notice = "That chat changed. Open the tray menu again to see the current list.";
+        memory_.acceptAfter = now + kLinger;
+    } else {
+        world_.letGoOfLent();
+        goTo({world_, keys_.press, keys_.dictation, false, now, memory_, 0, clock_}, *found);
+    }
+    tellWhy(memory_, now);
 }
 
 void Bindings::showList(double now) {
     shown_ = true;  // first, as whatever fails is then put right by tick()
     linger_.reset();
-    world_.showPicker(memory_.picker.view(now));
+    auto view = memory_.picker.view(now);
+    view.canManage = keys_.press.action != "own" && !actionOf(keys_, kDial).atOnce && keys_.turn.action != "own";
+    world_.showPicker(view);
 }
 
 // The list goes, but the dial stays with us for a moment: a press of it may be on its way that is meant for the list, or
 // the one that chose may come twice, and that would be Enter, say, if the keypad had its key back.
 std::optional<SessionInfo> Bindings::closeForNow(std::optional<double> since, bool turns) {
+    dialDown_.reset();
     auto chosen = memory_.picker.close();
     linger_ = {since, turns, "The list had just closed, so that press did nothing."};
     world_.showPicker(PickerView{});
@@ -144,6 +234,7 @@ void Bindings::hide() {
 }
 
 std::optional<SessionInfo> Bindings::closeList() {
+    dialDown_.reset();
     auto chosen = memory_.picker.close();
     hide();
     return chosen;
@@ -153,6 +244,7 @@ void Bindings::pressedMeanwhile(int key, double now) {
     if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
     const Action &action = actionOf(keys_, key);
     if (!action.atOnce) return;
+    if (action.id == "ai-stop") memory_.dictating.cancelPending();
     try {
         world_.letGoOfLent();  // one pressed since the other action began: Esc would be Ctrl+Esc
         Memory apart;          // what is held, and what the other action has to say, stay as they are
@@ -180,10 +272,32 @@ void Bindings::tick(double now) {
     if (!memory_.dictating.active()) held_.reset();
     tellHeld();
     if (!shown_) return;
+    if (dialDown_) {
+        const bool held = grabber_.held(kDial);
+        auto &picker = memory_.picker;
+        if (!held) {
+            dialDown_.reset();
+            if (!picker.hasOptions()) {
+                selectFromList(kDial, now);
+                return tellWhy(memory_, now);
+            }
+        } else if (!picker.hasOptions() && now - *dialDown_ >= kManageAfter) {
+            picker.refresh(world_.sessions());
+            picker.manage(usesSlot(keys_, ChatSlot::A), usesSlot(keys_, ChatSlot::B), now);
+            if (!choosing()) {
+                memory_.acceptAfter = now + kLinger;
+                closeForNow(now, true);
+                return;
+            }
+        } else if (!picker.expired(now)) return;
+    }
     if (choosing()) {
         if (!memory_.picker.expired(now)) memory_.picker.refresh(world_.sessions());
         if (choosing() && !memory_.picker.expired(now)) showList(now);
-        else closeForNow(now, true);
+        else {
+            memory_.acceptAfter = now + kLinger;
+            closeForNow(now, true);
+        }
     } else if (linger_ && !linger_->since) {
         linger_->since = now;
     } else if (!linger_ || now - *linger_->since >= kLinger) {
@@ -197,7 +311,10 @@ void Bindings::releaseAll() {
 }
 
 void Bindings::letGo() {
-    if (!held_) return;
+    if (!held_) {
+        memory_.dictating.cancelPending();
+        return tellHeld();
+    }
     const Held held = *std::exchange(held_, std::nullopt);
     held.action->release({world_, held.binding, held.dictation, false, 0, memory_});
     tellHeld();
@@ -219,7 +336,12 @@ void Bindings::setObserver(std::function<void(int)> seen) {
 
 void Bindings::tellHeld() {
     const int key = held_ ? held_->key : -1;
-    if (std::exchange(told_, key) != key) world_.holding(key);
+    const Voice voice = memory_.dictating.feedback();
+    const DictationCue cue = voice == Voice::Off ? DictationCue{} : DictationCue{dictationKey_, voice};
+    if (key == told_ && cue == cue_) return;
+    world_.holding(key, cue);
+    told_ = key;
+    cue_ = cue;
 }
 
 struct Hands::State {
@@ -241,6 +363,7 @@ struct Hands::State {
     unsigned taken = 0;
     std::function<void(int)> seen;
     bool seenChanged = false;
+    std::optional<std::pair<SessionInfo, bool>> visit;
     std::optional<std::string> problem;
 
     void one(HWND at, UINT message, WPARAM wParam) {
@@ -255,6 +378,13 @@ struct Hands::State {
             case kRelease:
                 bindings->releaseAll();
                 break;
+            case kVisit: {
+                std::unique_lock lock(mutex);
+                const auto request = std::exchange(visit, std::nullopt);
+                lock.unlock();
+                if (request) bindings->visit(request->first, request->second, seconds());
+                break;
+            }
             case kUpdate: {
                 std::unique_lock lock(mutex);
                 const Keys chosen = keys;
@@ -308,7 +438,8 @@ struct Hands::State {
         }
         working = false;
         if (!window) return;
-        const UINT every = bindings->busy() ? kPollEvery : bindings->owing() || bindings->showing() ? kOwedEvery : 0;
+        const bool pending = bindings->owing() || bindings->ready() || bindings->showing();
+        const UINT every = bindings->busy() ? kPollEvery : pending ? kOwedEvery : 0;
         if (every != polling) {
             polling = every;
             if (polling) SetTimer(at, kPoll, polling, nullptr);
@@ -342,8 +473,8 @@ void Hands::run(const std::shared_ptr<State> &state) {
         CreateWindowExW(0, kClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
     if (window) {
         state->grabber = state->makeGrabber(window);
-        state->later.reserve(3);  // one of each at most, so that putting one off cannot fail
-        state->bindings.emplace(*state->world, *state->grabber);
+        state->later.reserve(4);  // one of each at most, so that putting one off cannot fail
+        state->bindings.emplace(*state->world, *state->grabber, seconds);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state.get()));
         state->window = window;
     } else {
@@ -379,6 +510,14 @@ void Hands::set(const Keys &keys, unsigned taken) {
         state_->taken = taken;
     }
     if (const HWND window = state_->window) PostMessageW(window, kUpdate, 0, 0);
+}
+
+void Hands::visit(const SessionInfo &shown, bool waitingOnly) {
+    {
+        const std::lock_guard lock(state_->mutex);
+        state_->visit.emplace(shown, waitingOnly);
+    }
+    if (const HWND window = state_->window) PostMessageW(window, kVisit, 0, 0);
 }
 
 void Hands::releaseAll() {

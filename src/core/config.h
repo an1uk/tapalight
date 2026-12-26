@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/looks.h"
 
@@ -60,7 +61,17 @@ struct Config {
     Keys keys;
     AlertWhen alert = AlertWhen::Off;
     bool alertSound = false;
+    std::map<std::wstring, Keys> savedLayouts = {};  // five bindings only. Dictation remains shared
+    std::wstring selectedLayout = {};
 };
+
+constexpr size_t kNameLength = 40, kMaxLayouts = 32;
+std::wstring cleanName(std::wstring_view text);
+bool validLayoutName(std::wstring_view name);
+std::vector<std::wstring> layoutNames(const Config &config);
+std::wstring currentLayout(const Config &config);  // empty for unsaved custom bindings
+bool useLayout(Config &config, std::wstring_view name);
+bool saveLayout(Config &config, const std::wstring &name);
 
 // Never fails for what the file holds: a missing or bad field takes its default, minutes are brought
 // into range, an action or tool this version does not know is kept as it is, and a file that is not a JSON

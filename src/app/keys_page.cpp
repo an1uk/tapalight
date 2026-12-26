@@ -6,6 +6,7 @@
 #include "app/binding_dialog.h"
 #include "app/controls.h"
 #include "app/labels.h"
+#include "app/name_dialog.h"
 #include "app/resource.h"
 #include "app/window.h"
 
@@ -71,8 +72,7 @@ void KeysPage::build(HWND dialog) {
     for (const int id : kListIds) SendDlgItemMessageW(dialog_, id, CB_SETEXTENDEDUI, TRUE, 0);
     SetDlgItemTextW(dialog_, IDC_KEYHINT, kHint);
     // With every control still its own, the layout most used is offered first. Nothing is changed by that.
-    const Layout *layout = layoutOf(model_.config.keys);
-    offering_ = layout && layout->id == "own";
+    offering_ = currentLayout(model_.config) == findLayout("own")->name && model_.config.savedLayouts.empty();
     fill();
 }
 
@@ -200,19 +200,23 @@ void KeysPage::fill() {
     for (int control = 0; control < kCount; control++)
         if (const wchar_t *warning = action(control).warning; *warning && warnings.find(warning) == std::wstring::npos)
             warnings += (warnings.empty() ? L"" : L" ") + std::wstring(warning);
+    const Layout *layout = layoutOf(keys);
+    if (layout && layout->id == "multi")
+        warnings = L"Each chat key shows its own status. The dial shows the other chats. "
+                   L"Right-click the tray icon to pin a chat to a key.";
     setText(item(IDC_KEYWARNING), warnings);
 
     // The layouts by name, and one more only while the keys are none of them.
     if (const HWND list = item(IDC_LAYOUT); open_ != kLayoutList) {
-        const auto all = layouts();
-        const Layout *layout = layoutOf(keys);
-        const LRESULT wanted = static_cast<LRESULT>(all.size()) + (layout ? 0 : 1);
-        if (SendMessageW(list, CB_GETCOUNT, 0, 0) != wanted) {
+        auto names = layoutNames(model_.config);
+        auto active = currentLayout(model_.config);
+        if (active.empty()) names.push_back(active = kCustom);
+        if (names != layoutRows_) {
+            layoutRows_ = std::move(names);
             SendMessageW(list, CB_RESETCONTENT, 0, 0);
-            for (const Layout &offered : all) SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(offered.name));
-            if (!layout) SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kCustom));
+            for (const auto &name : layoutRows_) SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
         }
-        const LRESULT chosen = layout ? layout - all.data() : wanted - 1;
+        const LRESULT chosen = std::ranges::find(layoutRows_, active) - layoutRows_.begin();
         if (SendMessageW(list, CB_GETCURSEL, 0, 0) != chosen)
             SendMessageW(list, CB_SETCURSEL, static_cast<WPARAM>(chosen), 0);
     }
@@ -308,11 +312,8 @@ void KeysPage::chooseFrom(int list) {
     if (at < 0) return fill();
     if (list == kOtherList)
         return choose(*reinterpret_cast<const Action *>(SendMessageW(box, CB_GETITEMDATA, static_cast<WPARAM>(at), 0)));
-    const auto all = layouts();
-    // The one after them says only that the keys are none of them.
-    if (static_cast<size_t>(at) >= all.size() || layoutOf(model_.config.keys) == &all[static_cast<size_t>(at)])
-        return fill();
-    use(all[static_cast<size_t>(at)].keys);
+    if (static_cast<size_t>(at) >= layoutRows_.size()) return fill();
+    use(layoutRows_[static_cast<size_t>(at)]);
 }
 
 void KeysPage::ask(int control, const Action &wanted) {
@@ -332,12 +333,26 @@ void KeysPage::ask(int control, const Action &wanted) {
 }
 
 // A whole layout. How to dictate is not a layout's to say.
-void KeysPage::use(const Keys &keys) {
-    const Dictation dictation = model_.config.keys.dictation;
-    model_.config.keys = keys;
-    model_.config.keys.dictation = dictation;
+void KeysPage::use(const std::wstring &name) {
+    if (currentLayout(model_.config) == name || !useLayout(model_.config, name)) return fill();
     other_ = false;
     store();
+}
+
+void KeysPage::layoutChanged() {
+    if (!dialog_) return;
+    offering_ = other_ = false;
+    fill();
+}
+
+void KeysPage::saveAs() {
+    takeWaiting(false);
+    const HWND window = dialog_;
+    asking_ = true;
+    const auto name = askName(instance_, window, model_.config.selectedLayout, &model_.config);
+    if (!window || dialog_ != window) return;
+    asking_ = false;
+    if (name && saveLayout(model_.config, *name)) store();
 }
 
 void KeysPage::store() {
@@ -400,10 +415,12 @@ bool KeysPage::command(int id, int code) {
         clicked(id - IDC_KEYCHOICE);
     } else if (id == IDC_KEYMORE) {
         if (const Action &now = action(selected_); now.detail != Detail::None) ask(selected_, now);
+    } else if (id == IDC_SAVELAYOUT) {
+        saveAs();
     } else if (id == IDC_USELAYOUT || id == IDC_CHOOSEOWN) {
         if (!offering_) return true;
         offering_ = false;
-        if (id == IDC_USELAYOUT) use(layouts().front().keys);
+        if (id == IDC_USELAYOUT) use(layouts().front().name);
         else fill();
     }
     return true;
@@ -457,6 +474,7 @@ void KeysPage::closed() {
     pending_ = nullptr;
     places_.clear();
     offering_ = asking_ = other_ = false;
+    layoutRows_.clear();
 }
 
 std::vector<std::pair<int, std::wstring>> KeysPage::buttonNames() { return {{IDC_KEYOTHER, kElse}}; }

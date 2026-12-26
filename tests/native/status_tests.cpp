@@ -151,6 +151,26 @@ TEST(Failed_tool_call_clears_its_own_prompt) {
           Status::Running);
 }
 
+TEST(A_nickname_belongs_to_one_tools_session_across_turns_and_is_lost_on_session_end) {
+    StatusBoard board;
+    board.nickname("claude", "s1", L"Too soon", 0);
+    board.handle(Prompt(), 1);
+    CHECK(board.sessions(1).at(0).nickname.empty());
+    board.nickname("claude", "s1", L"Login fix", 2);
+    board.handle(E("UserPromptSubmit", {.app = "codex"}), 3);
+    board.handle(Prompt("t2"), 4);
+    const auto both = board.sessions(4);
+    REQUIRE(both.size() == 2);
+    CHECK(both[0].tool == "claude" && both[0].nickname == L"Login fix");
+    CHECK(both[1].tool == "codex" && both[1].nickname.empty());
+    board.nickname("claude", "s1", {}, 5);
+    CHECK(board.sessions(5).at(0).nickname.empty());
+    board.nickname("claude", "s1", L"Another name", 6);
+    board.handle(E("SessionEnd"), 7);
+    board.handle(Prompt("t3"), 8);
+    CHECK(board.sessions(8).at(0).nickname.empty());
+}
+
 TEST(Interrupt_goes_idle) {
     Board b;
     CHECK(b.Feed({Prompt(), Ask(), E("Interrupt")}) == Status::Idle);
@@ -427,6 +447,55 @@ TEST(a_hidden_helper_fork_is_not_listed_until_it_proves_real) {
     CHECK(b.m.sessions(b.t)[0].status == Status::Attention);
 }
 
+TEST(only_visible_requests_contribute_their_kind_to_a_mixed_wait) {
+    Board b;
+    auto permission = Ask();
+    permission.quietFor = 10;
+    b.Feed({Prompt(), permission, E("Elicitation")});
+    auto visible = b.m.sessions(b.t).at(0).requests;
+    REQUIRE(visible.size() == 1);
+    CHECK(visible[0].question);
+    b.t += 10;
+    visible = b.m.sessions(b.t).at(0).requests;
+    REQUIRE(visible.size() == 2);
+    CHECK(!visible[0].question && visible[1].question);
+    b.Feed({E("ElicitationResult")});
+    visible = b.m.sessions(b.t).at(0).requests;
+    REQUIRE(visible.size() == 1);
+    CHECK(!visible[0].question);
+}
+
+TEST(dismissing_a_result_cannot_clear_another_chat_or_a_later_result_even_on_the_same_tick) {
+    StatusBoard board;
+    board.handle(E("Stop"), 0);
+    const auto first = board.sessions(0).at(0).completion;
+    REQUIRE(first != 0);
+    board.handle(E("StopFailure", {.session = "other"}), 0);
+    board.handle(Ask("t1", "waiting"), 0);
+    board.dismissFinished({0, first});
+    CHECK(board.sessionStatus("claude", "s1", 0) == Status::Idle);
+    CHECK(board.sessionStatus("claude", "other", 0) == Status::Failed);
+    CHECK(board.sessionStatus("claude", "waiting", 0) == Status::Attention);
+    board.handle(Prompt("t2"), 0);
+    board.handle(E("Stop", {.turn = "t2"}), 0);
+    board.dismissFinished({first});
+    CHECK(board.sessionStatus("claude", "s1", 0) == Status::Done);
+    board.handle(E("SessionEnd"), 0);
+    board.handle(E("Stop"), 0);
+    board.dismissFinished({first});
+    CHECK(board.sessionStatus("claude", "s1", 0) == Status::Done);
+}
+
+TEST(repeated_stop_stays_dismissed_but_a_distinct_turn_without_a_prompt_is_new) {
+    Board b;
+    b.Feed({E("Stop")});
+    const auto first = b.m.sessions(b.t).at(0).completion;
+    b.m.dismissFinished({first});
+    CHECK(b.Feed({E("Stop")}) == Status::Idle);
+    CHECK(b.Feed({E("Stop", {.turn = "next"})}) == Status::Done);
+    CHECK(b.m.sessions(b.t).at(0).completion != first);
+}
+
 TEST(clearing_the_finished_leaves_what_runs_or_asks) {
     Board b;
     b.Feed({Prompt("t1", "asks"), Ask("t1", "asks"), Prompt("t1", "runs"), Prompt("t1", "done"),
@@ -563,4 +632,66 @@ TEST(a_wait_known_only_from_a_notification_has_a_beginning) {
     CHECK(only(m, 11).status == Status::Attention);
     CHECK(only(m, 11).since == 10);
     CHECK(only(m, 11).asked == 10);
+}
+
+TEST(A_snooze_restores_only_the_same_pending_request_at_its_deadline) {
+    for (const auto &[choice, seconds] : {std::pair{Reminder::FiveMinutes, 300}, std::pair{Reminder::FifteenMinutes, 900}}) {
+        StatusBoard board;
+        board.handle(Ask(), 1);
+        const auto id = board.sessions(1).front().requests.front().serial;
+        board.remind(id, choice, 10);
+        const auto quiet = board.sessions(10).front();
+        CHECK(quiet.status == Status::Running && quiet.requests.empty());
+        CHECK(quiet.muted == std::vector<Request>{{10.0 + seconds, id, false, "Bash", 1}});
+        CHECK(quiet.seen == 1);
+        CHECK(board.display(10 + seconds - 0.001) == Status::Running);
+        const auto again = board.sessions(10 + seconds).front();
+        CHECK(again.status == Status::Attention && again.since == 10 + seconds && again.asked == again.since);
+        CHECK(again.muted.empty() && again.requests == quiet.muted);
+        board.remind(id, Reminder::Restore, 12 + seconds);  // old menu, already restored
+        CHECK(board.sessions(12 + seconds).front().since == again.since);
+    }
+}
+
+TEST(Seen_and_snoozed_requests_are_independent_even_in_the_same_tick) {
+    StatusBoard board;
+    board.handle(E("PermissionRequest", {.call = "one"}), 1);
+    board.handle(E("Elicitation", {.call = "two"}), 1);
+    const auto both = board.sessions(1).front().requests;
+    REQUIRE(both.size() == 2);
+    board.remind(both[0].serial, Reminder::Seen, 2);
+    CHECK(board.sessions(2).front().requests == std::vector<Request>{both[1]});
+    board.remind(both[1].serial, Reminder::FiveMinutes, 3);
+    CHECK(board.display(3) == Status::Running);
+    board.handle(E("PermissionRequest", {.call = "three"}), 4);
+    const auto fresh = board.sessions(4).front();
+    CHECK(fresh.status == Status::Attention && fresh.since == 4);
+    REQUIRE(fresh.requests.size() == 1 && fresh.muted.size() == 2);
+    board.handle(Post("one"), 5);
+    board.handle(E("ElicitationResult", {.call = "two"}), 6);
+    board.remind(both[0].serial, Reminder::Seen, 7);
+    board.remind(both[1].serial, Reminder::Restore, 8);
+    CHECK(board.sessions(8).front().requests == fresh.requests && board.sessions(8).front().muted.empty());
+    board.handle(Post("three"), 9);
+    CHECK(board.display(400) == Status::Running);
+}
+
+TEST(Seen_waits_can_be_restored_and_automatic_review_stays_private_until_due) {
+    StatusBoard board;
+    auto ask = Ask();
+    ask.quietFor = 5;
+    board.handle(ask, 1);
+    board.remind(1, Reminder::Seen, 2);
+    CHECK(board.sessions(5).front().muted.empty());
+    REQUIRE(board.display(6) == Status::Attention);
+    const auto id = board.sessions(6).front().requests.front().serial;
+    board.remind(id, Reminder::Seen, 7);
+    CHECK(board.display(4000) == Status::Running);
+    board.remind(id, Reminder::Restore, 4000);
+    CHECK(board.display(4000) == Status::Attention);
+    CHECK(board.sessions(4000).front().requests == std::vector<Request>{{4000, id, false, "Bash", 1}});
+    board.remind(id, Reminder::FiveMinutes, 4001);
+    board.handle(E("Stop"), 4002);
+    CHECK(board.sessions(4002).front().muted.empty());
+    CHECK(board.display(4301) == Status::Idle);
 }

@@ -98,6 +98,116 @@ TEST(Pause_restores_and_resume_repaints) {
     CHECK(r.showing(kRunning));
 }
 
+TEST(The_dial_can_change_mode_without_a_change_of_status_and_all_four_are_restored) {
+    Rig r;
+    r.c.tick(0, DialLight::Pulse);
+    CHECK(r.ownLighting());
+    r.event("PermissionRequest", 1);
+    r.c.tick(1, DialLight::Solid);
+    Look steady = kAttention;
+    steady.mode = kStaticMode;
+    for (int led = 0; led < kLeds; led++)
+        CHECK(shows(r.keypad.records[led], led == 3 ? steady : kAttention));
+    r.c.tick(2, DialLight::Pulse);
+    CHECK(r.showing(kAttention));
+    r.c.tick(3, DialLight::Solid);
+    CHECK(shows(r.keypad.records[3], steady));
+    r.c.setPaused(true);
+    r.c.tick(4, DialLight::Solid);
+    CHECK(r.ownLighting());
+    r.c.setPaused(false);
+    r.c.tick(5, DialLight::Solid);
+    REQUIRE(shows(r.keypad.records[3], steady));
+    LightingStore store(r.dir.path);
+    KeypadLights lights(store);
+    lights.apply(r.keypad, std::nullopt);  // even a new process knows what was written to the dial
+    CHECK(r.ownLighting());
+}
+
+TEST(dictation_is_local_to_the_mapped_control_and_can_light_it_even_at_idle) {
+    Rig r;
+    r.c.tick(1, DialLight::Normal, {1, Voice::Ready});
+    CHECK(shows(r.keypad.records[1], {kStaticMode, 0, 255, 255}));
+    for (int led : {0, 2, 3}) CHECK(r.keypad.records[led] == r.own[led]);
+    CHECK(r.lights.painted() && r.c.shown() == Status::Idle);
+    r.c.tick(2, DialLight::Normal, {1, Voice::Active});
+    CHECK(shows(r.keypad.records[1], {kPulseMode, 0, 255, 255}));
+    r.c.tick(3);
+    CHECK(!r.lights.painted() && r.ownLighting());
+    r.event("UserPromptSubmit", 4);
+    r.c.tick(4, DialLight::Pulse, {2, Voice::Return});
+    CHECK(shows(r.keypad.records[2], {kStaticMode, 255, 128, 0}));
+    CHECK(shows(r.keypad.records[1], kRunning) && shows(r.keypad.records[0], kRunning));
+    CHECK(shows(r.keypad.records[3], {kPulseMode, 0, 0, 255}));
+    LightingStore store(r.dir.path);
+    KeypadLights(store).apply(r.keypad, std::nullopt);
+    CHECK(r.ownLighting());
+}
+
+TEST(a_timed_pause_restores_all_lights_then_resumes_the_current_status_and_can_be_cancelled) {
+    Rig r;
+    r.event("UserPromptSubmit", 1);
+    r.c.tick(1, DialLight::Normal, {1, Voice::Active});
+    r.c.pauseUntil(901);
+    r.c.tick(2, DialLight::Normal, {1, Voice::Active});
+    CHECK(r.ownLighting() && r.c.resumeAt() == 901);
+    r.event("PermissionRequest", 896);
+    r.c.tick(900.99);
+    CHECK(r.ownLighting() && r.c.paused());
+    r.c.tick(901);
+    CHECK(!r.c.paused() && !r.c.resumeAt() && r.showing(kAttention));
+    r.c.pauseUntil(950);
+    r.c.setPaused(false);
+    r.c.tick(902);
+    CHECK(!r.c.resumeAt() && r.showing(kAttention));
+    r.c.pauseUntil(950);
+    r.c.setPaused(true);
+    r.c.tick(951);
+    CHECK(r.c.paused() && !r.c.resumeAt() && r.ownLighting());
+}
+
+TEST(dictation_yields_to_preview_and_the_status_sweep_resumes_after_release) {
+    Rig r;
+    Looks looks;
+    looks.running.mode = kPulseMode;
+    looks.running.sweep = kSweepBack;
+    r.c.setLooks(looks);
+    r.event("UserPromptSubmit", 1);
+    r.c.tick(1);
+    r.c.tick(2, DialLight::Normal, {1, Voice::Active});
+    CHECK(shows(r.keypad.records[1], {kPulseMode, 0, 255, 255}));
+    CHECK(shows(r.keypad.records[2], plain(looks.running)));
+    CHECK(r.c.due() > 1000);
+    r.c.preview(Status::Done, 3);
+    r.c.tick(3, DialLight::Normal, {1, Voice::Active});
+    CHECK(r.showing(kDone));
+    r.c.tick(6, DialLight::Normal, {1, Voice::Active});
+    CHECK(shows(r.keypad.records[1], {kPulseMode, 0, 255, 255}));
+    r.c.tick(7);
+    CHECK(r.c.due() == 7 && r.showing(kUnlit));
+    CHECK(r.c.restore() && r.ownLighting());
+}
+
+TEST(Previews_and_sweeps_keep_their_dial_light) {
+    Rig r;
+    r.event("UserPromptSubmit", 1);
+    r.c.tick(1, DialLight::Pulse);
+    CHECK(r.keypad.records[3][0x10] == kPulseMode);
+    r.c.preview(Status::Running, 2);
+    r.c.tick(2, DialLight::Pulse);
+    CHECK(r.showing(kRunning));
+    r.c.tick(2 + Controller::kPreview, DialLight::Pulse);
+    CHECK(r.keypad.records[3][0x10] == kPulseMode);
+    Looks looks;
+    looks.running.mode = kPulseMode;
+    looks.running.sweep = kSweep;
+    r.c.setLooks(looks);
+    for (int t = 10; t <= 15; t++) r.c.tick(t, t % 2 ? DialLight::Pulse : DialLight::Solid);
+    CHECK(r.showing(looks.running));
+    CHECK(r.c.restore());
+    CHECK(r.ownLighting());
+}
+
 TEST(A_missing_keypad_is_retried_only_every_recheck_and_repainted) {
     Rig r;
     r.unplugged = true;
@@ -320,5 +430,41 @@ TEST(needs_you_does_not_cancel_a_preview_while_paused) {
     r.c.tick(2);
     CHECK(r.showing(kDone));
     r.c.tick(2 + Controller::kPreview);
+    CHECK(r.ownLighting());
+}
+
+TEST(Multi_agent_paints_independent_status_colours_until_preview_pause_or_idle) {
+    Rig r;
+    Looks looks;
+    looks.running = {kPulseMode, 33, 44, 55, kSweepBack};
+    looks.done = {kStaticMode, 12, 23, 34};
+    r.c.setLooks(looks);
+    r.event("UserPromptSubmit", 1, "one");
+    r.event("Stop", 2, "two");
+    const ChatLights first{Status::Running, Status::Done, Status::Idle};
+    r.c.tick(2, DialLight::Normal, {}, first);
+    CHECK(r.c.shown() == Status::Done);
+    CHECK(shows(r.keypad.records[2], plain(looks.running)) && shows(r.keypad.records[1], looks.done));
+    CHECK(shows(r.keypad.records[0], kFailed) && shows(r.keypad.records[3], kUnlit));
+    r.c.preview(Status::Failed, 3);
+    r.c.tick(3, DialLight::Normal, {}, first);
+    CHECK(r.showing(kFailed));
+    r.event("PermissionRequest", 4, "three");
+    const ChatLights more{Status::Running, Status::Done, Status::Attention};
+    r.c.tick(4, DialLight::Normal, {}, more);
+    CHECK(r.c.shown() == Status::Attention && shows(r.keypad.records[3], kAttention));
+    r.c.setPaused(true);
+    r.c.tick(5, DialLight::Normal, {}, more);
+    CHECK(r.ownLighting());
+    r.c.setPaused(false);
+    r.c.tick(6, DialLight::Normal, {}, more);
+    CHECK(shows(r.keypad.records[1], looks.done) && shows(r.keypad.records[3], kAttention));
+    r.c.tick(7);
+    CHECK(r.showing(kAttention));
+    r.c.tick(8, DialLight::Normal, {}, more);
+    CHECK(r.c.restore() && r.ownLighting());
+    r.c.tick(9, DialLight::Normal, {}, more);
+    r.board.forget("claude");
+    r.c.tick(10, DialLight::Normal, {}, ChatLights{});
     CHECK(r.ownLighting());
 }

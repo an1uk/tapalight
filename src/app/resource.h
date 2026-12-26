@@ -11,6 +11,10 @@
 #define IDD_TOOL 404
 #define IDD_ABOUT 405
 #define IDD_MESSAGE 406
+#define IDD_NAME 407
+#define IDC_NAMEINPUT 333
+#define IDC_NAMEHELP 334
+#define IDC_NAMEPROMPT 335
 
 #define IDC_KEYPAD 101
 #define IDC_STATUS 102
@@ -59,6 +63,7 @@
 #define IDC_OFFER 176
 #define IDC_USELAYOUT 177
 #define IDC_CHOOSEOWN 178
+#define IDC_SAVELAYOUT 179
 // The keycaps, made at run time in the picture: KeypadPicture::kControls of them.
 #define KEYPAD_CLASS "Tapalight.Keypad"
 #define IDC_KEYCAP 180

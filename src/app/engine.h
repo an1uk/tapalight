@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -27,12 +28,15 @@ struct PortTaken : std::runtime_error {
 struct Snapshot {
     Status shown = Status::Idle;
     bool paused = false;
+    std::optional<double> resumeAt;
+    Voice voice = Voice::Off;
     bool restoreOwed = false;  // a status colour may be on the keypad and could not be removed
     std::optional<std::string> problem;
     std::optional<Keypad> keypad;  // only while the window is open
     std::map<std::string, double> secondsSinceHeard;  // by tool id
     unsigned keysTaken = 0;  // the controls, as bits, whose neutral key is for Hands to hear
     Keys keys;               // what the user chose for them, as of keysTaken
+    std::vector<std::wstring> layoutNames;
     std::optional<std::string> keysProblem;
     std::optional<std::string> keysNews;  // to tell once, as KeyKeeper::news()
     std::vector<SessionInfo> sessions;  // the most urgent first
@@ -63,8 +67,16 @@ public:
     // As read from config.json when this was made.
     const Config &loadedConfig() const { return config_; }
     void setPaused(bool paused);
+    void pauseFor(double seconds);
     void forget(std::string tool);
     void clearFinished();
+    void dismissFinished(std::set<std::uint64_t> completions);
+    void remind(std::uint64_t serial, Reminder choice);
+    void pin(ChatSlot slot, const SessionInfo &session, bool pinned);
+    void nickname(const SessionInfo &session, std::wstring name);
+    // From the hotkey thread to the settings owner, which rechecks the name and saves the choice.
+    void requestLayout(std::wstring name);
+    std::optional<std::wstring> takeLayout();
     // The chats that have come to wait and that the user is to be told of, once: those that still wait.
     std::vector<SessionInfo> takeAlerts();
     // Windows says that some device has come or gone: looks at the keypad's keys soon.
@@ -72,7 +84,7 @@ public:
     // Another app may be in front: lends each control what it is to send there.
     void frontChanged();
     // As World::holding().
-    void setHolding(int key);
+    void setHolding(int key, DictationCue cue = {});
     // As World has it. On the calling thread.
     void letGoOfLent();
     // Keys pressed are only to be seen: what the keypad would send for an action is held back meanwhile.

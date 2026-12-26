@@ -18,6 +18,7 @@
 namespace tl {
 
 struct Tool;
+struct Call;
 
 // What is in front: the app of a tool, or a terminal, or neither. An editor is neither: it has terminals and AI chats
 // within it, but nothing says which part of it has the focus.
@@ -47,10 +48,13 @@ struct World {
     virtual void tell(const std::string &text) = 0;  // shows the user a short message, for a moment
     virtual void lockPc() = 0;
     virtual std::vector<SessionInfo> sessions() = 0;
+    virtual void manageChat(const SessionInfo &chat, const PickerOption &choice) = 0;
+    virtual std::vector<std::wstring> layoutNames() = 0;
+    virtual void switchLayout(const std::wstring &name) = 0;
     virtual void togglePause() = 0;
     virtual void clearFinished() = 0;
     // The control whose key is held for an action that is under way, or -1: it is to keep its neutral key meanwhile.
-    virtual void holding(int key) = 0;
+    virtual void holding(int key, DictationCue cue) = 0;
     // Lets go of a key that the keypad itself holds down for an action, as it would join what is sent next.
     virtual void letGoOfLent() = 0;
     // The app in which the keypad itself last had the key that dictates, and when; nullptr if there was none.
@@ -65,10 +69,13 @@ struct World {
 class Dictating {
 public:
     // False if nothing that listens is in front, nor open.
-    bool press(World &world, const Dictation &dictation, double now);
+    bool press(const Call &call);
     void release(World &world);
     void tick(World &world, double now);  // begins when the app has come, and ends what has run too long
     bool active() const { return stage_ != Stage::Idle; }
+    // Stop may arrive inside the shell call that brings an app forward.
+    void cancelPending();
+    Voice feedback() const;
     // Something it ended has yet to be told so. tick() sees to it, and may be called less often for that.
     bool owes() const { return up_ || !stops_.empty(); }
     bool mayBeDown() const { return up_.has_value(); }  // and that is a key Windows may still hold down
@@ -99,6 +106,7 @@ private:
     double pressed_ = 0, repeated_ = 0;
     double lastPressed_ = 0;         // for last_
     std::optional<double> waiting_;  // since when it has looked for the app
+    std::optional<double> readyUntil_;  // a second, physical press is needed
     std::optional<Chord> up_;        // a key that may still be down in Windows
     std::vector<Stop> stops_;        // one at most for each program
 };
@@ -107,6 +115,7 @@ private:
 struct Memory {
     Dictating dictating;
     Picker picker;  // an action may open it. Whoever runs them shows it, has the dial move the choice, and closes it
+    double acceptAfter = 0;  // ignore Accept presses made before this time, including queued ones
     std::optional<std::pair<std::string, std::string>> session;  // tool and id of the one the dial opened last
     std::optional<std::string> problem;  // why the last action could not be done, for the window to show
     std::optional<std::string> notice;   // why the last press did nothing the user can see, to be told at once
@@ -123,6 +132,7 @@ struct Call {
     double now;
     Memory &memory;
     double waited = 0;  // seconds from the press to now, while Tapalight was busy with something else
+    double (*clock)() = nullptr;  // after a slow opening. In tests without a clock it is still now
 };
 
 // What the keypad's keys depend on.
@@ -166,6 +176,15 @@ const Action &findAction(std::string_view id, Kind kind);
 const Binding &bindingOf(const Keys &keys, int key);
 const Action &actionOf(const Keys &keys, int key);
 KeyWishes wishesFor(const Keys &keys, const Scene &scene = {});
+// What the tool offers for this particular chat. Windows may still have no handler for the link.
+enum class Destination { Chat, WaitingList, AppOrTerminal };
+struct SessionLink {
+    Destination destination;
+    std::string uri;
+};
+SessionLink sessionLink(const SessionInfo &session);
+// Empty means review must offer a choice, including when waitingOnly finds no waits.
+std::string reviewLink(const std::vector<SessionInfo> &sessions, bool waitingOnly = false);
 // Goes to that session, and leaves a notice if there is nothing for the user to see of it.
 void goTo(const Call &call, const SessionInfo &session);
 bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _

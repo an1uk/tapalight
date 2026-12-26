@@ -75,9 +75,15 @@ struct Recorder : World {
     void tell(const std::string &text) override { log.push_back("tell " + text); }
     void lockPc() override { log.push_back("lock"); }
     std::vector<SessionInfo> sessions() override { return all; }
+    std::optional<PickerOption> managed;
+    std::wstring layout;
+    void manageChat(const SessionInfo &, const PickerOption &option) override { managed = option; }
+    std::vector<std::wstring> layoutNames() override { return {L"First", L"Second"}; }
+    void switchLayout(const std::wstring &name) override { layout = name; }
     void togglePause() override { log.push_back("pause"); }
     void clearFinished() override { log.push_back("clear"); }
-    void holding(int key) override { held = key; }
+    DictationCue cue;
+    void holding(int key, DictationCue feedback) override { held = key; cue = feedback; }
     void letGoOfLent() override {
         if (std::exchange(lentDown, false)) log.push_back("let go");
         lentModifier = false;
@@ -87,7 +93,9 @@ struct Recorder : World {
     void showPicker(const std::optional<PickerView> &view) override {
         std::string now = "list";
         dialLent = view.has_value();
-        if (view && !view->rows.empty()) {
+        if (view && !view->options.empty()) {
+            now = "options " + std::to_string(view->options.size()) + " > " + std::to_string(view->option);
+        } else if (view && !view->rows.empty()) {
             for (const SessionInfo &row : view->rows) now += " " + row.session;
             now += " > " + view->rows.at(view->chosen).session;
         } else {

@@ -35,8 +35,10 @@ Only the latest release is supported.
 
 ## What Tapalight does with your keyboard and keypad
 
-Tapalight asks Windows for the keys F19 to F24 only, and sees no other typing. It installs no keyboard hook and
-records nothing. It never saves anything to the keypad: the program has no command for that.
+Tapalight registers only F19 to F24 as hotkeys. It also checks whether a modifier or a shortcut lent to
+the keypad is held. The dictation light can respond to the same shortcut held on another keyboard.
+Tapalight installs no keyboard hook, records no keystrokes and never accesses the microphone.
+It never saves anything to the keypad.
 
 ## Network use
 

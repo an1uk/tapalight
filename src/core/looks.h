@@ -10,6 +10,13 @@ namespace tl {
 
 // Mode 00 is static; 02 is breathing at the fastest speed.
 constexpr uint8_t kStaticMode = 0x00, kPulseMode = 0x02;
+// Feedback about the shortcut. No microphone state is available to Tapalight.
+enum class Voice { Off, Ready, Active, Return };
+struct DictationCue {
+    int key = -1;
+    Voice state = Voice::Off;
+    bool operator==(const DictationCue &) const = default;
+};
 // A sweep is a pulse that the lights take in turn: kSweep from left to right, started once and then run by the
 // keypad alone; kSweepBack there and back, each pulse sent as its turn comes.
 constexpr uint8_t kNoSweep = 0, kSweep = 1, kSweepBack = 2;
