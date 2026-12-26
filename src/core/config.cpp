@@ -123,6 +123,21 @@ Json writeDictation(const Dictation &dictation) {
     return entry;
 }
 
+void readBindings(Json &value, Keys &keys) {
+    for (const auto &[name, member] : kBindings)
+        if (Json *binding = value.find(name)) {
+            readStrings(*binding, keys.*member, kBinding);
+            renameOldAction(keys.*member);
+        }
+}
+
+Json writeBindings(const Keys &keys) {
+    Json object = ofKind(Json::Kind::Object);
+    for (const auto &[name, member] : kBindings)
+        object.members.emplace_back(name, writeStrings(keys.*member, kBinding));
+    return object;
+}
+
 // Folders whose config.json was never read and is still in place: saving there would destroy it.
 std::mutex unreadMutex;
 std::set<std::wstring> unreadFolders;
@@ -168,7 +183,9 @@ std::span<const Layout> layouts() {
     };
     static const Layout all[] = {
         {"vibe", L"Vibe coding (recommended)", keys("ai-accept", "ai-dictate", "ai-stop", "ai-attention", "scroll")},
+        {"review", L"Review chats", keys("ai-accept", "ai-dictate", "ai-stop", "ai-review", "scroll")},
         {"sessions", L"Sessions and volume", keys("ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume")},
+        {"multi", L"Multi-agent", keys("ai-slot-a", "ai-slot-b", "ai-stop", "ai-choose", "scroll")},
         {"own", L"My keypad's own keys", Keys{}},
     };
     return all;
@@ -186,6 +203,70 @@ const Layout *layoutOf(const Keys &keys) {
     for (const Layout &layout : layouts())
         if (layout.keys == plain) return &layout;
     return nullptr;
+}
+
+std::wstring cleanName(std::wstring_view text) {
+    std::wstring name;
+    for (wchar_t c : text) {
+        if (c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x61C || (c >= 0x200B && c <= 0x200F) ||
+            (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF) continue;
+        if (!name.empty() || c != L' ') name += c;
+    }
+    while (!name.empty() && name.back() == L' ') name.pop_back();
+    return name;
+}
+
+bool validLayoutName(std::wstring_view name) {
+    if (name.empty() || name.size() > kNameLength || cleanName(name) != name) return false;
+    const auto same = [&](const wchar_t *reserved) {
+        return CompareStringOrdinal(name.data(), static_cast<int>(name.size()), reserved, -1, TRUE) == CSTR_EQUAL;
+    };
+    if (same(L"Custom")) return false;
+    for (const Layout &layout : layouts())
+        if (same(layout.name)) return false;
+    return true;
+}
+
+std::vector<std::wstring> layoutNames(const Config &config) {
+    std::vector<std::wstring> names;
+    for (const Layout &layout : layouts()) names.emplace_back(layout.name);
+    for (const auto &[name, keys] : config.savedLayouts) names.push_back(name);
+    return names;
+}
+
+std::wstring currentLayout(const Config &config) {
+    Keys bindings = config.keys;
+    bindings.dictation = {};
+    const auto saved = config.savedLayouts.find(config.selectedLayout);
+    if (saved != config.savedLayouts.end() && saved->second == bindings) return saved->first;
+    if (const auto *layout = layoutOf(bindings)) return layout->name;
+    return {};
+}
+
+bool useLayout(Config &config, std::wstring_view name) {
+    const Keys *bindings = nullptr;
+    for (const Layout &layout : layouts())
+        if (name == layout.name) bindings = &layout.keys;
+    if (!bindings) {
+        const auto saved = config.savedLayouts.find(std::wstring(name));
+        if (saved == config.savedLayouts.end()) return false;
+        bindings = &saved->second;
+        config.selectedLayout = saved->first;
+    } else config.selectedLayout.clear();
+    auto dictation = std::move(config.keys.dictation);
+    config.keys = *bindings;
+    config.keys.dictation = std::move(dictation);
+    return true;
+}
+
+bool saveLayout(Config &config, const std::wstring &name) {
+    if (!validLayoutName(name) ||
+        (config.savedLayouts.size() >= kMaxLayouts && !config.savedLayouts.contains(name))) return false;
+    Keys bindings = config.keys;
+    bindings.dictation = {};
+    config.savedLayouts[name] = std::move(bindings);
+    config.selectedLayout = name;
+    return true;
 }
 
 Config loadConfig(const std::filesystem::path &folder, std::string *problem) {
@@ -214,12 +295,24 @@ Config loadConfig(const std::filesystem::path &folder, std::string *problem) {
         for (const auto &[name, member] : kLooks)
             if (Json *look = looks->find(name)) readLook(*look, config.looks.*member);
     if (Json *keys = root->find("Keys")) {
-        for (const auto &[name, member] : kBindings)
-            if (Json *binding = keys->find(name)) {
-                readStrings(*binding, config.keys.*member, kBinding);
-                renameOldAction(config.keys.*member);
-            }
+        readBindings(*keys, config.keys);
         if (Json *dictation = keys->find("Dictation")) readDictation(*dictation, config.keys.dictation);
+    }
+    if (Json *saved = root->find("Layouts"); saved && saved->kind == Json::Kind::Object)
+        for (auto &[key, value] : saved->members) {
+            if (config.savedLayouts.size() >= kMaxLayouts) break;
+            if (value.kind != Json::Kind::Object || key.size() > kNameLength * 4) continue;
+            const auto name = wide(key);
+            if (!validLayoutName(name)) continue;
+            Keys bindings;
+            readBindings(value, bindings);
+            config.savedLayouts.emplace(name, std::move(bindings));
+        }
+    if (const auto *selected = root->find("SelectedLayout"); selected && selected->kind == Json::Kind::String &&
+        selected->text.size() <= kNameLength * 4) {
+        config.selectedLayout = wide(selected->text);
+        if (!config.savedLayouts.contains(config.selectedLayout) || currentLayout(config) != config.selectedLayout)
+            config.selectedLayout.clear();
     }
     if (const Json *alert = root->find("Alert"); alert && alert->kind == Json::Kind::String)
         for (const auto &[name, when] : kAlerts)
@@ -248,9 +341,7 @@ void saveConfig(const std::filesystem::path &folder, const Config &config) {
         entry.members = {{"Colour", colour}, {"Pulse", pulse}, {"Style", style}};
         looks.members.emplace_back(name, std::move(entry));
     }
-    Json keys = ofKind(Json::Kind::Object);
-    for (const auto &[name, member] : kBindings)
-        keys.members.emplace_back(name, writeStrings(config.keys.*member, kBinding));
+    Json keys = writeBindings(config.keys);
     keys.members.emplace_back("Dictation", writeDictation(config.keys.dictation));
     Json minutes = ofKind(Json::Kind::Number), root = ofKind(Json::Kind::Object);
     minutes.text = std::to_string(config.clearMinutes);
@@ -263,6 +354,14 @@ void saveConfig(const std::filesystem::path &folder, const Config &config) {
                     {"Keys", std::move(keys)},
                     {"Alert", std::move(alert)},
                     {"AlertSound", sound}};
+    if (!config.savedLayouts.empty()) {
+        Json saved = ofKind(Json::Kind::Object);
+        for (const auto &[name, bindings] : config.savedLayouts)
+            saved.members.emplace_back(utf8(name), writeBindings(bindings));
+        root.members.emplace_back("Layouts", std::move(saved));
+        if (config.savedLayouts.contains(config.selectedLayout) && currentLayout(config) == config.selectedLayout)
+            root.members.emplace_back("SelectedLayout", jsonString(utf8(config.selectedLayout)));
+    }
     writeFile(folder / kConfig, writeJson(root, "\n"));
 }
 

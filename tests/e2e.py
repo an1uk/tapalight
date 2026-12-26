@@ -142,8 +142,8 @@ class App:
         except subprocess.TimeoutExpired:
             fail("%s did not end" % " ".join(options or ["a second copy"]))
 
-    def send(self, event, tool="claude", **fields):
-        message = dict(hook_event_name=event, session_id="e2e", **fields)
+    def send(self, event, tool="claude", session_id="e2e", **fields):
+        message = dict(hook_event_name=event, session_id=session_id, **fields)
         subprocess.run([self.hook, tool], input=json.dumps(message).encode(), env=self.env,
                        timeout=10, check=True)
 
@@ -163,6 +163,15 @@ class App:
         state = self.lighting() or {}
         records = [bytes.fromhex(r) for r in (state.get("Written") or [[]])[0]]
         return any(r[0x10] == look[0] and r[0x14:0x17].hex().upper() == look[1] for r in records)
+
+    def light(self, led):
+        """The last write, including changes to just one key."""
+        for line in reversed(self.lines("lights.txt")):
+            if line.startswith(str(led) + " ") and len(line.split()) == 2:
+                slot = line.split()[1]
+                if len(slot) == 16:
+                    return int(slot[:2], 16), slot[8:14].upper()
+        return None
 
     def write(self, name, text):
         """As a whole, so that the app never finds half of it."""
@@ -247,6 +256,7 @@ ALERT_LABEL, ALERT, ALERT_SOUND = 114, 115, 116
 LAYOUT, PICTURE, KEY_HINT, KEY_TITLE, KEY_CHOICE, KEY_CHOICES, KEY_OTHER, KEY_MORE, KEY_WARNING = \
     161, 162, 163, 164, 165, 7, 172, 173, 174
 OFFER, USE_LAYOUT, CHOOSE_OWN, KEYCAP, BM_GETCHECK = 176, 177, 178, 180, 0xF0
+REVIEW = "Review chats"
 VIBE, SESSIONS, OWN_KEYS, CUSTOM = "Vibe coding (recommended)", "Sessions and volume", "My keypad's own keys", "Custom"
 CAPS = ("Left key", "Middle key", "Right key", "Dial press", "Dial turn")
 SHORTCUT, TARGET, WHERE, DETAIL_PROBLEM, TOOL_CHOICE, IDOK, IDCANCEL = 300, 311, 314, 315, 317, 1, 2
@@ -884,8 +894,9 @@ def picker_tests(app, started):
     chat("codex", thread, "Medlar")
     chat("claude", "three", "Sorrel", "UserPromptSubmit")
     time.sleep(0.5)
-    names = ["Codex, Medlar, Needs you, under 1 min", "Claude Code, Quince, Needs you, under 1 min",
-             "Claude Code, Sorrel, Working"]
+    names = ["Codex, Medlar, Bash permission, under 1 min, Chat link",
+             "Claude Code, Quince, Bash permission, under 1 min, Chat link",
+             "Claude Code, Sorrel, Working, Check tab"]
     press(process, LEFT)
     check(within(2, lambda: rows() == ["> " + names[0], "  " + names[1], "  " + names[2]]),
           "the list has the newest wait first, and it is chosen")
@@ -946,6 +957,466 @@ def picker_tests(app, started):
     check(True, "no file holds the name of a folder")
 
 
+def review_tests(app, started):
+    """Exercise the Review chats layout with overlapping requests from two chats in the same folder."""
+    dial, turn_right = 3, 5
+    os.mkdir(app.data)
+    app.write("front.txt", "claude")
+    actions = dict(Left="ai-accept", Middle="ai-dictate", Right="ai-stop", Press="ai-review", Turn="scroll")
+    app.write("config.json", json.dumps({"Keys": {key: {"Action": name} for key, name in actions.items()}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "Review chats is ready")
+
+    def ask(session, request):
+        event = dict(hook_event_name="PermissionRequest", session_id=session, tool_use_id=request,
+                     cwd="C:\\Work\\api", tool_name="Bash")
+        subprocess.run([app.hook, "codex"], input=json.dumps(event).encode(), env=app.env, timeout=10, check=True)
+        time.sleep(0.2)
+
+    def rows():
+        return [line for w in windows(process.pid, "Tapalight.Picker") for line in text_of(w).split("\n")]
+
+    def dial_mode():
+        slots = [line.split()[1] for line in app.lines("lights.txt") if line.startswith("3 ")]
+        return slots[-1][:2] if slots else None
+
+    ask("one", "a")
+    check(within(5, lambda: app.wrote(ATTENTION) and dial_mode() == "00"),
+          "one chat needs attention and the dial is steady for a direct link")
+    press(process, dial)
+    press(process, LEFT)
+    check(not rows() and app.done()[0] == "link codex://threads/one" and len(app.done()) == 2
+          and "Check the chat" in app.done()[1], "one chat opens directly and an immediate Accept is discarded")
+    ask("two", "b")
+    ask("two", "c")
+    check(within(2, lambda: dial_mode() == "02"), "the dial pulses when there is a choice")
+    press(process, dial)
+    first = "Codex, [A] api, 2 permission requests, under 1 min, Chat link"
+    second = "Codex, [B] api, Bash permission, under 1 min, Chat link"
+    check(within(2, lambda: rows() == ["> " + first, "  " + second]), "the same folder has two distinct chats")
+    press(process, turn_right)
+    press(process, LEFT)
+    check(within(2, lambda: rows() == ["  " + first, "> " + second]) and "selected chat" in app.done()[-1],
+          "Accept leaves the choice alone")
+    press(process, dial)
+    press(process, LEFT)
+    press(process, RIGHT)
+    check(app.done().count("link codex://threads/one") == 2 and "down Enter" not in app.done()
+          and app.done()[-2:] == ["down Esc", "up Esc"], "only the dial navigates, and Stop still works immediately")
+    ask("one", "d")
+    press(process, dial)
+    check(within(2, lambda: rows() == ["> " + second.replace("Bash permission", "2 permission requests"), "  " + first]),
+          "the letters follow the chats when their order changes")
+    press(process, RIGHT)
+    check(within(2, lambda: not rows()) and app.done()[-2:] == ["down Esc", "up Esc"], "Stop closes the list")
+    time.sleep(1.1)
+    press(process, LEFT)
+    check(app.done()[-2:] == ["down Enter", "up Enter"], "a fresh press can accept again")
+
+    for session in ("one", "two"):
+        event = dict(hook_event_name="SessionEnd", session_id=session)
+        subprocess.run([app.hook, "codex"], input=json.dumps(event).encode(), env=app.env, timeout=10, check=True)
+    check(within(3, lambda: app.painted() is False), "no chats restores the lights")
+    app.send("PermissionRequest", cwd="C:\\Work\\docs", tool_name="Bash")
+    check(within(3, lambda: dial_mode() == "02"), "a chat without a specific link also pulses")
+    press(process, dial)
+    check(within(2, lambda: rows() == ["> Claude Code, docs, Bash permission, under 1 min, Waiting list"]),
+          "a link to the whole waiting list needs a choice even for one chat")
+    press(process, dial)
+    check(app.done()[-1] == "link claude://code/needs-input", "the second press opens the waiting list")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.assigned() is False
+          and app.painted() is False and dial_mode() == "54", "Review chats gives back the keys and the lights")
+
+
+def tray_controls(process):
+    """Drive only the simulated app's own menu loop, including nested submenus."""
+    owner = windows(process.pid, "Tapalight.Events")[0]
+
+    def menus():
+        return [w for w in windows(process.pid, "#32768") if user32.IsWindowVisible(w)]
+
+    def entries(window):
+        m = ctypes.c_void_p(user32.SendMessageW(window, MN_GETHMENU, 0, 0))
+        result = []
+        for i in range(user32.GetMenuItemCount(m)):
+            text = ctypes.create_unicode_buffer(256)
+            user32.GetMenuStringW(m, i, text, 256, 0x400)
+            result.append((text.value.strip(), user32.GetMenuState(m, i, 0x400) & 0x80))
+        return result
+
+    def open_menu():
+        area = work_area(user32.MonitorFromWindow(wintypes.HWND(owner), 1))
+        user32.PostMessageW(owner, TRAY, area.top + 40 << 16 | area.left + 40, WM_CONTEXTMENU | 1 << 16)
+        if not within(3, menus):
+            fail("the dashboard did not open")
+        return menus()[0]
+
+    def highlight(window, name):
+        def selected():
+            return next((text for text, lit in entries(window) if lit), None)
+
+        user32.PostMessageW(owner, WM_KEYDOWN, VK_HOME, 1)
+        if not within(2, lambda: selected() is not None):
+            fail("the dashboard did not respond to Home")
+        for _ in entries(window):
+            before = selected()
+            if before and before.startswith(name):
+                return
+            user32.PostMessageW(owner, WM_KEYDOWN, VK_DOWN, 1)
+            if not within(1, lambda: selected() is not None and selected() != before):
+                break
+        fail("the menu had no " + name + " in " + str(entries(window)))
+
+    def submenu(window, title):
+        previous = set(menus())
+        highlight(window, title)
+        user32.PostMessageW(owner, WM_KEYDOWN, VK_RIGHT, 1)
+        if not within(2, lambda: set(menus()) - previous):
+            fail("no submenu for " + title)
+        return next(w for w in menus() if w not in previous)
+
+    def choose(window, name):
+        highlight(window, name)
+        user32.PostMessageW(owner, WM_KEYDOWN, VK_RETURN, 1)
+        if not within(2, lambda: not menus()):
+            fail("the menu stayed open after choosing " + name)
+
+    return open_menu, entries, submenu, choose
+
+
+def multi_tests(app, started):
+    """Two per-chat keys, the other sessions on the dial, then a waiting-only dial."""
+    dial, red, dark = 3, (0, "FF0000"), (0, "000000")
+    os.mkdir(app.data)
+    app.write("front.txt", "codex")
+
+    def launch(left, middle, press_action):
+        actions = dict(Left=left, Middle=middle, Right="ai-stop", Press=press_action, Turn="scroll")
+        app.write("config.json", json.dumps({"Keys": {k: {"Action": v} for k, v in actions.items()}}))
+        process = app.start()
+        started.append(process)
+        check(within(10, lambda: app.assigned() is True and keys_window(process.pid)
+                     and windows(process.pid, "Tapalight.Events")), "the test keys are ready")
+        return process
+
+    def event(session, name, **fields):
+        app.send(name, "codex", session, cwd="C:\\Work\\" + session, **fields)
+
+    def lights(a, b, others):
+        return within(3, lambda: [app.light(key) for key in (LEFT, MIDDLE, RIGHT, dial)] == [a, b, red, others])
+
+    def rows():
+        return [line for w in windows(process.pid, "Tapalight.Picker") for line in text_of(w).split("\n")]
+
+    process = launch("ai-slot-a", "ai-slot-b", "ai-choose")
+    open_menu, entries, submenu, choose = tray_controls(process)
+    event("api", "UserPromptSubmit")
+    check(lights(RUNNING, dark, dark), "the first chat takes the left key, and Stop is red")
+    event("web", "PermissionRequest", tool_use_id="one")
+    check(lights(RUNNING, ATTENTION, dark), "a new wait takes the middle key without displacing the first chat")
+    event("docs", "Stop")
+    check(lights(RUNNING, ATTENTION, DONE), "the dial shows the finished third chat")
+    press(process, LEFT)
+    press(process, MIDDLE)
+    check(app.done()[-2:] == ["link codex://threads/api", "link codex://threads/web"], "each key opens its chat")
+    press(process, dial)
+    check(within(2, lambda: len(rows()) == 3 and "Middle key" in rows()[0] and "Left key" in rows()[2]),
+          "the dial always lists all three, with the keys identified")
+    press(process, RIGHT)
+    check(within(2, lambda: not rows()) and app.done()[-2:] == ["down Esc", "up Esc"], "Stop still sends Escape")
+    choose(submenu(open_menu(), "Pin chat A"), "Codex  docs")
+    check(lights(DONE, ATTENTION, RUNNING), "pinning changes the key and the remaining chats together")
+    event("api", "PermissionRequest", tool_use_id="two")
+    check(lights(DONE, ATTENTION, ATTENTION), "a new wait off the keys changes just the dial")
+    press(process, LEFT)
+    check(app.done()[-1] == "link codex://threads/docs", "the pinned key still visits the finished chat")
+    pins = submenu(open_menu(), "Pin chat A")
+    check(any("Left key (pinned)" in text for text, _ in entries(pins)), "the tray identifies the pin")
+    choose(pins, "Use automatic assignment")
+    check(lights(ATTENTION, ATTENTION, DONE), "returning to automatic assignment fills A with the other wait")
+
+    def request(title, choice):
+        choose(submenu(submenu(open_menu(), "Request reminders"), title), choice)
+
+    request("Codex  api  Permission", "Remind me in 5 minutes")
+    check(lights(RUNNING, ATTENTION, DONE), "snoozing one request leaves the other chat lit")
+    event("api", "Elicitation", tool_use_id="three")
+    check(lights(ATTENTION, ATTENTION, DONE), "a question in the snoozed chat lights the same key immediately")
+    request("Codex  api  Question", "I've seen this")
+    check(lights(RUNNING, ATTENTION, DONE), "acknowledging just the question leaves the first snooze intact")
+    reminders = submenu(open_menu(), "Request reminders")
+    labels = [text for text, _ in entries(reminders)]
+    check(any("(seen)" in text for text in labels) and any("snoozed for 5 min" in text for text in labels),
+          "both quiet requests remain available individually")
+    choose(submenu(reminders, "Codex  api  Permission"), "Restore reminder")
+    check(lights(ATTENTION, ATTENTION, DONE), "restoring a single reminder brings amber back")
+    old = submenu(submenu(open_menu(), "Request reminders"), "Codex  api  Permission")
+    event("api", "PostToolUse", tool_use_id="two")
+    check(lights(RUNNING, ATTENTION, DONE), "the real answer retires the restored request")
+    event("api", "PermissionRequest", tool_use_id="four")
+    check(lights(ATTENTION, ATTENTION, DONE), "another request arrives while the menu is open")
+    choose(old, "Remind me in 15 minutes")
+    time.sleep(0.3)
+    check(lights(ATTENTION, ATTENTION, DONE) and "down Enter" not in app.done(),
+          "a stale menu cannot mute the newer request or send Enter")
+    choose(open_menu(), "Pause until resumed")
+    check(within(3, lambda: app.painted() is False), "pausing restores all four original lights")
+    choose(open_menu(), "Resume")
+    check(lights(ATTENTION, ATTENTION, DONE), "resuming restores the per-chat lights")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.painted() is False
+          and app.assigned() is False, "Multi-agent gives back the lights and keys")
+
+    process = launch("ai-accept", "ai-dictate", "ai-review-waiting")
+    event("work", "UserPromptSubmit")
+    check(within(3, lambda: app.light(dial) == (2, "0000FF")), "even one non-waiting chat gets a list")
+    press(process, dial)
+    check(within(2, lambda: len(rows()) == 1 and "work" in rows()[0]), "the fallback list includes working chats")
+    press(process, RIGHT)
+    event("api", "PermissionRequest")
+    check(within(3, lambda: app.light(dial) == (0, "FF8000")), "one exact wait among other chats gives a steady dial")
+    press(process, dial)
+    press(process, LEFT)
+    check(not rows() and app.done()[-2] == "link codex://threads/api" and "Check the chat" in app.done()[-1],
+          "the waiting chat opens directly with the Accept guard")
+    event("web", "PermissionRequest")
+    check(within(3, lambda: app.light(dial) == ATTENTION), "two waits pulse")
+    press(process, dial)
+    if not within(2, lambda: len(rows()) == 2):
+        fail("the dial should list two waits, got %r and %r" % (rows(), app.done()[-5:]))
+    event("docs", "Stop")
+    time.sleep(0.4)
+    current = rows()
+    check(len(current) == 2 and all("permission" in row for row in current), "the list stays filtered while open")
+    press(process, 5)
+    press(process, dial)
+    check(app.done()[-1] == "link codex://threads/api", "turning and pressing chooses the other wait")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.painted() is False
+          and app.assigned() is False, "the waiting-only dial restores the keypad")
+
+
+def pad_tests(app, started):
+    """Chat actions on a held dial, names local to the app and saved layouts shared across runs."""
+    dial, turn, save_as, name_input = 3, 5, 179, 333
+    os.mkdir(app.data)
+    app.write("front.txt", "codex")
+    actions = dict(Left="ai-slot-a", Middle="ai-slot-b", Right="ai-stop", Press="ai-choose", Turn="scroll")
+    app.write("config.json", json.dumps({"Keys": {k: {"Action": v} for k, v in actions.items()}}))
+
+    def launch():
+        process = app.start()
+        started.append(process)
+        check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "the chat keys are ready")
+        return process
+
+    def rows():
+        return [line for w in windows(process.pid, "Tapalight.Picker") for line in text_of(w).splitlines()]
+
+    def dialog(title):
+        def matching():
+            return [w for w in window.dialogs()[1] if text_of(w) == title]
+        if not within(3, matching):
+            fail("missing dialog " + title)
+        return Dialog(window, matching()[0])
+
+    def manage():
+        press(process, dial)
+        check(within(2, lambda: rows() and "Login fix" in rows()[0]), "the dial shows the nickname")
+        app.write("held.txt", "")
+        press(process, dial)
+        check(within(2, lambda: rows() and rows()[0] == "> Open chat"), "holding opens chat actions")
+        app.remove("held.txt")
+        time.sleep(0.12)
+        check(rows()[0] == "> Open chat", "releasing the hold chooses nothing")
+
+    def pick(label):
+        current = rows()
+        index = next((i for i, row in enumerate(current) if row[2:].startswith(label)), None)
+        if index is None:
+            fail("no " + label + " in " + str(current))
+        for _ in range(index):
+            press(process, turn)
+        check(within(2, lambda: rows()[index].startswith("> " + label)), "the dial selects " + label)
+        press(process, dial)
+
+    process = launch()
+    window = Window(process)
+    open_menu, entries, submenu, choose = tray_controls(process)
+    app.send("PermissionRequest", "codex", "chat", cwd="C:\\Code\\api", tool_name="Bash", tool_use_id="call")
+    check(within(3, lambda: app.light(LEFT) == ATTENTION), "a chat is waiting on the left")
+    choose(submenu(open_menu(), "Chat nicknames"), "Codex  api")
+    naming = dialog("Chat nickname")
+    naming.put(name_input, "Login fix")
+    naming.push(IDOK)
+    check(naming.gone(), "the nickname is accepted")
+    time.sleep(0.25)
+    reminders = submenu(open_menu(), "Request reminders")
+    label = entries(reminders)[0][0]
+    check("Login fix" in label and "Bash permission #" in label and "sec" in label,
+          "the tray shows the nickname, operation and age")
+    choose(submenu(reminders, "Codex  Login fix"), "I've seen this")
+    check(within(3, lambda: app.light(LEFT) == RUNNING), "the request goes quiet")
+    manage()
+    pick("Restore reminder")
+    check(within(3, lambda: app.light(LEFT) == ATTENTION and not rows()), "the dial restores that request")
+    manage()
+    pick("Pin to chat B")
+    check(within(3, lambda: app.light(MIDDLE) == ATTENTION and not rows()), "the dial moves the chat to the middle")
+    manage()
+    pick("Remind me in 5 minutes")
+    check(within(3, lambda: app.light(MIDDLE) == RUNNING and not rows()), "the dial snoozes the request")
+    app.send("PermissionRequest", "codex", "chat", tool_name="Edit", tool_use_id="edit")
+    check(within(3, lambda: app.light(MIDDLE) == ATTENTION), "a new request is still shown")
+    manage()
+    check(any("Edit permission" in row and "I've seen this" in row for row in rows()) and
+          any("Bash permission" in row and "Restore reminder" in row for row in rows()),
+          "the actions distinguish the active and snoozed operations")
+    pick("I've seen this")
+    check(within(3, lambda: app.light(MIDDLE) == RUNNING), "the second request can be acknowledged alone")
+    manage()
+    pick("Open chat")
+    check(app.done()[-1] == "link codex://threads/chat", "the nickname never enters the link")
+    app.send("Stop", "codex", "chat")
+    check(within(3, lambda: app.light(MIDDLE) == DONE), "the result keeps its key")
+    manage()
+    pick("Clear finished result")
+    check(within(3, lambda: app.painted() is False and not rows()) and "down Enter" not in app.done(),
+          "clearing the result restores the keypad without sending Enter")
+
+    window.open()
+    window.turn_to(KEYS_PAGE)
+    window.pick(0, "Keypad: Switch layout")
+    check(within(3, lambda: config_of(app)["Keys"]["Left"]["Action"] == "switch-layout"), "a key can switch layouts")
+    window.click(save_as)
+    saving = dialog("Save layout")
+    saving.put(name_input, "Multi-agent")
+    check(not user32.IsWindowEnabled(saving.item(IDOK)), "built-in names are reserved")
+    saving.put(name_input, "Focus & code")
+    saving.push(IDOK)
+    check(saving.gone() and within(3, lambda: window.text(LAYOUT) == "Focus & code"), "the saved layout has its name")
+    check(config_of(app)["Layouts"]["Focus & code"]["Left"]["Action"] == "switch-layout"
+          and "Login fix" not in json.dumps(config_of(app)), "saving keeps the layout and omits chat nicknames")
+    window.set_layout("Multi-agent")
+    check(within(3, lambda: config_of(app)["Keys"]["Left"]["Action"] == "ai-slot-a"), "a built-in layout is active")
+    window.close()
+    app.send("UserPromptSubmit", "codex", "other", cwd="api")
+    check(within(3, lambda: app.light(LEFT) == RUNNING), "another chat arrives")
+    press(process, dial)
+    check(within(2, lambda: rows() and "api" in rows()[0]), "a chat list is open during the tray change")
+    choose(submenu(open_menu(), "Switch layout"), "Focus && code")
+    check(within(3, lambda: config_of(app).get("SelectedLayout") == "Focus & code" and
+                 rows() == ["Layout  /  Focus & code"]), "the tray restores the named layout and briefly displays it")
+    time.sleep(0.25)
+    check(rows() == ["Layout  /  Focus & code"], "closing the previous list leaves the layout name visible")
+    check(within(3, lambda: not rows()), "the layout message disappears")
+    press(process, LEFT)
+    check(within(3, lambda: len(rows()) == 6 and "Focus & code" in rows()[-1]), "the key offers built-in and saved layouts")
+    pick("Multi-agent")
+    check(within(3, lambda: config_of(app)["Keys"]["Left"]["Action"] == "ai-slot-a" and
+                 rows() == ["Layout  /  Multi-agent"]), "the dial switches layout without opening Settings")
+    check(app.run("--quit") == 0 and process.wait(10) == 0, "the copy closes with saved bindings")
+    process = launch()
+    window = Window(process)
+    app.send("UserPromptSubmit", "codex", "chat", cwd="C:\\Code\\api")
+    check(within(3, lambda: app.light(LEFT) == RUNNING), "the new run has the same session ID")
+    press(process, dial)
+    check(within(2, lambda: rows() and "api" in rows()[0] and "Login fix" not in rows()[0]), "the nickname was temporary")
+    press(process, RIGHT)
+    window.open()
+    window.turn_to(KEYS_PAGE)
+    window.set_layout("Focus & code")
+    check(within(3, lambda: config_of(app)["Keys"]["Left"]["Action"] == "switch-layout"),
+          "the layout is still selectable in settings after a restart")
+    window.click(save_as)
+    saving = dialog("Save layout")
+    check(saving.text(name_input) == "Focus & code" and saving.text(IDOK) == "Replace",
+          "saving over a named layout is explicit")
+    saving.push(IDCANCEL)
+    check(saving.gone(), "saving can be cancelled")
+    window.close()
+
+    open_menu, entries, submenu, choose = tray_controls(process)
+    for button in (7, 6):  # IDNO, IDYES
+        layouts = submenu(open_menu(), "Switch layout")
+        choose(submenu(layouts, "Remove saved layout"), "Focus && code")
+        removing = dialog("Remove layout")
+        removing.push(button)
+        check(removing.gone(), "the confirmation closes")
+        if button == 7:
+            check("Focus & code" in config_of(app)["Layouts"], "declining removal keeps the layout")
+    check(within(3, lambda: "Layouts" not in config_of(app) and "SelectedLayout" not in config_of(app)
+                 and config_of(app)["Keys"]["Left"]["Action"] == "switch-layout"),
+          "removing a saved layout keeps the current keys")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.assigned() is False and app.painted() is False,
+          "the original keys and lights are back")
+
+
+def dashboard_tests(app, started):
+    """Use the tray without a dial. All key messages go to the simulated copy's own menu loop."""
+    os.mkdir(app.data)
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-accept"}}}))
+    app.write("front.txt", "codex")
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and windows(process.pid, "Tapalight.Events")),
+          "a copy for reviewing chats from the tray")
+    owner = windows(process.pid, "Tapalight.Events")[0]
+
+    def event(tool, session, name, folder):
+        msg = dict(hook_event_name=name, session_id=session, cwd="C:\\Work\\" + folder, tool_name="Bash")
+        subprocess.run([app.hook, tool], input=json.dumps(msg).encode(), env=app.env, timeout=10, check=True)
+
+    open_menu, entries, submenu, choose = tray_controls(process)
+    event("claude", "one", "PermissionRequest", "api")
+    event("claude", "one", "Elicitation", "api")
+    event("codex", "two", "PermissionRequest", "frontend")
+    event("codex", "work", "UserPromptSubmit", "docs")
+    event("claude", "done", "Stop", "web")
+    event("claude", "failed", "StopFailure", "services")
+    check(within(3, lambda: app.wrote(ATTENTION)), "a wait wins over finished and failed chats")
+    time.sleep(0.3)
+    menu = open_menu()
+    labels = [text for text, _ in entries(menu)]
+    check(all(s in labels for s in ("2 chats need you", "1 working", "1 finished", "1 failed")),
+          "tray counts chats once even with two requests")
+    waiting = submenu(menu, "Review waiting chats")
+    lines = [text for text, _ in entries(waiting)]
+    check(len(lines) == 2 and any("1 question, 1 permission request" in line for line in lines),
+          "the waiting list distinguishes both reasons and omits other chats")
+    choose(waiting, "Codex  frontend")
+    check(within(2, lambda: "link codex://threads/two" in app.done()), "the chosen waiting chat opens")
+    press(process, LEFT)
+    check("down Enter" not in app.done() and "Check the chat" in app.done()[-1], "tray visits guard Accept")
+
+    choose(submenu(open_menu(), "All sessions"), "Codex  docs")
+    check(within(2, lambda: "link codex://threads/work" in app.done()), "a working chat also opens by name")
+    choose(submenu(open_menu(), "Clear finished sessions"), "Claude Code  web")
+    time.sleep(0.3)
+    menu = open_menu()
+    labels = [text for text, _ in entries(menu)]
+    check("1 finished" not in labels and "1 failed" in labels and "2 chats need you" in labels,
+          "clearing one completion leaves the others alone")
+    choose(menu, "Pause for 15 minutes")
+    check(within(3, lambda: app.painted() is False), "the timed pause restores the keypad")
+    choose(open_menu(), "Resume (")
+    check(within(3, lambda: app.wrote(ATTENTION)), "resume brings back the current status")
+    event("claude", "done", "UserPromptSubmit", "web")
+    event("claude", "done", "Stop", "web")
+    time.sleep(0.3)
+    results = submenu(open_menu(), "Clear finished sessions")
+    check(any("web" in line for line, _ in entries(results)), "the next completion of the same chat appears")
+    event("claude", "done", "UserPromptSubmit", "web")
+    event("claude", "done", "Stop", "web")
+    time.sleep(0.3)
+    choose(results, "Clear all shown results")
+    time.sleep(0.3)
+    menu = open_menu()
+    labels = [text for text, _ in entries(menu)]
+    check("1 finished" in labels and "1 failed" not in labels, "a stale menu leaves newer results untouched")
+    user32.SendMessageW(owner, WM_CANCELMODE, 0, 0)
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.painted() is False, "the tray copy restores")
+
+
 def dictation_tests(app, started):
     """Dictation in each app, and the ways it can be cut short: sign-out, and a copy that is killed."""
     done = app.done
@@ -978,8 +1449,11 @@ def dictation_tests(app, started):
     before = hold("codex")
     time.sleep(0.3)
     check(done()[before:] == tap, "Codex: one tap starts dictation")
+    check(within(2, lambda: app.light(MIDDLE) == (2, "00FFFF") and app.light(LEFT) == ATTENTION),
+          "the dictation key pulses cyan while the left key keeps its status colour")
     app.remove("held.txt")
     check(within(2, lambda: done()[before:] == tap * 2), "and another ends it when the key is let go")
+    check(within(2, lambda: app.light(MIDDLE) == ATTENTION), "the dictation key returns to the session status")
 
     before = hold("terminal")
     time.sleep(0.5)
@@ -998,6 +1472,7 @@ def dictation_tests(app, started):
     app.remove("held.txt")
     time.sleep(0.2)
     check(done()[before:] == ["forward claude"], "and is sent no key, as Claude would not hear it")
+    check(within(2, lambda: app.light(MIDDLE) == (0, "00FFFF")), "steady cyan asks for the real press in Claude")
 
     before = hold("terminal")
     app.write("front.txt", "codex")
@@ -1011,8 +1486,10 @@ def dictation_tests(app, started):
     app.remove("held.txt")
     time.sleep(0.6)
     check(done()[before:] == tap, "Codex left while the key is held: nothing is sent to another app")
+    check(within(2, lambda: app.light(MIDDLE) == (0, "FF8000")), "steady amber while the stop tap waits for Codex")
     app.write("front.txt", "codex")
     check(within(2, lambda: done()[before:] == tap * 2), "and it is stopped once it is in front again")
+    check(within(2, lambda: app.light(MIDDLE) == ATTENTION), "the amber reminder ends with that tap")
 
     before = hold("")
     app.remove("held.txt")
@@ -1109,6 +1586,7 @@ def real_key_tests(app, started):
     time.sleep(0.3)
     check(len(app.done()) == count, "Tapalight sends nothing to Claude itself")
     app.write("down.txt", "011000")
+    check(within(2, lambda: app.light(MIDDLE) == (2, "00FFFF")), "a held physical dictation shortcut pulses cyan")
     before = traffic()
     app.write("front.txt", "")
     time.sleep(0.5)
@@ -1119,6 +1597,7 @@ def real_key_tests(app, started):
     time.sleep(0.2)
     app.remove("down.txt")
     check(within(0.5, lambda: app.sends(MIDDLE) == neutral), "until it is up")
+    check(within(2, lambda: app.painted() is False), "releasing it restores the original light at idle")
     check(len(app.done()) == count, "and nobody needs to let go of it")
     go("claude", real)
     app.write("down.txt", "011000")
@@ -1348,7 +1827,7 @@ def page_tests(app, started):
     check(within(5, lambda: shows(LAYOUT) and shows(KEY_CHOICE) and shows(KEY_OTHER) and shows(KEY_MORE)
                  and not shows(OFFER) and not shows(USE_LAYOUT) and not shows(CHOOSE_OWN)),
           '"Choose my own" brings the choices in its place')
-    check(layouts() == (3, OWN_KEYS) and window.caps() == [cap + ": Keep its own function" for cap in CAPS],
+    check(layouts() == (5, OWN_KEYS) and window.caps() == [cap + ": Keep its own function" for cap in CAPS],
           "with every control its own, as the list of layouts and the picture say")
     check(window.text(KEY_TITLE) == "Left key" and [name for name, _ in window.choices()] == for_a_key
           and in_force() == ["Keep its own function"], "the left key is the one to set, from what a key is mostly for")
@@ -1403,11 +1882,11 @@ def page_tests(app, started):
     check(not window.dialogs()[1] and in_force() == ["Dictate (hold to talk)"], "dictation without a question")
     check(within(5, lambda: assigned() is True) and user32.IsWindowEnabled(window.item(KEY_MORE)),
           "its key is lent, and its details can be set up")
-    check(layouts() == (4, CUSTOM) and window.caps()[1] == "Middle key: Dictate (hold to talk)",
+    check(layouts() == (6, CUSTOM) and window.caps()[1] == "Middle key: Dictate (hold to talk)",
           "the layout is then the user's own, and the picture shows the choice")
     window.choose(1, "Keep its own function")
     check(within(5, lambda: actions() == ["own"] * 5 and assigned() is False), "its own function gives the key back")
-    check(layouts() == (3, OWN_KEYS), "and there is no layout of the user's own any more")
+    check(layouts() == (5, OWN_KEYS), "and there is no layout of the user's own any more")
 
     # The layout offered, at one click.
     window.close()
@@ -1419,7 +1898,7 @@ def page_tests(app, started):
           '"Use this layout" stores it, as the design has it')
     check(within(5, lambda: assigned() is True), "and its keys are lent")
     check(within(3, lambda: shows(LAYOUT) and shows(KEY_CHOICE) and not shows(OFFER) and not shows(USE_LAYOUT))
-          and layouts() == (3, VIBE), "the page shows it by its name")
+          and layouts() == (5, VIBE), "the page shows it by its name")
     check(window.caps() == ["%s: %s" % cap for cap in zip(CAPS, vibe)], "and the picture what each control does now")
     check(in_force() == ["Accept or send (Enter)"] and "Read what it approves" in window.text(KEY_WARNING),
           "the left key accepts, which comes with what to know about it")
@@ -1521,10 +2000,10 @@ def page_tests(app, started):
 
     window.open()
     turn_to(1)
-    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (3, VIBE), "a layout in use is not offered again")
+    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (5, VIBE), "a layout in use is not offered again")
     window.pick(0, "Keyboard: Copy")
     check(within(5, lambda: chosen("Left")["Action"] == "copy"), "a choice from the list of all the others is stored")
-    check(in_force() == ["Something else"] and layouts() == (4, CUSTOM) and window.caps()[0] == "Left key: Copy",
+    check(in_force() == ["Something else"] and layouts() == (6, CUSTOM) and window.caps()[0] == "Left key: Copy",
           "it is something else, in a layout of the user's own")
     user32.SendMessageW(window.dialog, WM_ACTIVATE, 1, 0)
     check(within(5, lambda: app.sends(LEFT) == layer(0, 0x70)),
@@ -1661,15 +2140,28 @@ def page_tests(app, started):
     check(gone() and within(5, lambda: chosen("Dictation") == changed), "OK stores what was changed for both")
 
     # A whole layout from the list of them.
+    window.set_layout(REVIEW)
+    check(within(5, lambda: actions() == ["ai-accept", "ai-dictate", "ai-stop", "ai-review", "scroll"])
+          and chosen("Dictation") == changed and layouts() == (5, REVIEW),
+          "Review chats changes the dial press and keeps the dictation settings")
+    check(window.caps()[3] == "Dial press: Review chats (open one or choose)", "the dial shows how it chooses")
+    window.pick(3, "AI: Review waiting chats")
+    check(within(5, lambda: actions()[3] == "ai-review-waiting" and layouts() == (6, CUSTOM)),
+          "the dial can focus on waiting chats")
+    window.set_layout("Multi-agent")
+    check(within(5, lambda: actions() == ["ai-slot-a", "ai-slot-b", "ai-stop", "ai-choose", "scroll"])
+          and chosen("Dictation") == changed and layouts() == (5, "Multi-agent")
+          and "pin a chat" in window.text(KEY_WARNING),
+          "Multi-agent changes both keys and the dial while keeping dictation settings")
     window.set_layout(SESSIONS)
     check(within(5, lambda: actions() == ["ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"])
           and chosen("Dictation") == changed, "another layout takes the place of all five, and keeps the dictation settings")
-    check(within(3, lambda: layouts() == (3, SESSIONS)), "the user's own is no longer in the list")
+    check(within(3, lambda: layouts() == (5, SESSIONS)), "the user's own is no longer in the list")
     window.set_layout(OWN_KEYS)
     check(within(5, lambda: actions() == ["own"] * 5) and within(5, lambda: assigned() is False),
           "the user's own keys are brought back")
     check(chosen("Dictation") == changed, "which keeps the dictation settings too")
-    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (3, OWN_KEYS),
+    check(not shows(OFFER) and shows(LAYOUT) and layouts() == (5, OWN_KEYS),
           "and nothing is offered in the middle of that")
 
     keys = os.path.join(app.data, "keys.json")
@@ -2548,7 +3040,9 @@ def main(exe, only=()):
         fail("there is no %s: build.ps1 makes it" % many)
     # Each group by its name, with the program it runs. Each has a folder of its own and can be run alone.
     groups = (("first", run_tests, exe), ("codex", codex_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
-              ("keys", keys_tests, exe), ("picker", picker_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
+              ("keys", keys_tests, exe), ("picker", picker_tests, exe), ("review", review_tests, exe),
+              ("dashboard", dashboard_tests, exe), ("multi", multi_tests, exe),
+              ("pad", pad_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
               ("plain", plain_key_tests, exe), ("upgrade", upgrade_tests, exe), ("upgrade3", upgrade_from_0_3_tests, exe),
               ("page", page_tests, exe), ("list", list_tests, exe), ("twenty", many_tests, many),
               ("theme", theme_tests, exe), ("twentydark", many_theme_tests, many), ("sweep", sweep_tests, exe))

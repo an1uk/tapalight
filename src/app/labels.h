@@ -1,5 +1,6 @@
 // The words the window and the tray show. No windows here, so that the tests can reach them.
 #pragma once
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,6 +26,8 @@ std::wstring tool_row_text(Link link, std::string_view problem, std::optional<do
 std::wstring keypad_line_text(std::optional<Keypad> keypad, bool restoreOwed);
 // Cut to what a tray tooltip holds.
 std::wstring tray_tooltip_text(Status status, bool paused, const std::optional<std::string> &problem);
+std::wstring voice_text(Voice voice);
+std::vector<std::pair<Status, std::wstring>> tray_counts(const std::vector<SessionInfo> &sessions);
 // Everything that is wrong now, for the window: what was just tried, what is wrong with the lights and keys, then
 // each tool's problem after its name. A message is listed once.
 std::wstring window_problem_text(const std::string &action, const std::vector<std::string> &problems,
@@ -45,13 +48,27 @@ std::wstring cap_name(std::wstring_view control, const Action &action, const Bin
 // A chat in the list to choose from: whose it is, where it works, and how it is or for how long it has waited.
 struct PickerRow {
     std::wstring tool, folder, state;
+    std::wstring destination = {};
     bool operator==(const PickerRow &) const = default;
 };
-PickerRow picker_row(const SessionInfo &session, double now);
+PickerRow picker_row(const SessionInfo &session, double now, std::string_view failedLink = {});
+PickerRow option_row(const PickerOption &option, double now);
+std::wstring tray_chat(const PickerRow &row, bool showDestination);
+std::wstring tray_request(const PickerRow &row, const Request &request, double now);
+// Remembers letters between openings of the list, independently of its order. Only the last list is kept.
+class PickerLabels {
+public:
+    std::vector<PickerRow> rows(const PickerView &view);
+
+private:
+    std::map<std::pair<std::string, std::string>, size_t> letters_;  // tool and session id
+};
 // Of these chats that wait, for a message that Windows keeps: which tool it is, or how many there are. No folder.
 std::wstring alert_text(const std::vector<SessionInfo> &waiting);
 // The text of the list's window. Any program can read it, so it holds no chat unless they are pretended.
 std::wstring picker_title(const std::vector<PickerRow> &rows, size_t chosen, bool simulated);
+// The accessible name while the list is open. Only the highlighted row and its position.
+std::wstring picker_selection(const std::vector<PickerRow> &rows, size_t chosen);
 // The row at the top, where the list shows that many at once.
 size_t picker_first(size_t chosen, size_t shown);
 // Which control was pressed, 0 to 5 in the keypad's own order.

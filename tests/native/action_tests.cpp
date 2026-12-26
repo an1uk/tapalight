@@ -53,7 +53,7 @@ TEST(Action_ids_are_unique_and_every_action_is_whole) {
         CHECK(action->press);
     }
     for (const char *id : {"own", "none", "ai-accept", "ai-attention", "ai-dictate", "ai-stop", "ai-mode", "ai-open",
-                           "ai-new", "ai-choose",
+                           "ai-new", "ai-choose", "ai-review", "ai-review-waiting", "ai-slot-a", "ai-slot-b", "switch-layout",
                            "lights-pause", "lights-clear", "shortcut", "copy",
                            "paste", "undo", "screenshot", "enter", "open", "media-play", "media-next",
                            "media-previous", "media-mute", "win-lock", "win-desktop", "win-dictation"})
@@ -537,6 +537,114 @@ TEST(Choosing_a_session_opens_the_list_and_nothing_else) {
     CHECK(noticeOf(r) == "");
     CHECK(r.memory.picker.isOpen());
     CHECK(findAction("ai-choose", Kind::Key).common == 0);
+}
+
+TEST(Review_only_skips_the_list_for_one_chat_with_a_safe_specific_link) {
+    Rig r;
+    CHECK(r.pressed("ai-review").empty());
+    CHECK(!noticeOf(r).empty());
+    CHECK(!r.memory.picker.isOpen());
+    r.world.all = {hosted("local_1", Status::Attention)};
+    CHECK(r.pressed("ai-review") == Log{"link claude://code/continue?session=local_1"});
+    CHECK(!r.memory.picker.isOpen());
+    r.world.all = {hosted("", Status::Done, "codex", "abc_2")};
+    CHECK(r.pressed("ai-review") == Log{"link codex://threads/abc_2"});
+    CHECK(!r.memory.picker.isOpen());
+    r.world.all.push_back(hosted("local_1", Status::Attention));
+    CHECK(r.pressed("ai-review").empty());
+    CHECK(r.memory.picker.view(0).rows.size() == 2);
+    CHECK(r.memory.picker.close()->tool == "claude");
+    for (const auto &only : {hosted("", Status::Attention), hosted("bad&id", Status::Running),
+                             hosted("", Status::Running, "codex", "bad/id"), hosted("", Status::Done, "unknown")}) {
+        r.world.all = {only};
+        CHECK(r.pressed("ai-review").empty());
+        CHECK(r.memory.picker.isOpen());
+        r.memory.picker.close();
+    }
+}
+
+TEST(Review_does_not_silently_fall_back_to_a_different_window_when_the_link_fails) {
+    Rig r;
+    r.world.all = {hosted("local_1", Status::Attention)};
+    r.world.links = false;
+    CHECK(r.pressed("ai-review") == Log{"link claude://code/continue?session=local_1"});
+    CHECK(r.memory.picker.isOpen());
+    CHECK(r.memory.picker.view(0).failedLink == "claude://code/continue?session=local_1");
+    CHECK(!noticeOf(r).empty());
+    goTo(r.call(false, 1), *r.memory.picker.close());
+    CHECK(r.world.take() == Log{"link claude://code/continue?session=local_1", "forward claude"});
+    CHECK(noticeOf(r).find("Check which chat") != std::string::npos);
+    r.press("ai-choose");
+    CHECK(r.memory.picker.view(2).failedLink.empty());
+}
+
+TEST(Review_waiting_only_jumps_to_a_single_exact_wait_and_otherwise_shows_the_destinations) {
+    Rig r;
+    const auto work = hosted("", Status::Running, "codex", "work");
+    r.world.all = {work};
+    CHECK(r.pressed("ai-review-waiting").empty());
+    REQUIRE(r.memory.picker.isOpen());
+    CHECK(r.memory.picker.close()->session == "work");
+    r.world.all.push_back(hosted("local_1", Status::Attention));
+    CHECK(r.pressed("ai-review-waiting") == Log{"link claude://code/continue?session=local_1"});
+    CHECK(!r.memory.picker.isOpen());
+    r.world.links = false;
+    CHECK(r.pressed("ai-review-waiting") == Log{"link claude://code/continue?session=local_1"});
+    CHECK(r.memory.picker.view(0).failedLink == "claude://code/continue?session=local_1");
+    REQUIRE(r.memory.picker.view(0).rows.size() == 1);
+    CHECK(r.memory.picker.close()->tool == "claude");
+    r.world.all.back().host = "bad&id";
+    CHECK(r.pressed("ai-review-waiting").empty());
+    REQUIRE(r.memory.picker.view(0).rows.size() == 1);
+    CHECK(sessionLink(*r.memory.picker.close()).destination == Destination::WaitingList);
+}
+
+TEST(Waiting_review_stays_filtered_and_closes_when_the_selected_chat_stops_waiting) {
+    Rig r;
+    r.world.all = {hosted("", Status::Running, "codex", "work"), hosted("local", Status::Attention),
+                   hosted("", Status::Attention, "codex", "two")};
+    CHECK(r.pressed("ai-review-waiting").empty());
+    REQUIRE(r.memory.picker.view(0).rows.size() == 2);
+    r.memory.picker.turn(true, 1);
+    r.world.all[1].status = Status::Done;
+    r.world.all[0].status = Status::Attention;
+    r.memory.picker.refresh(r.world.all);
+    auto view = r.memory.picker.view(2);
+    REQUIRE(view.rows.size() == 2);
+    CHECK(view.chosen == 0 && view.rows[0].session == "two" && view.rows[1].session == "work");
+    r.world.all[2].status = Status::Running;
+    r.memory.picker.refresh(r.world.all);
+    CHECK(!r.memory.picker.isOpen());
+    r.pressed("ai-choose");
+    CHECK(r.memory.picker.view(3).rows.size() == 3);
+}
+
+TEST(Slot_shortcuts_use_the_assigned_chat_even_when_another_needs_attention) {
+    Rig r;
+    r.world.all = {hosted("local", Status::Attention), hosted("", Status::Running, "codex", "two")};
+    CHECK(r.pressed("ai-slot-a").empty() && !noticeOf(r).empty());
+    r.world.all[0].slot = ChatSlot::B;
+    r.world.all[1].slot = ChatSlot::A;
+    CHECK(r.pressed("ai-slot-a") == Log{"link codex://threads/two"});
+    CHECK(r.pressed("ai-slot-b") == Log{"link claude://code/continue?session=local"});
+}
+
+TEST(Accept_is_guarded_after_every_way_of_switching_AI_chats) {
+    for (const char *action : {"ai-attention", "ai-review", "ai-review-waiting", "ai-slot-a", "ai-slot-b",
+                               "sessions", "ai-new", "ai-open", "ai-dictate"}) {
+        Rig r;
+        r.world.all = {hosted("local_1", Status::Attention)};
+        r.world.all[0].slot = std::string_view(action) == "ai-slot-a" ? ChatSlot::A : ChatSlot::B;
+        r.binding.value = "claude";
+        if (std::string_view(action) == "sessions") r.turned(action, true);
+        else r.pressed(action);
+        r.world.inFront = at::claude;
+        r.press("ai-accept", 0.9);
+        CHECK(r.world.take().empty());
+        CHECK(noticeOf(r).find("Check the chat") != std::string::npos);
+        r.press("ai-accept", 1.0);
+        CHECK(r.world.take() == tapped("Enter"));
+    }
 }
 
 TEST(An_unsafe_session_id_never_reaches_a_link) {

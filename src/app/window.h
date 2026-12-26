@@ -62,6 +62,7 @@ public:
     void close();
     HWND handle() const { return dialog_; }
     void refresh(const Snapshot &snapshot);
+    void layoutChanged() { keys_.layoutChanged(); }
 
 private:
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam);

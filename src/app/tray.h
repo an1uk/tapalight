@@ -6,6 +6,8 @@
 #include <functional>
 #include <string>
 
+#include "app/labels.h"
+#include "app/picker_window.h"
 #include "app/window.h"
 
 namespace tl {
@@ -18,8 +20,9 @@ public:
     // owner is a top-level window, so that it hears when Explorer has restarted. stop() restores the keypad,
     // and is false if it could not; quit() then ends the app. open() is the Model's.
     Tray(HINSTANCE instance, HWND owner, Engine &engine, Hands &hands, Connections &connections,
-         const std::filesystem::path &data, std::function<bool(const std::string &)> open, std::function<bool()> stop,
-         std::function<void()> quit);
+           PickerLabels &labels, PickerWindow &picker, const std::filesystem::path &data,
+           std::function<bool(const std::string &)> open,
+         std::function<bool()> stop, std::function<void()> quit);
     ~Tray() { close(); }
 
     // True if the message was one of the tray's. Never throws.
@@ -39,11 +42,14 @@ private:
     void add();
     void modify();
     void menu(int x, int y);
+    void switchLayout(const std::wstring &name);
 
     HWND owner_;
     UINT taskbarCreated_;
     Model model_;
     SettingsWindow window_;
+    PickerLabels &labels_;  // shared with the keypad's list on this same thread
+    PickerWindow &picker_;
     std::function<bool()> stop_;
     std::function<void()> quit_;
     HICON icon_ = nullptr;

@@ -10,16 +10,13 @@ namespace {
 constexpr int kLeftToRight[kLeds] = {2, 1, 0, 3};
 constexpr int kThereAndBack[] = {2, 1, 0, 3, 0, 1};
 constexpr int kPathLength = static_cast<int>(std::size(kThereAndBack));
+constexpr Look kReady{kStaticMode, 0, 255, 255}, kTalking{kPulseMode, 0, 255, 255}, kReturn{kStaticMode, 255, 128, 0};
+constexpr Look kStop{kStaticMode, 255, 0, 0};
 
 // What the keypad may be found showing: a sweeping light also shows its look without the sweep, or is dark.
 std::vector<Look> each(const Looks &looks) {
-    std::vector<Look> all;
-    bool sweeps = false;
-    for (Look look : {looks.running, looks.attention, looks.done, looks.failed}) {
-        all.push_back(plain(look));
-        sweeps = sweeps || look.sweep;
-    }
-    if (sweeps) all.push_back(kUnlit);
+    std::vector<Look> all{kReady, kTalking, kReturn, kStop, kUnlit};
+    for (Look look : {looks.running, looks.attention, looks.done, looks.failed}) all.push_back(plain(look));
     return all;
 }
 
@@ -68,7 +65,8 @@ void Controller::quietUntil(double until) {
     repaint_ = true;
 }
 
-void Controller::tick(double now) {
+void Controller::tick(double now, DialLight dial, DictationCue voice, std::optional<ChatLights> chats) {
+    if (resumeAt_ && now >= *resumeAt_) setPaused(false);
     if (suspended_ || now < quietUntil_) return;
     const Status real = board_.display(now);
     if (preview_ && (now >= previewUntil_ || (!paused_ && real == Status::Attention))) {
@@ -77,7 +75,25 @@ void Controller::tick(double now) {
     }
     const Status wanted = preview_ ? *preview_ : paused_ ? Status::Idle : real;
 
-    if (!repaint_ && wanted == requested_) {
+    // A preview or sweep takes precedence over the dial. Otherwise it can signal a choice even when the
+    // status stays the same, as when a second chat starts working.
+    KeypadLights::Overrides overrides{};
+    if (chats && !preview_ && wanted != Status::Idle) {
+        const auto single = [&](Status status) { return plain(looks_.of(status).value_or(kUnlit)); };
+        overrides[static_cast<int>(Control::Left)] = single(chats->a);
+        overrides[static_cast<int>(Control::Middle)] = single(chats->b);
+        overrides[static_cast<int>(Control::Right)] = kStop;
+        overrides[static_cast<int>(Control::Press)] = single(chats->others);
+    } else if (auto look = looks_.of(wanted); look && !look->sweep && !preview_ && dial != DialLight::Normal) {
+        const auto mode = dial == DialLight::Pulse ? kPulseMode : kStaticMode;
+        if (mode != look->mode) {
+            look->mode = mode;
+            overrides[static_cast<int>(Control::Press)] = look;
+        }
+    }
+    if (!preview_ && !paused_ && voice.key >= 0 && voice.key < kLeds && voice.state != Voice::Off)
+        overrides[voice.key] = voice.state == Voice::Return ? kReturn : voice.state == Voice::Active ? kTalking : kReady;
+    if (!repaint_ && wanted == requested_ && overrides == overrides_) {
         if (sweep_ && sweep_->running) {
             if (now >= sweep_->due) advance(now);
             return;
@@ -86,7 +102,7 @@ void Controller::tick(double now) {
         if (now - checked_ < kRecheck) return;
         checked_ = now;  // painted() reads files and may stay true, so it too is asked only this often
         try {
-            if (wanted == Status::Idle && !lights_.painted()) {
+            if (wanted == Status::Idle && overrides == KeypadLights::Overrides{} && !lights_.painted()) {
                 problem_.reset();  // there is nothing left to do, so nothing left to say
                 return;
             }
@@ -102,6 +118,7 @@ void Controller::tick(double now) {
     }
     repaint_ = false;
     requested_ = wanted;
+    overrides_ = overrides;
     checked_ = now;
     show(wanted, now);
 }
@@ -109,7 +126,7 @@ void Controller::tick(double now) {
 void Controller::show(Status status, double now) {
     const std::optional<Look> look = looks_.of(status);
     sweep_.reset();
-    if (!look || !look->sweep) {
+    if (!look || !look->sweep || overrides_ != KeypadLights::Overrides{}) {
         apply(status);
         return;
     }
@@ -152,13 +169,14 @@ bool Controller::restore() {
     preview_.reset();
     sweep_.reset();
     requested_.reset();  // repaint on the next tick, if there is one
+    overrides_ = {};
     return apply(Status::Idle);
 }
 
 bool Controller::apply(Status status) {
     const std::optional<Look> look = looks_.of(status);
     try {
-        if (!look && !lights_.painted()) {
+        if (!look && overrides_ == KeypadLights::Overrides{} && !lights_.painted()) {
             problem_.reset();
             return true;
         }
@@ -167,7 +185,10 @@ bool Controller::apply(Status status) {
         problem_ = e.what();
         return false;
     }
-    return reach([&](LedPort &port) { lights_.apply(port, look); });
+    // A sweep would overwrite the dictation light. Keep the other lights in their status colour meanwhile.
+    return reach([&](LedPort &port) {
+        lights_.apply(port, look ? std::optional(plain(*look)) : std::nullopt, overrides_);
+    });
 }
 
 template <class Work> bool Controller::reach(Work &&work) {

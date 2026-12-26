@@ -2,11 +2,17 @@
 #pragma once
 #include <windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <string_view>
 
 #include "check.h"
+
+namespace tl::test {
+// A folder marked unreadable stays protected for the whole process, even after the test removes it.
+inline std::atomic<unsigned> tempCount = 0;
+}  // namespace tl::test
 
 namespace {
 
@@ -16,9 +22,9 @@ namespace fs = std::filesystem;
 struct TempDir {
     fs::path path;
     TempDir() {
-        static int count = 0;
         path = fs::temp_directory_path() /
-               (L"tapalight-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++count));
+               (L"tapalight-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                std::to_wstring(++tl::test::tempCount));
         fs::remove_all(path);
         fs::create_directories(path);
     }

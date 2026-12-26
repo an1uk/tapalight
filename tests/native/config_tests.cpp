@@ -41,6 +41,57 @@ TEST(round_trip) {
     CHECK(text.find("\"Done\"") < text.find("\"Failed\""));
 }
 
+TEST(Saved_layouts_keep_five_bindings_and_share_dictation) {
+    TempDir dir;
+    Config config;
+    REQUIRE(useLayout(config, L"Review chats"));
+    config.keys.left = {"switch-layout", "", ""};
+    config.keys.turn = {"shortcuts", "Ctrl+Left", "Ctrl+Right"};
+    config.keys.dictation.where = "last";
+    const std::wstring name = L"Review & \u66f8";
+    REQUIRE(saveLayout(config, name));
+    CHECK(config.savedLayouts.at(name).dictation == Dictation{});
+    CHECK(layoutNames(config).back() == name);
+    saveConfig(dir.path, config);
+    auto read = loadConfig(dir.path);
+    CHECK(currentLayout(read) == name);
+    CHECK(read.keys == config.keys && read.savedLayouts == config.savedLayouts);
+    read.keys.middle.action = "copy";
+    CHECK(currentLayout(read).empty());
+    CHECK(!useLayout(read, L"Missing") && read.keys.middle.action == "copy");
+    REQUIRE(useLayout(read, L"Multi-agent"));
+    CHECK(currentLayout(read) == L"Multi-agent" && read.keys.dictation.where == "last");
+    read.keys.dictation.where = "claude";
+    REQUIRE(useLayout(read, name));
+    config.keys.dictation.where = "claude";
+    CHECK(read.keys == config.keys);
+    CHECK(currentLayout(read) == name);
+}
+
+TEST(Saved_layout_names_are_limited_and_cannot_hide_built_in_choices) {
+    Config config;
+    CHECK(cleanName(L"  My\t\u202elayout\n ") == L"Mylayout");
+    for (const auto &layout : layouts()) CHECK(!saveLayout(config, layout.name));
+    for (const auto *name : {L"", L" ", L" Review", L"Name\t", L"a\u202eb", L"CUSTOM", L"multi-AGENT"})
+        CHECK(!saveLayout(config, name));
+    CHECK(!saveLayout(config, std::wstring(kNameLength + 1, L'x')));
+    for (size_t i = 0; i < kMaxLayouts; ++i) CHECK(saveLayout(config, std::to_wstring(i)));
+    CHECK(!saveLayout(config, L"Another"));
+    config.keys.left.action = "copy";
+    CHECK(saveLayout(config, L"0"));
+    CHECK(config.savedLayouts.at(L"0").left.action == "copy");
+    CHECK(config.savedLayouts.size() == kMaxLayouts);
+}
+
+TEST(A_saved_layout_never_overrides_the_active_keys_when_loading) {
+    const auto config = load(R"({"SelectedLayout":"One","Layouts":{
+        "multi-agent":{},"Custom":{},"Unusable":false,"One":{"Left":{"Action":"copy"}}}})");
+    CHECK(config.savedLayouts.size() == 1);
+    CHECK(config.savedLayouts.at(L"One").left.action == "copy");
+    CHECK(config.keys == Keys{} && config.selectedLayout.empty());
+    CHECK(currentLayout(config) == L"My keypad's own keys");
+}
+
 TEST(keys_round_trip_and_nothing_is_assigned_by_default) {
     TempDir dir;
     saveConfig(dir.path, Config{});
@@ -190,12 +241,16 @@ TEST(the_layout_offered_is_what_vibe_coding_keypads_do) {
     CHECK(offered.keys == keysOf("ai-accept", "ai-dictate", "ai-stop", "ai-attention", "scroll"));
 }
 
-TEST(the_other_layouts_are_what_was_suggested_before_and_the_keypads_own) {
-    REQUIRE(layouts().size() == 3);
-    CHECK(layouts()[1].id == "sessions" && layouts()[1].name == std::wstring(L"Sessions and volume"));
-    CHECK(layouts()[1].keys == keysOf("ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"));
-    CHECK(layouts()[2].id == "own" && layouts()[2].name == std::wstring(L"My keypad's own keys"));
-    CHECK(layouts()[2].keys == Keys{});
+TEST(review_changes_only_the_dial_press_and_the_old_layouts_are_still_there) {
+    REQUIRE(layouts().size() == 5);
+    CHECK(layouts()[1].id == "review" && layouts()[1].name == std::wstring(L"Review chats"));
+    CHECK(layouts()[1].keys == keysOf("ai-accept", "ai-dictate", "ai-stop", "ai-review", "scroll"));
+    CHECK(layouts()[2].id == "sessions" && layouts()[2].name == std::wstring(L"Sessions and volume"));
+    CHECK(layouts()[2].keys == keysOf("ai-attention", "ai-dictate", "ai-stop", "media-mute", "volume"));
+    CHECK(layouts()[3].id == "multi" && layouts()[3].name == std::wstring(L"Multi-agent"));
+    CHECK(layouts()[3].keys == keysOf("ai-slot-a", "ai-slot-b", "ai-stop", "ai-choose", "scroll"));
+    CHECK(layouts()[4].id == "own" && layouts()[4].name == std::wstring(L"My keypad's own keys"));
+    CHECK(layouts()[4].keys == Keys{});
 }
 
 TEST(a_layout_is_found_by_its_id) {

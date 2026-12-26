@@ -262,8 +262,12 @@ void KeypadLights::record(const Saved &state, bool painted, bool added, std::vec
     }
 }
 
-void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
-    auto found = find(port, look.has_value());
+void KeypadLights::apply(LedPort &port, std::optional<Look> look, const Overrides &overrides) {
+    std::vector<Look> looks;
+    if (look) looks.push_back(*look);
+    for (const auto &other : overrides)
+        if (other) looks.push_back(*other);
+    auto found = find(port, !looks.empty());
     if (!found) return;
     Saved &state = found->state;
 
@@ -274,16 +278,17 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
         auto &written = state.written[led];
         // Anything we did not put there was set by someone else: never overwrite it.
         if (found->current[led] != original && !holdsRecord(written, found->current[led])) continue;
-        const Record next = look ? paint(original, *look) : original;
+        const auto &which = overrides[led] ? overrides[led] : look;
+        const Record next = which ? paint(original, *which) : original;
         if (next == found->current[led]) continue;
         wanted[led] = next;
-        if (look && !holdsRecord(written, next)) {
+        if (which && !holdsRecord(written, next)) {
             written.push_back(next);
             added = true;
         }
     }
 
-    if (look) record(state, found->painted, added, {*look});
+    if (!looks.empty()) record(state, found->painted, added, looks);
 
     for (int led = 0; led < kLeds; led++) {
         if (!wanted[led]) continue;
@@ -291,7 +296,7 @@ void KeypadLights::apply(LedPort &port, std::optional<Look> look) {
         if (port.read(led) != *wanted[led]) throw PortError("LED " + std::to_string(led) + " did not change");
     }
 
-    if (!look) store_.save({false, state.originals, {}});  // only once every restore is verified
+    if (looks.empty()) store_.save({false, state.originals, {}});  // only once every restore is verified
 }
 
 void KeypadLights::prepare(LedPort &port, const std::vector<Look> &looks) {

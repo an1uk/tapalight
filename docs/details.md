@@ -5,11 +5,18 @@ keys work, the known limits and what nobody has seen yet.
 
 ## Status: early (0.8)
 
+The current source adds **Review chats**, **Review waiting chats**, a **Multi-agent** layout with one
+light per chat key, a pause before Accept can act after switching, dictation lights and an interactive tray
+menu. You can [save and switch layouts](#saved-layouts), give chats temporary names and hold the dial
+in the [chat list](#choosing-a-session) to pin chats or quiet individual requests. The list distinguishes
+questions from permissions and shows the operation when available. These changes have been tried under
+Wine with the simulated keypad. They still need checking on Windows with a KB1 and the AI apps.
+
 0.8 adds an action, **Choose an AI session**: a key opens a list of your chats, with the folder each works in, and the
 dial chooses from it. Going to a chat of Claude's desktop app now goes to that very chat. If you turn it on, a Windows
-message says when a chat has waited for you. Its parts have been tried by the unit tests, with a pretend keypad. The list
-on the screen and the new settings have not been looked at yet, and nothing of it has been tried on a real keypad. The
-link to a Claude chat was tried by hand, without Tapalight.
+message says when a chat has waited for you. The list and settings have been tested under Wine with a pretend
+keypad. The link to a Claude chat was tried by hand, without Tapalight.
+
 0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
 before. When it starts and finds keys of the keypad still set for it from an earlier run, it says so once, in a short
 Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
@@ -82,10 +89,44 @@ source it should not ask you to trust them again, unless another program's hooks
 keys could not be restored, the saved copies of them are left in `%LOCALAPPDATA%\Tapalight` so that a later
 install can put them back.
 
+## Tray menu
+
+Right-click the Tapalight dot by the clock. Each chat counts once, even if it has several requests.
+
+- **Review waiting chats** lists just the chats asking for input. **All sessions** also includes chats that
+  are working, finished or failed. Choose a row with the mouse or arrow keys and Enter. You can use either
+  menu without a dial. Both use the [same letters and destinations](#choosing-a-session) as the keypad list.
+- **Chat nicknames** lets you name a session, for example **Login fix**. The name takes the folder's
+  place in the tray and on the dial. Save a blank name to show the folder again. A nickname follows the
+  chat through new turns and disappears when the session ends or Tapalight quits.
+- **Request reminders** has one entry per question or permission request. **Bash permission #3 · 2 min**
+  means request 3 arrived two minutes ago. The operation appears when the tool supplies a short name.
+  The number distinguishes requests even when the same chat has several. **I've seen this** quiets
+  that request until it ends. **Remind me in 5 minutes** and **Remind me in 15 minutes** bring its light
+  back if it still needs you. **Restore reminder** brings it back immediately. None of these commands sends
+  a key, answers a question or grants permission.
+- A chat with only quiet requests uses the working colour. **All sessions** still lists it as **Waiting
+  quietly**. A new request can light up the same key and trigger an alert. An answer, an ended session or a new
+  turn retires the old request, even if its menu is still open.
+- **Pin chat A** and **Pin chat B** appear when you use the corresponding [chat shortcuts](#multi-agent).
+  Choose a session or return the key to **Use automatic assignment**. Pins and reminder choices stay in
+  memory and disappear when you quit Tapalight.
+- **Clear finished sessions** clears a single finished or failed turn. With several results, **Clear all shown
+  results** clears the ones in that menu. A new result in the same chat stays visible, even if it came in while
+  the menu was open. Visiting a chat leaves its result alone.
+- **Switch layout** applies any built-in or [saved layout](#saved-layouts) and briefly displays its name.
+- **Pause for 15 minutes** puts your own lighting back and silences waiting alerts. **Pause until resumed**
+  does the same without a timer. **Resume** shows the time left, if any, and brings back the current status
+  immediately. You can still use the keys and review chats while paused.
+
+The menu shows the chats as they were when you opened it. Reopen it to refresh the list. If a chat leaves or
+its destination changes, Tapalight asks you to check the list again. Opening a chat from here gives the same
+one-second protection against an accidental **Accept** as choosing with the dial.
+
 ## Settings window
 
-Double-click the tray icon, or right-click it and choose **Settings**. The tray menu also has the status,
-**Pause** and **Quit**. The window has three pages, **Status lights**, **Keys and dial** and **AI tools**.
+Double-click the tray icon, or right-click it and choose **Settings**. The window has three pages,
+**Status lights**, **Keys and dial** and **AI tools**.
 
 - **Keypad and status:** whether the keypad is found, and what is being shown.
 - **Status lights:** a colour and a style for each status. A colour opens a short list (red, orange, yellow, green,
@@ -93,7 +134,8 @@ Double-click the tray icon, or right-click it and choose **Settings**. The tray 
   **Clear "Finished" after** takes 1 to 60 minutes and applies to "Failed" too. **Defaults** puts them back.
   **Tell me when a session needs me** is a Windows message, off until you choose it: see [The alert](#the-alert).
   The styles are:
-  - **Solid** and **Pulse**, on all four lights at once.
+  - **Solid** and **Pulse**, on all four lights at once except for the [review dial](#choosing-a-session),
+    [Multi-agent layout](#multi-agent) and [dictation light](#dictation).
   - **Sweep:** each light pulses in turn, from the left key to the dial, and then again. Tapalight starts the four
     lights a moment apart and the keypad keeps them going by itself, so nothing more is sent to it.
   - **Sweep there and back:** the pulse goes to the dial and returns. The keypad cannot do this by itself, so
@@ -130,10 +172,12 @@ other actions in one list. **Set up...** opens the details of an action that has
 | Layout | Left | Middle | Right | Dial press | Dial turn |
 |---|---|---|---|---|---|
 | Vibe coding (recommended) | Accept or send | Dictate | Stop or reject | Go to the session | Scroll |
+| Review chats | Accept or send | Dictate | Stop or reject | Review chats | Scroll |
 | Sessions and volume | Go to the session | Dictate | Stop or reject | Mute | Volume |
+| Multi-agent | Go to chat A | Go to chat B | Stop or reject | Choose an AI session | Scroll |
 | My keypad's own keys | its own | its own | its own | its own | its own |
 
-While every control is still its own, the page opens with the first of them drawn on the keypad as an offer, and
+When every control is still its own and there are no saved layouts, the page opens with the first layout as an offer, and
 **Use this layout** turns it on. Nothing changes before that click. "Sessions and volume" is what **Use suggested
 layout** set up to 0.5.
 
@@ -141,7 +185,10 @@ layout** set up to 0.5.
   front. It approves what is asked there, so read it first. Holding the key does not repeat it. While you hold Ctrl,
   Shift, Alt or the Windows key it presses nothing and says so: with one of them Enter is another key. It also
   presses nothing, and says so, if the press reached Tapalight more than half a second late, as it can while Tapalight
-  opens something or the PC is very busy.
+  opens something or the PC is very busy. Tapalight also discards presses made while choosing a chat or layout and for
+  one second after closing the list, finding no chat to list, or asking Windows to open an AI app or chat.
+  The second starts when Windows returns, even if opening the chat took a long time. Check where the focus is
+  before pressing again. This guard applies to **Accept or send**. A plain Enter or a shortcut can still act.
 - **Stop or reject** presses Esc, in the same places only.
 - **Switch mode** presses the key that changes mode. Only Claude Code in a terminal has one so far, Shift+Tab, so
   that is what a terminal in front gets, whatever runs in it. In an AI app's own window, and anywhere else, the key
@@ -149,8 +196,9 @@ layout** set up to 0.5.
 
 The other actions:
 
-- **AI:** choose a session from a list (below), open an AI app, start a new session in one, pause the lights, clear a finished light. For the first two
-  you choose which app, now Claude or Codex. It is shown with the action, and **Set up...** changes it.
+- The other **AI** actions let you review chats, choose a session from a list, open an AI app, start a new
+  session, pause the lights or clear a finished light. For opening an app or starting a new session, choose
+  Claude or Codex. The app is shown with the action, and **Set up...** changes it.
 - **Keyboard:** a shortcut of your own, copy, paste, undo, screenshot, Enter. Enter can approve something you
   have not read, wherever you are.
 - **Open:** an app, file, folder or web page.
@@ -167,24 +215,95 @@ While this page is in front, a key that has an action is lit in the picture and 
 find out which is which. One whose own function already is its action, such as a dial that does the volume, works as
 always and is not shown.
 
+### Saved layouts
+
+On **Keys and dial**, set up the five controls and choose **Save as…**. Enter a name and press **Save**.
+To update an existing layout, use its name and press **Replace**. You can keep up to 32 named layouts.
+The five assignments and their details are saved together. Dictation settings, lights and alerts apply
+to every layout. Save any changes you want to keep before switching.
+
+Select a layout in Settings or use **Switch layout** in the tray menu. For keypad control, set a key
+or the dial press to **Something else → Keypad: Switch layout** and give the dial turn an action such
+as Scroll. Close Settings, press the assigned key, turn to choose and press the dial or the same key to
+apply. The name appears briefly, even with no AI chats open. The list closes after eight seconds of
+inactivity. To switch back with the keypad, include **Switch layout** in both saved layouts. From a
+built-in layout, use the tray menu to return.
+
+To delete a layout, choose **Switch layout → Remove saved layout** from the tray menu and confirm.
+The current controls keep working. You can save them again under another name.
+
+### Multi-agent
+
+On **Keys and dial**, choose **Layout → Multi-agent** to follow two chats side by side. The left key
+shows chat A and the middle key shows chat B. Each key uses that chat's status colour. Press it to visit
+the chat. If the tool has no link to that chat, check the waiting list, app or terminal that comes forward.
+The red **Stop** key sends Escape when an AI app, terminal, VS Code or Cursor is in front. The two chat
+keys take the places of Accept and Dictate.
+
+Tapalight fills the keys automatically. A chat keeps its key when another chat starts waiting or moves
+up the list. To choose a particular chat, right-click the tray icon and select **Pin chat A (left key)**
+or **Pin chat B (middle key)**. Moving a chat from one key to the other swaps the assignments. A key
+becomes available again when its chat disappears, including when a finished result clears. Removing a
+shortcut also releases its pin.
+
+The dial shows the highest-priority status of all other chats, in order of waiting, failed, finished,
+then working. Press it to list **all** sessions, including the two on keys. Turn to scroll or, while the
+list is open, to choose. Unused chat lights and a dial with no other chats stay dark. Sweeps become pulses
+on individual lights. Pause, idle and quit restore the keypad's own lights.
+
+You can also choose **Go to chat A** or **Go to chat B** separately under **Something else**. The
+independent lights apply when all five controls match the Multi-agent layout.
+
 ### Choosing a session
 
-Give a key, or the dial's press, **Choose an AI session**, which is under **Something else**. Pressed, it shows the chats
-Tapalight knows of in the middle of the screen: the tool, the folder the chat works in, and whether it needs you, and for
-how long, has finished or is working. Those that need you come first, the newest request on top and already chosen.
+Choose the **Review chats** layout for the usual three keys and scrolling, with a press of the dial to review
+chats. To keep your other controls, select just the dial press or a key, then **Something else**. There are
+three ways to use the list.
+
+- **Review chats (open one or choose)** goes straight to the only visible chat if it has its own link. With
+  several chats, even if just one needs you, or without a direct link, it opens the list. If the link fails,
+  you get the list and a warning. With no chats it tells you so.
+- **Review waiting chats** goes straight to the only waiting chat if it has its own link, however many other
+  chats are working. Several waits, a missing direct link or a failed link give you a list of the waits
+  alone. The list stays filtered as chats change. If the highlighted chat stops waiting, the list closes
+  and a second press made just then is ignored. If nobody is waiting when you press, you get the full list,
+  even for one chat.
+- **Choose an AI session** always opens the list when there are chats, even for one chat with a direct link.
+
+With either review action on the dial, its light is steady for a direct link and pulses for a choice. It keeps the
+status colour. Sweeps and previews take precedence over the dial. When there are no chats or the lights are
+paused, the dial has its own lighting.
+
+The newest visible request is selected first. A waiting chat shows how long it has waited. A row can say
+**1 question, 2 permission requests** if those events are still visible. Only an explicit question event
+counts as a question. Tapalight never reads the question or command. A command you already approved can
+count until it finishes. Two chats from the same tool in the same folder have letters like **[A] api** and
+**[B] api**. Their letters stay with them when the order changes. They are local to Tapalight, kept in memory
+and can be reused when a chat leaves.
+
+**Chat link** means Tapalight can request that chat by ID. **Waiting list** opens the app's list of waiting
+chats. **Check tab** means only the app or a terminal can be brought forward. **Link failed** means the direct
+attempt failed. Choosing that row retries the link and can bring forward the app or a terminal instead.
 
 - Turn the dial to choose. Then press the same key again, or the dial, to go to that chat. Two quick presses therefore go
   to the chat that asked last.
-- **Stop** closes the list and stops, also if it is on the dial's press. Any other key whose action Tapalight does closes
-  the list and does its action.
+- With the list already open, **hold the dial for just over half a second** to see actions for the highlighted
+  chat. Let go, turn to an action and press to confirm. You can open the chat, pin or unpin a chat key,
+  clear a finished result, mark one request seen, snooze it for 5 or 15 minutes, or restore its reminder.
+  **Back to chats** keeps your place. The actions close after eight seconds of inactivity. If a request ends
+  while you choose, the next request stays untouched.
+- **Stop** closes the list and acts immediately, even on the dial. A separate **Accept** leaves the list and
+  your choice alone. When the dial press is Accept, it chooses the highlighted chat without sending Enter.
+  Other keys handled by Tapalight close the list and do their action.
 - After 4 seconds without a turn the list goes by itself, and nothing is opened. The dial does nothing for a second after
   that, or after its last turn in that time, and Tapalight says so, as you probably meant the list. If its press is Stop
-  it still acts, and if it is **Choose an AI session** it opens the list again.
+  it still acts. **Choose an AI session** and **Review chats** still work.
 - Once a press of the dial has chosen a chat, another press of it does nothing until about a second after Tapalight has
   asked Windows to open that chat, so that pressing twice approves nothing there. An app that is slow to appear may take
   longer than that. A press does nothing for a second after there was no chat to show, either. Turning the dial does its
-  own action then, and a press set to Stop or **Choose an AI session** still acts.
-- The list never takes the keyboard: what you type goes on to the program in front.
+  own action then, and a press set to Stop, **Choose an AI session** or **Review chats** still acts.
+- The list leaves the keyboard with the program in front. Tapalight gives Windows accessibility the
+  highlighted row and its position in the list. This can include a folder, nickname, operation or layout name.
 - The dial's turn needs an action of any kind, as Tapalight otherwise leaves it alone. While the list is open it moves
   the choice; afterwards it does its own action again.
 
@@ -198,7 +317,9 @@ once a request has waited for 5 seconds, once for each request. It never names t
 - **Always** tells you whatever is in front.
 - **With a sound** adds Windows' own sound for messages.
 
-There is none while the lights are paused, and Windows shows and sounds none during Do not disturb.
+When a snooze ends or you restore a reminder, its light returns immediately. The same five-second wait
+and foreground rules apply again to that request. There is no alert while the lights are paused, and
+Windows shows and sounds none during Do not disturb.
 
 ## How the keys work
 While Tapalight runs, it lends the keypad other keys. **Nothing is saved to the keypad.** Your own keys are put back
@@ -248,9 +369,24 @@ If you use other shortcuts in those apps, set the same ones with **Set up...** b
 AI tool there, and its shortcuts and notes are shown. **OK** stores what you changed for every tool, and **Cancel**
 none of it. Do not give Codex's system-wide dictation the same key as Claude's. If no AI app or terminal is in
 front, Tapalight first goes to the one chosen there: the session that needs you, the app used last, Claude or
-Codex. What Tapalight itself holds down or has started ends after 5 minutes at most. Pressing another key whose action
-Tapalight does ends any dictation. One case differs: a Stop that Windows hands to Tapalight while it is still opening
-the app to dictate to presses Esc, and the dictation begins all the same.
+Codex. What Tapalight itself holds down or has started ends after 5 minutes at most. Pressing another key whose
+action Tapalight handles ends dictation. **Stop** also cancels a pending dictation while the app opens. The app
+may still come forward. Stop sends Esc where it normally would.
+
+The control assigned to **Dictate** has its own light during dictation. The tray menu also says what the
+shortcut is doing.
+
+| Light | Meaning |
+|---|---|
+| Steady cyan | Tapalight is waiting for the app, or the real shortcut is ready for your second press in Claude. The second-press cue lasts up to 5 seconds. |
+| Pulsing cyan | The shortcut is held, or Tapalight sent the start tap and the key is still held. |
+| Steady amber | Tapalight still owes the app a stop tap or key release. Return to the app and release any modifiers. |
+| Usual lighting | The cue has ended. Check the app to confirm the microphone stopped. |
+
+The cues describe the shortcut. Tapalight never accesses the microphone and cannot confirm that the app is
+listening. Windows can report a held shortcut from another keyboard too. Tapalight checks only the shortcut
+it lent for dictation and ignores brief taps. While a cue is showing, a sweep pauses and the other lights
+keep their status colour. A lighting preview or pause takes precedence over the cue.
 
 If you leave Codex while you hold the key, Codex may go on listening after you let go. Tapalight stops it if you
 come back to Codex within a minute. After that, look whether it is still listening.
@@ -286,13 +422,15 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
 - **Your settings:** hook entries in Claude's `settings.json` and Codex's `hooks.json`, added beside your
   own. A backup is made beside the file, with the date and time in its name, before every change.
   *Disconnect* or uninstalling removes the entries.
-- **Its own files:** your choices (with any shortcut, file or address you gave an action), connections and a copy
-  of your lighting and keys, in `%LOCALAPPDATA%\Tapalight`.
+- Tapalight stores your choices, connections and a copy of your lighting and keys in `%LOCALAPPDATA%\Tapalight`.
+  Saved layout names and assignments go in `config.json`, including any shortcut, file or address you gave
+  an action. Chat nicknames and request labels stay in memory and are omitted from Windows notifications.
 - **Your privacy:** Tapalight sends nothing off your PC and logs neither events nor what your keys do. It does not
   look for which AI tools or other programs are installed: the list of tools is the same on every PC, and of each
   it reads only the settings file its hooks go in, to see whether it is connected. While Codex is connected it also
   reads `config.toml` beside that file: when Codex asks for permission, to see who is to answer, and while the
-  settings window is open, to see whether you have trusted the hooks. It never writes to that file. It asks Windows for F19 to F24 only and sees no other typing. To lend the right key it also asks which program is in front,
+  settings window is open, to see whether you have trusted the hooks. It never writes to that file. It registers
+  only F19 to F24 as hotkeys. To lend the right key it also asks which program is in front,
   which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
@@ -372,18 +510,20 @@ measured on a copy using the pretend keypad.
   chat from another one, and with the app minimised. A hook that runs when you send a message was seen to be given the
   id, with Claude Code 2.1.355. Without the id Tapalight can only open Claude's link to the chats that need you, or
   bring the app forward; if that is already in front, going to a chat that is not waiting can only say so.
-- In the list of chats the name is that of the folder the chat works in, so a Git worktree shows its own name. Two chats in
-  one folder differ only by their status and time. A chat that Tapalight has heard nothing from since it started is not
-  there.
+- In the list of chats the name is that of the folder the chat works in, so a Git worktree shows its own name.
+  A chat that Tapalight has heard nothing from since it started is absent. The letters that distinguish similar
+  chats do not appear in Claude or Codex.
 - A finished chat leaves the list when its light clears: after 2 minutes, unless you set more.
 - A key that the keypad sends by itself, such as Copy, does not close the list. A dial's press that keeps its own function
   cannot choose from it.
-- "Needs you" lasts until an approved command ends, in the list too. The alert goes by the same: with **Always**, it also
-  comes for a command that you approved within 5 seconds and that is still running.
+- "Needs you" can last until an approved command ends. With **Always**, an alert can arrive for a command
+  that you approved within 5 seconds and that is still running. Use [Request reminders](#tray-menu) to
+  quiet that request.
 - A dial that does the volume may change it by a step if it is turned at once after the list comes, before the keypad has
   been lent the other key. A press of it that the keypad does by itself, such as **Enter** from **Keyboard**, may still
   go out in that moment too, and always does if there was no chat to show, as nothing is lent then.
-- The list cannot be clicked, and screen readers do not read it out.
+- The list cannot be clicked. Announcements of the highlighted chat still need checking with a Windows
+  screen reader.
 - A Claude chat in a terminal has no such id. Going to it while it waits opens Claude's desktop app if it can, and else,
   as for any chat in a terminal, brings forward the app or the terminal used last. If that terminal was itself opened by a
   chat in Claude's desktop app, the chat in it may carry that one's id, and going to it then opens that one.
@@ -415,7 +555,8 @@ in it, was not noted; other AI chats in them may treat Enter and Esc differently
 
 New in 0.8:
 
-- How the list, and the alert on **Status lights**, look on the screen.
+- Holding the dial for chat actions and changing layouts on a physical keypad.
+- How the list and the alert on **Status lights** look on a Windows PC.
 - All of it on a real keypad: the list, how soon after a press the dial moves in it, and that a dial that does the volume
   does so again afterwards.
 - Going to a chat from the list for real, with Claude behind another program, or after Claude was started again; and to a
@@ -503,7 +644,8 @@ The lights and the program, not tried with 0.2 either:
 
 The README has the commands. `build.ps1` also makes `build\Tapalight-many.exe`, the app with 20 tools, for the tests
 of a long list. It is not shipped. One group of the tests with the pretend keypad can be run alone, such as
-`python -I tests/e2e.py build\Tapalight.exe sweep`; the script lists the names. The version is in
+`python -I tests/e2e.py build\Tapalight.exe pad` for chat actions, nicknames and saved layouts.
+The script lists the names. The version is in
 `src/app/version.h` alone.
 
 ### Checks on GitHub

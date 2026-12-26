@@ -15,6 +15,8 @@ namespace tl {
 
 // In priority order: a higher value wins when several sessions differ.
 enum class Status { Idle, Running, Done, Failed, Attention };
+enum class Reminder { Seen, FiveMinutes, FifteenMinutes, Restore };
+enum class ChatSlot { Unassigned, A, B };
 
 // One hook message. Only the allow-listed fields exist, and wrong types read as absent.
 struct Event {
@@ -40,6 +42,9 @@ std::optional<Event> parseEvent(std::string_view datagram);
 struct Request {
     double shownFrom;
     std::uint64_t serial;
+    bool question = false;  // only an explicit question event, never inferred from what the user typed
+    std::string toolName = {};  // the operation alone, without its arguments
+    double requested = 0;  // original event time, even after a snooze
     auto operator<=>(const Request &) const = default;
 };
 
@@ -52,6 +57,12 @@ struct SessionInfo {
     double asked = 0;  // of one that waits: when the newest request that shows was first shown
     std::string folder = {}, host = {};  // as Event has them; empty if not known
     std::vector<Request> requests = {};  // all visible requests, not just the newest one used for sorting
+    std::uint64_t completion = 0;  // unique to this finished turn, while it is on the board
+    std::vector<Request> muted = {};  // still pending. shownFrom is the reminder time, or infinity for Seen
+    ChatSlot slot = ChatSlot::Unassigned;
+    bool pinned = false;
+    bool hasKeyLight = false;  // in Multi-agent, A is on the left and B in the middle
+    std::wstring nickname = {};  // local display only, never used as a destination
 };
 
 class StatusBoard {
@@ -64,6 +75,11 @@ public:
     std::vector<SessionInfo> sessions(double now) const;
     // Every "done" or "failed" there is counts as seen from now on.
     void clearFinished(double now);
+    // A menu can outlive what it showed. Dismiss only those exact results.
+    void dismissFinished(const std::set<std::uint64_t> &completions);
+    // Only the request that was on the menu, for as long as it is still pending.
+    void remind(std::uint64_t serial, Reminder choice, double now);
+    void nickname(const std::string &tool, const std::string &id, std::wstring name, double now);
     // How long "done" or "failed" is shown before it counts as seen. One already seen stays seen.
     void setDoneTimeout(double seconds, double now);
 
@@ -78,6 +94,8 @@ private:
         double at = 0, shownFrom = 0;
         bool loose = false;  // as Event::looseAsk
         bool question = false;  // answered by ElicitationResult, independently of any tool call
+        double mutedUntil = 0;
+        double showAt() const { return mutedUntil > shownFrom ? mutedUntil : shownFrom; }
     };
     struct Session {
         Status state = Status::Idle;
@@ -92,7 +110,9 @@ private:
         std::optional<Status> endedAs;  // its own turn has ended so, and only sub-agents have worked since:
         std::set<std::string> working;  // these, which have not finished
         bool expired = false;  // its "done" or "failed" counts as seen for good
+        std::uint64_t completion = 0;
         std::string folder, host;
+        std::wstring nickname;
         std::optional<double> shown;  // when the wait that shows was first shown
         double worked = 0;            // while it waits: since when it works, which shows if no request does
         void set(Status next, double now);
@@ -111,6 +131,7 @@ private:
 
     std::map<Key, Session> sessions_;
     std::uint64_t nextRequest_ = 0;
+    std::uint64_t nextCompletion_ = 0;
     std::map<Key, double> forks_;  // remembered after SessionEnd; when each was last seen
     double doneTimeout_ = 120;
 };

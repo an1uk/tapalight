@@ -27,6 +27,7 @@ struct Pad {
     std::atomic<int> connects = 0, keyReads = 0, keyWrites = 0;
     std::atomic<int> checks = 0, slow = 0;  // slow: milliseconds each read takes
     std::atomic<int> slowKeys = 0;          // the same for those of a key
+    std::function<void(const Record &)> dialWritten;
     std::mutex mutex;                       // for the keys, where a test looks at them without waiting
 };
 
@@ -38,7 +39,10 @@ struct Wrapper : LedPort {
         if (pad->gone || pad->lightsFail) throw PortError("No FiiO KB1 found.");
         return pad->port.read(led);
     }
-    void write(int led, const Record &record, const Record &original) override { pad->port.write(led, record, original); }
+    void write(int led, const Record &record, const Record &original) override {
+        pad->port.write(led, record, original);
+        if (led == static_cast<int>(Control::Press) && pad->dialWritten) pad->dialWritten(record);
+    }
     Record readKey(int key) override {
         ++pad->keyReads;
         if (pad->slowKeys) Sleep(pad->slowKeys);
@@ -1031,10 +1035,10 @@ struct Asked {
     int port = 0;
     std::unique_ptr<Engine> e;
 
-    Asked(const char *front, AlertWhen when) {
+    Asked(const char *front, AlertWhen when, std::shared_ptr<Pad> pad = std::make_shared<Pad>()) {
         closesocket(boundSocket(port));
         around->inFront = front;
-        e = engine(std::make_shared<Pad>(), dir.path, port, around);
+        e = engine(pad, dir.path, port, around);
         Config config;
         config.alert = when;
         e->setConfig(config);
@@ -1063,6 +1067,28 @@ struct Asked {
 };
 
 }  // namespace
+
+TEST(engine_makes_the_new_choice_available_before_the_dial_pulses) {
+    auto pad = std::make_shared<Pad>();
+    std::atomic<Engine *> current = nullptr;
+    std::atomic<int> rows = -1;
+    pad->dialWritten = [&](const Record &record) {
+        if (shows(record, Looks{}.attention))
+            if (Engine *e = current.load()) rows = static_cast<int>(e->snapshot().sessions.size());
+    };
+    Asked a("", AlertWhen::Off, pad);
+    current = a.e.get();
+    Config config;
+    config.keys.press.action = "ai-review-waiting";
+    a.e->setConfig(config);
+    REQUIRE(taken(*a.e, 1u << static_cast<int>(Control::Press)));
+    a.send("PermissionRequest", "one", "local_1");
+    REQUIRE(shown(*a.e, Status::Attention));
+    CHECK(rows == -1);  // steady, for one direct link
+    a.send("PermissionRequest", "two", "local_2");
+    REQUIRE(within(2, [&] { return rows >= 0; }));
+    CHECK(rows == 2);
+}
 
 TEST(engine_alerts_once_when_a_chat_has_waited) {
     const Asked a("", AlertWhen::Away);

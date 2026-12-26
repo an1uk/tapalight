@@ -279,15 +279,15 @@ struct Host {
     // then, but this thread would only hear of it afterwards.
     void lettingGo(void (Engine::*restore)()) {
         hands->releaseAll();
-        picker->show(std::nullopt, tray->looks());
+        picker->close();
         (engine->*restore)();
         updateHands();
         hands->releaseAll();
-        picker->show(std::nullopt, tray->looks());
+        picker->close();
     }
     bool stop() {
         hands->stop();
-        picker->show(std::nullopt, tray->looks());
+        picker->close();
         return engine->stop();
     }
 };
@@ -390,9 +390,10 @@ int run(const Options &options, HINSTANCE instance) {
     };
     Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
     if (options.simulate) readThemeFrom([data = options.data] { return simulatedTheme(data); });
-    PickerWindow picker(instance, options.simulate);
+    PickerLabels labels;
+    PickerWindow picker(instance, options.simulate, labels);
     Host host{engine.get(), &hands, nullptr, told.get(), &picker};
-    Tray tray(instance, window, *engine, hands, connections, options.data,
+    Tray tray(instance, window, *engine, hands, connections, labels, picker, options.data,
               // One of its own, as the other belongs to the thread of the keys.
               [own = world()](const std::string &address) { return own->openLink(address) || own->openTarget(address); },
               [&host] { return host.stop(); }, [window] { PostMessageW(window, kExit, 0, 0); });
