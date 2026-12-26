@@ -1,6 +1,8 @@
 // Turns hook events into one status. No clock, no I/O: time is passed in, in seconds. No rule here
 // names a tool.
 #pragma once
+#include <compare>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -34,6 +36,13 @@ struct Event {
 // Nothing for anything that is not a usable message. Never throws, short of running out of memory.
 std::optional<Event> parseEvent(std::string_view datagram);
 
+// Two requests may appear on the same clock tick. The serial belongs to this board only.
+struct Request {
+    double shownFrom;
+    std::uint64_t serial;
+    auto operator<=>(const Request &) const = default;
+};
+
 // A session that has something to show.
 struct SessionInfo {
     std::string tool, session;
@@ -42,6 +51,7 @@ struct SessionInfo {
     double since = 0;  // when it came to that status. A wait began when it was first shown
     double asked = 0;  // of one that waits: when the newest request that shows was first shown
     std::string folder = {}, host = {};  // as Event has them; empty if not known
+    std::vector<Request> requests = {};  // all visible requests, not just the newest one used for sorting
 };
 
 class StatusBoard {
@@ -63,9 +73,11 @@ private:
         std::optional<std::string> tool, agent;
     };
     struct Ask {
+        std::uint64_t serial;
         std::optional<std::string> call, tool, agent;
         double at = 0, shownFrom = 0;
         bool loose = false;  // as Event::looseAsk
+        bool question = false;  // answered by ElicitationResult, independently of any tool call
     };
     struct Session {
         Status state = Status::Idle;
@@ -98,6 +110,7 @@ private:
     Status visible(const Session &s, double now) const;
 
     std::map<Key, Session> sessions_;
+    std::uint64_t nextRequest_ = 0;
     std::map<Key, double> forks_;  // remembered after SessionEnd; when each was last seen
     double doneTimeout_ = 120;
 };

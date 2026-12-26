@@ -7,23 +7,25 @@ constexpr double kPatience = 5;  // seconds, in which a request may be answered 
 
 }  // namespace
 
-std::vector<SessionInfo> Alerts::look(const std::vector<SessionInfo> &sessions, double now, AlertWhen when,
-                                      const std::function<bool(const SessionInfo &)> &atHand, bool quiet) {
-    std::map<std::pair<std::string, std::string>, double> handled;  // without the sessions that are gone
-    std::vector<SessionInfo> told;
+std::vector<std::uint64_t> Alerts::look(const std::vector<SessionInfo> &sessions, double now, AlertWhen when,
+                                       const std::function<bool(const SessionInfo &)> &atHand, bool quiet) {
+    decltype(handled_) handled;
+    std::vector<std::uint64_t> told;
     for (const SessionInfo &session : sessions) {
+        if (session.status != Status::Attention) continue;
         const std::pair key(session.tool, session.session);
         const auto before = handled_.find(key);
-        double last = before == handled_.end() ? -1 : before->second;
-        if (session.status == Status::Attention && session.asked > last && when != AlertWhen::Off) {
-            if (when == AlertWhen::Away && atHand(session)) {
-                last = session.asked;
-            } else if (!quiet && now - session.asked >= kPatience) {
-                last = session.asked;
-                told.push_back(session);
+        const Request last = before == handled_.end() ? Request{-1, 0} : before->second;
+        Request newest = last;
+        for (const Request &request : session.requests) {
+            if (request <= last || when == AlertWhen::Off) continue;
+            if (when != AlertWhen::Away || !atHand(session)) {
+                if (quiet || now - request.shownFrom < kPatience) continue;
+                told.push_back(request.serial);
             }
+            if (request > newest) newest = request;
         }
-        handled.emplace(key, last);
+        handled.emplace(key, newest);
     }
     handled_ = std::move(handled);
     return told;
