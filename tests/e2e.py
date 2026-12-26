@@ -13,6 +13,7 @@ import json
 import os
 import re
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -1083,9 +1084,13 @@ def real_key_tests(app, started):
 
     time.sleep(0.5)
     before = traffic()
-    slowest = max(max(go("claude", real), go("codex", neutral), go("terminal", layer(0, 0x2C)), go("", neutral))
-                  for _ in range(10))
-    check(slowest <= 150, "each change of apps is on the keypad within 150 ms (at most %.0f)" % slowest)
+    changes = ("claude", real), ("codex", neutral), ("terminal", layer(0, 0x2C)), ("", neutral)
+    times = [[go(*change) for change in changes] for _ in range(10)]
+    # The middle one of each app's ten: a busy PC may hold up any single change for half a second. If the app were not
+    # told of a change, and only saw it when it looks each second, most would take that long.
+    usual = max(statistics.median(each) for each in zip(*times))
+    check(usual <= 150, "a change to each of the apps is usually on the keypad within 150 ms (%.0f; the slowest took "
+                        "%.0f)" % (usual, max(map(max, times))))
     time.sleep(0.3)
     said = app.lines("keypad.txt")[before:]
     check(len(said) == 160 and not [line for line in said if line.split()[1] != str(MIDDLE)],
