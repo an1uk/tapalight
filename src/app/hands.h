@@ -28,17 +28,20 @@ class Bindings {
 public:
     Bindings(World &world, Grabber &grabber) : world_(world), grabber_(grabber) {}
 
-    // Takes the keys of the controls that are both in taken (bits) and have an action. If anything is
-    // different from before, it lets go of what is held first. Tries again for a key it could not have.
+    // Takes the keys of the controls that are both in taken (bits) and have an action. If the user has chosen anew, or
+    // the control that is held is no longer in taken, it lets go of what is held first. Tries again for a key it could
+    // not have.
     void set(const Keys &keys, unsigned taken);
     void pressed(int key, double now, double waited = 0);  // waited: how long the press lay unseen
     // A press that comes while pressed() is still doing another action. Done at once if its action may be,
     // apart from what the other action holds and has to say. Any other press is ignored.
     void pressedMeanwhile(int key, double now);
     void tick(double now);  // finds the release, and ends what has run too long; call it often while busy()
-    void releaseAll();
+    void releaseAll();  // and closes the list
     bool busy() const { return held_ || memory_.dictating.active(); }
     bool owing() const { return memory_.dictating.owes(); }  // a release is to be tried again, by tick()
+    bool choosing() const { return memory_.picker.isOpen(); }  // the list is open, and tick() keeps it up to date
+    bool showing() const { return shown_; }  // or it is still to be taken away, or the dial to be given back, by tick()
     bool mayBeDown() const { return memory_.dictating.mayBeDown(); }  // it is of a key that may still be down
     std::optional<std::string> problem() const;
     // While set, presses are shown to it and not acted on.
@@ -58,10 +61,25 @@ private:
     unsigned taken_ = 0, grabbed_ = 0, refused_ = 0;
     Memory memory_;
     std::optional<Held> held_;  // one at most: only dictation holds anything
+    bool shown_ = false;             // the list was shown, and has not been taken away since
+    // For a moment after the list went, or could not come, a press of the dial does nothing: it was probably meant for
+    // the list, and its own action may approve something.
+    struct Linger {
+        std::optional<double> since;  // from the next tick() if nothing: it only comes once the chosen chat was opened
+        bool turns;  // whether a turn does nothing either
+        std::string why;  // what a press is told
+    };
+    std::optional<Linger> linger_;
     std::function<void(int)> seen_;
     int told_ = -1;  // what World::holding() was last told
     std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
+    void letGo();
+    void showList(double now);
+    std::optional<SessionInfo> closeForNow(std::optional<double> since, bool turns);
+    void hide();
+    std::optional<SessionInfo> closeList();
+    bool usesList(int key, double now);
     void tellHeld();
     void tellWhy(const Memory &memory, double now);
 };

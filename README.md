@@ -14,7 +14,7 @@ take you to the session that is waiting.
 | Green | Finished |
 | Red | The turn failed |
 
-This is early software (0.7), and its keys have been tried only briefly on one real keypad.
+This is early software (0.8), and its keys have been tried only briefly on one real keypad.
 [docs/details.md](docs/details.md) has what has and has not been tried, the known limits and everything else that
 used to be on this page.
 
@@ -38,7 +38,8 @@ You need Windows 10 (1809) or later, 64-bit, and a FiiO KB1 on firmware `0903`.
    | Dial, turned | Scroll |
    | Dial, pressed | Go to the session that needs you |
 
-   To change one, click it in the picture of the keypad, or press it on the keypad, and choose what it does.
+   To change one, click it in the picture of the keypad, or press it on the keypad, and choose what it does. With
+   several chats at once, try **Choose an AI session**: the key opens a list, the dial moves in it.
 
 The colours and styles of the lights are on **Status lights**. Everything applies at once.
 
@@ -59,7 +60,8 @@ Worth knowing:
 - It sees no typing. From Windows it takes the keys F19 to F24, which hardly any keyboard has, and no others. It
   also asks Windows which program is in front, whether Ctrl, Shift, Alt or the Windows key is held, whether a key
   it lent to the keypad is down, and which keyboard layouts there are.
-- From an AI tool it is told event names, tool names and IDs. Never prompts, commands, file paths or replies.
+- From an AI tool it is told event names, tool names, IDs and the name of the folder a chat works in, without the
+  rest of the path. That name is kept in memory only. Never prompts, commands, file paths or replies.
 - It does not look for which programs are installed. Of each AI tool it reads only the settings file its hooks go
   in, to see whether it is connected, and for Codex also `config.toml` beside it, to see whether you or Codex's own
   reviewer answers its requests and whether you have trusted the hooks. To bring an AI app or a terminal to the front it looks through the open

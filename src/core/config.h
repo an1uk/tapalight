@@ -51,10 +51,15 @@ const Layout *layoutOf(const Keys &keys);
 
 constexpr size_t kLongestText = 2000;  // bytes in one string of the keys: beyond any path or address
 
+// When to tell the user of a chat that waits for them: never, unless its app is in front, or always.
+enum class AlertWhen { Off, Away, Always };
+
 struct Config {
     Looks looks;
     int clearMinutes = 2;  // "Finished" and "Failed" are cleared after this long, 1 to 60
     Keys keys;
+    AlertWhen alert = AlertWhen::Off;
+    bool alertSound = false;
 };
 
 // Never fails for what the file holds: a missing or bad field takes its default, minutes are brought

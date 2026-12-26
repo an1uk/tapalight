@@ -167,6 +167,7 @@ void drawCheckBox(const NMCUSTOMDRAW &item, bool disabled, bool radio) {
         SelectObject(dc, brush);
     } else {
         offered().drawThemeBackground(style, dc, BP_CHECKBOX, state, &mark, nullptr);
+        if (disabled) frame(dc, mark, kDark.disabledEdge);  // Windows' own can hardly be seen
     }
     r.left = mark.right + size.cx / 4;
     RECT text = drawText(dc, box, r, disabled ? kDark.disabled : kDark.text, DT_LEFT);

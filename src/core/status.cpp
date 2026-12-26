@@ -46,6 +46,8 @@ std::optional<Event> parseEvent(std::string_view datagram) {
     e.agent = text("agent_id");
     e.source = text("source");
     e.notification = text("notification_type");
+    e.folder = text("folder").value_or("");
+    e.host = text("host").value_or("");
     if (const Json *tasks = root->find("background_tasks"); tasks && tasks->kind == Json::Kind::Array)
         for (const Json &task : tasks->items)
             if (task.kind == Json::Kind::String) e.tasks.push_back(task.text);
@@ -54,6 +56,7 @@ std::optional<Event> parseEvent(std::string_view datagram) {
 
 void StatusBoard::Session::set(Status next, double now) {
     if (next != state) {
+        if (next == Status::Attention) worked = since;
         state = next;
         since = now;
         expired = false;
@@ -74,6 +77,40 @@ void StatusBoard::Session::agentWorks(const Event &e) {
 
 void StatusBoard::Session::answered(double now) {
     if (state == Status::Attention && pending.empty()) set(Status::Running, now);
+}
+
+// Where it works and what its app calls it. The folder may change with a prompt; what a tool or a sub-agent does
+// elsewhere does not move it. Any program on this PC can send a message, so what no hook of ours sends is not kept.
+void StatusBoard::Session::place(const Event &e) {
+    const auto fits = [](const std::string &text) {
+        return !text.empty() && text.size() <= 255 && std::ranges::none_of(text, [](char c) {
+            return static_cast<unsigned char>(c) < 0x20 || c == 0x7F || c == '/' || c == '\\';
+        });
+    };
+    if (fits(e.host)) host = e.host;
+    if (!e.agent && fits(e.folder) && (folder.empty() || e.name == "SessionStart" || e.name == "UserPromptSubmit"))
+        folder = e.folder;
+}
+
+std::optional<std::pair<double, double>> StatusBoard::Session::asking(double now) const {
+    std::optional<std::pair<double, double>> all;
+    if (state != Status::Attention) return all;
+    for (const Ask &ask : pending) {
+        if (now < ask.shownFrom) continue;
+        if (!all) all.emplace(ask.shownFrom, ask.shownFrom);
+        all->first = std::min(all->first, ask.shownFrom);
+        all->second = std::max(all->second, ask.shownFrom);
+    }
+    return all;
+}
+
+void StatusBoard::Session::noteWait(double now) {
+    const auto asks = asking(now);
+    if (asks && !shown) shown = asks->first;
+    if (!asks && shown) {
+        shown.reset();
+        worked = now;
+    }
 }
 
 void StatusBoard::forget(std::string_view tool) {
@@ -101,7 +138,13 @@ void StatusBoard::handle(const Event &e, double now) {
     if (s.fork) {
         if (const auto fork = forks_.find(key); fork != forks_.end()) fork->second = now;
     }
+    s.place(e);
+    s.noteWait(now);
+    take(s, key, e, now);
+    s.noteWait(now);
+}
 
+void StatusBoard::take(Session &s, const Key &key, const Event &e, double now) {
     const auto &turn = e.turn;
     if (e.name == "SessionStart") {
         if (e.source != "compact") s.started = now;
@@ -165,7 +208,7 @@ void StatusBoard::handle(const Event &e, double now) {
     if (e.name == "Notification") {
         if ((e.notification == "permission_prompt" || e.notification == "elicitation_dialog") &&
             s.state == Status::Running) {
-            s.pending.push_back({});
+            s.pending.push_back({{}, {}, {}, now, now});
             s.set(Status::Attention, now);
         }
     } else if (e.name == "PostToolUse" || e.name == "PostToolUseFailure" || e.name == "PermissionDenied" ||
@@ -254,9 +297,16 @@ Status StatusBoard::display(double now) const {
 
 std::vector<SessionInfo> StatusBoard::sessions(double now) const {
     std::vector<SessionInfo> all;
-    for (const auto &[key, session] : sessions_)
-        if (const Status status = visible(session, now); status != Status::Idle)
-            all.push_back({key.first, key.second, status, session.seen});
+    for (const auto &[key, session] : sessions_) {
+        const Status status = visible(session, now);
+        if (status == Status::Idle) continue;
+        const auto asks = session.asking(now);
+        const double since = asks                                 ? session.shown.value_or(asks->first)
+                             : session.state == Status::Attention ? session.worked
+                                                                  : session.since;
+        all.push_back({key.first, key.second, status, session.seen, since, asks ? asks->second : 0, session.folder,
+                       session.host});
+    }
     std::stable_sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) {
         return a.status != b.status ? a.status > b.status : a.seen > b.seen;
     });

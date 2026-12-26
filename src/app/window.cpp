@@ -43,6 +43,10 @@ constexpr Style kStyles[] = {{L"Solid", kStaticMode, kNoSweep},
                              {L"Pulse", kPulseMode, kNoSweep},
                              {L"Sweep", kPulseMode, kSweep},
                              {L"Sweep there and back", kPulseMode, kSweepBack}};
+// When to tell of a chat that waits, in the order of the list that offers them.
+constexpr std::pair<const wchar_t *, AlertWhen> kAlerts[] = {{L"Never", AlertWhen::Off},
+                                                             {L"When its app is not in front", AlertWhen::Away},
+                                                             {L"Always", AlertWhen::Always}};
 // The colours offered by name; any other is chosen in the colour dialog.
 struct Preset {
     const wchar_t *name;
@@ -316,6 +320,8 @@ void SettingsWindow::build() {
         for (const Style &style : kStyles)
             SendDlgItemMessageW(dialog_, IDC_STYLE + static_cast<int>(i), CB_ADDSTRING, 0,
                                 reinterpret_cast<LPARAM>(style.name));
+    for (const auto &[name, when] : kAlerts)
+        SendDlgItemMessageW(dialog_, IDC_ALERT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
     showPage(kLightsPage);
     SendDlgItemMessageW(dialog_, IDC_MINUTES, EM_SETLIMITTEXT, 2, 0);
     fill();
@@ -397,6 +403,14 @@ void SettingsWindow::fill() {
         InvalidateRect(GetDlgItem(dialog_, IDC_COLOUR + static_cast<int>(i)), nullptr, TRUE);
     }
     SetDlgItemInt(dialog_, IDC_MINUTES, static_cast<UINT>(model_.config.clearMinutes), FALSE);
+    for (size_t i = 0; i < std::size(kAlerts); i++)
+        if (kAlerts[i].second == model_.config.alert) SendDlgItemMessageW(dialog_, IDC_ALERT, CB_SETCURSEL, i, 0);
+    CheckDlgButton(dialog_, IDC_ALERTSOUND, model_.config.alertSound ? BST_CHECKED : BST_UNCHECKED);
+    const bool alerts = model_.config.alert != AlertWhen::Off;
+    // As the wheel over the choice of the alert leaves the focus where it was. See refresh().
+    if (!alerts && GetFocus() == item(IDC_ALERTSOUND))
+        SendMessageW(dialog_, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(item(IDC_ALERT)), TRUE);
+    EnableWindow(item(IDC_ALERTSOUND), alerts);
     CheckDlgButton(dialog_, IDC_STARTUP, model_.connections.startsWithWindows() ? BST_CHECKED : BST_UNCHECKED);
     if (page_ == kLightsPage) ShowWindow(item(IDC_SWEEPNOTE), shownOnItsPage(IDC_SWEEPNOTE) ? SW_SHOWNA : SW_HIDE);
     filling_ = false;
@@ -467,6 +481,15 @@ void SettingsWindow::command(int id, int code) {
         changedByUser();
         return;
     }
+    if (id == IDC_ALERT) {
+        const LRESULT chosen = SendDlgItemMessageW(dialog_, id, CB_GETCURSEL, 0, 0);
+        if (filling_ || code != CBN_SELCHANGE || chosen < 0 || chosen >= static_cast<LRESULT>(std::size(kAlerts))) return;
+        config.alert = kAlerts[chosen].second;
+        model_.configChanged();
+        fill();  // the sound goes with it
+        changedByUser();
+        return;
+    }
     if (keys_.command(id, code) || code != BN_CLICKED) return;
 
     // Enter on a checkbox or a colour arrives as IDOK: press what has the focus.
@@ -483,10 +506,14 @@ void SettingsWindow::command(int id, int code) {
     if (id == IDCANCEL) {
         close();
     } else if (id == IDC_DEFAULTS) {
-        config.looks = Looks{};  // the keys are not this button's
+        config.looks = Looks{};  // the keys are not this button's, nor is the alert
         config.clearMinutes = Config{}.clearMinutes;
         model_.configChanged();
         fill();
+        changedByUser();
+    } else if (id == IDC_ALERTSOUND) {
+        config.alertSound = IsDlgButtonChecked(dialog_, IDC_ALERTSOUND) == BST_CHECKED;
+        model_.configChanged();
         changedByUser();
     } else if (id == IDC_STARTUP) {
         const bool start = IsDlgButtonChecked(dialog_, IDC_STARTUP) == BST_CHECKED;

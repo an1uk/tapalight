@@ -35,7 +35,8 @@ void translate(Event &) {}
 
 constexpr std::wstring_view kPrograms[] = {L"claude.exe"};
 
-// As installed on 2026-12-22. It has no link to one session, only to those that wait for the user.
+// As installed on 2026-12-22. hostLink is in no documentation; on 2026-12-25 it went to the chat it names, from another
+// chat and with the app minimised.
 constexpr AiApp kApp{
     .name = L"Claude",
     .programs = kPrograms,
@@ -47,6 +48,7 @@ constexpr AiApp kApp{
                      L"key while you speak.",
     .waitingLink = "claude://code/needs-input",
     .newLink = "claude://code/new",
+    .hostLink = "claude://code/continue?session=",
 };
 
 }  // namespace

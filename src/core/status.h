@@ -19,6 +19,7 @@ struct Event {
     std::string tool, name, session;  // tool is the AI program that sent it
     std::optional<std::string> turn, toolName, toolUseId, agent, source, notification;
     std::vector<std::string> tasks;
+    std::string folder, host;  // the last part of the folder it works in, and what the tool's own app calls it
     // Set on a SessionStart whose session may be a short-lived helper: it stays hidden until it
     // proves to be real work.
     bool provisionalHelper = false;
@@ -38,6 +39,9 @@ struct SessionInfo {
     std::string tool, session;
     Status status;
     double seen;  // when it was last heard from
+    double since = 0;  // when it came to that status. A wait began when it was first shown
+    double asked = 0;  // of one that waits: when the newest request that shows was first shown
+    std::string folder = {}, host = {};  // as Event has them; empty if not known
 };
 
 class StatusBoard {
@@ -76,13 +80,20 @@ private:
         std::optional<Status> endedAs;  // its own turn has ended so, and only sub-agents have worked since:
         std::set<std::string> working;  // these, which have not finished
         bool expired = false;  // its "done" or "failed" counts as seen for good
-
+        std::string folder, host;
+        std::optional<double> shown;  // when the wait that shows was first shown
+        double worked = 0;            // while it waits: since when it works, which shows if no request does
         void set(Status next, double now);
         void agentWorks(const Event &e);  // to be told before the state changes
         void answered(double now);  // some asks have just been taken out of pending
+        void place(const Event &e);
+        void noteWait(double now);  // to be told before and after each change
+        // Of the requests that show, when the first and the newest were first shown.
+        std::optional<std::pair<double, double>> asking(double now) const;
     };
     using Key = std::pair<std::string, std::string>;  // tool, session
 
+    void take(Session &s, const Key &key, const Event &e, double now);
     static void end(Session &s, const Event &e, double now);
     Status visible(const Session &s, double now) const;
 

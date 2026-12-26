@@ -3,12 +3,16 @@
 What the [README](../README.md) leaves out: how far each version has been tried, the settings one by one, how the
 keys work, the known limits and what nobody has seen yet.
 
-## Status: early (0.7)
+## Status: early (0.8)
 
+0.8 adds an action, **Choose an AI session**: a key opens a list of your chats, with the folder each works in, and the
+dial chooses from it. Going to a chat of Claude's desktop app now goes to that very chat. If you turn it on, a Windows
+message says when a chat has waited for you. Its parts have been tried by the unit tests, with a pretend keypad. The list
+on the screen and the new settings have not been looked at yet, and nothing of it has been tried on a real keypad. The
+link to a Claude chat was tried by hand, without Tapalight.
 0.7.2 lets Stop act when its press reaches Tapalight while it is still opening something; such a press was ignored
 before. When it starts and finds keys of the keypad still set for it from an earlier run, it says so once, in a short
-Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own, which GitHub has not built or
-run yet. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
+Windows message. The two readers of Codex's `config.toml` have a fuzz target of their own. None of it has been tried on a real keypad: Stop was tried with the tests' pretend opening only, and the
 message has not been seen.
 
 0.7.1 keeps Accept from pressing Enter while you hold Ctrl, Shift, Alt or the Windows key, and when the press reached
@@ -87,6 +91,7 @@ Double-click the tray icon, or right-click it and choose **Settings**. The tray 
 - **Status lights:** a colour and a style for each status. A colour opens a short list (red, orange, yellow, green,
   cyan, blue, purple, pink, white), with **Other colour…** for any other. **Try** shows that look for 3 seconds, a sweep for 8.
   **Clear "Finished" after** takes 1 to 60 minutes and applies to "Failed" too. **Defaults** puts them back.
+  **Tell me when a session needs me** is a Windows message, off until you choose it: see [The alert](#the-alert).
   The styles are:
   - **Solid** and **Pulse**, on all four lights at once.
   - **Sweep:** each light pulses in turn, from the left key to the dial, and then again. Tapalight starts the four
@@ -144,7 +149,7 @@ layout** set up to 0.5.
 
 The other actions:
 
-- **AI:** open an AI app, start a new session in one, pause the lights, clear a finished light. For the first two
+- **AI:** choose a session from a list (below), open an AI app, start a new session in one, pause the lights, clear a finished light. For the first two
   you choose which app, now Claude or Codex. It is shown with the action, and **Set up...** changes it.
 - **Keyboard:** a shortcut of your own, copy, paste, undo, screenshot, Enter. Enter can approve something you
   have not read, wherever you are.
@@ -162,8 +167,40 @@ While this page is in front, a key that has an action is lit in the picture and 
 find out which is which. One whose own function already is its action, such as a dial that does the volume, works as
 always and is not shown.
 
-## How the keys work
+### Choosing a session
 
+Give a key, or the dial's press, **Choose an AI session**, which is under **Something else**. Pressed, it shows the chats
+Tapalight knows of in the middle of the screen: the tool, the folder the chat works in, and whether it needs you, and for
+how long, has finished or is working. Those that need you come first, the newest request on top and already chosen.
+
+- Turn the dial to choose. Then press the same key again, or the dial, to go to that chat. Two quick presses therefore go
+  to the chat that asked last.
+- **Stop** closes the list and stops, also if it is on the dial's press. Any other key whose action Tapalight does closes
+  the list and does its action.
+- After 4 seconds without a turn the list goes by itself, and nothing is opened. The dial does nothing for a second after
+  that, or after its last turn in that time, and Tapalight says so, as you probably meant the list. If its press is Stop
+  it still acts, and if it is **Choose an AI session** it opens the list again.
+- Once a press of the dial has chosen a chat, another press of it does nothing until about a second after Tapalight has
+  asked Windows to open that chat, so that pressing twice approves nothing there. An app that is slow to appear may take
+  longer than that. A press does nothing for a second after there was no chat to show, either. Turning the dial does its
+  own action then, and a press set to Stop or **Choose an AI session** still acts.
+- The list never takes the keyboard: what you type goes on to the program in front.
+- The dial's turn needs an action of any kind, as Tapalight otherwise leaves it alone. While the list is open it moves
+  the choice; afterwards it does its own action again.
+
+### The alert
+
+**Tell me when a session needs me**, on **Status lights**, shows a short Windows message such as "Claude Code needs you."
+once a request has waited for 5 seconds, once for each request. It never names the folder, as Windows keeps such messages.
+
+- **When its app is not in front** leaves out a chat whose app was in front at any time since it asked. For a chat that is
+  not known to be in Claude's desktop app, a terminal, VS Code or Cursor in front counts too, as nothing says where it is.
+- **Always** tells you whatever is in front.
+- **With a sound** adds Windows' own sound for messages.
+
+There is none while the lights are paused, and Windows shows and sounds none during Do not disturb.
+
+## How the keys work
 While Tapalight runs, it lends the keypad other keys. **Nothing is saved to the keypad.** Your own keys are put back
 when you quit, sign out or put the PC to sleep, and unplugging the keypad should too (seen for the left key).
 If Tapalight ends without doing that, as when it crashes or is ended from outside, the keypad may be left with the lent
@@ -259,8 +296,10 @@ control Claude's key. They then do nothing useful while Tapalight is closed.
   which keyboard layouts there are, whether a key it lent is down and whether Ctrl, Shift, Alt or the Windows key is
   held. To bring an AI app or a terminal to the front it looks through the open windows for one, by the program's
   name, and before it opens a link it asks Windows whether any app opens such links. The hook passes on event names, tool
-  names and IDs, never prompts, commands, file paths or replies. IDs are shortened, except for a Codex session's,
-  which the link to that session needs. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
+  names, IDs and the name of the folder a chat works in, never prompts, commands, file paths or replies. Of the
+  folder's path it passes on the last part only, which Tapalight keeps in memory, writes to no file and puts in no
+  Windows message. IDs are shortened, except for the two that a link to a chat needs: a Codex session's, and the one
+  that Claude's desktop app gives a chat, which the hook takes from the variable `CLAUDE_CODE_HOST_SESSION_ID`. Cursor reads Claude's `settings.json` too and runs the hook as its own. By
   its documentation, which now calls the app Grok Build, what it hands a hook has `cursor_version` in it, and the hook
   then passes on nothing.
 
@@ -328,10 +367,29 @@ measured on a copy using the pretend keypad.
   presses nothing if more than half a second has passed. Stop is treated differently. If Windows hands Tapalight the
   press during the opening, Stop acts at once, as at any other time. If Windows keeps the press until the opening is
   finished, Stop acts then, late, on whatever is in front by that time, which may be the window that has just opened.
-- Claude has a link to the chats that need you, but none to any other one. If its window is already in front, going to
-  a chat that is not waiting can only say so.
-- Going to a waiting Claude session opens Claude's desktop app if it can, even when the session is in a
-  terminal.
+- Tapalight goes to one chosen Claude chat by a link and an id that Claude's desktop app does not document, and that any
+  update of it may end. The link was tried by hand on 2026-12-25, with version 19.56994.1 of the app: it went to the
+  chat from another one, and with the app minimised. A hook that runs when you send a message was seen to be given the
+  id, with Claude Code 2.1.355. Without the id Tapalight can only open Claude's link to the chats that need you, or
+  bring the app forward; if that is already in front, going to a chat that is not waiting can only say so.
+- In the list of chats the name is that of the folder the chat works in, so a Git worktree shows its own name. Two chats in
+  one folder differ only by their status and time. A chat that Tapalight has heard nothing from since it started is not
+  there.
+- A finished chat leaves the list when its light clears: after 2 minutes, unless you set more.
+- A key that the keypad sends by itself, such as Copy, does not close the list. A dial's press that keeps its own function
+  cannot choose from it.
+- "Needs you" lasts until an approved command ends, in the list too. The alert goes by the same: with **Always**, it also
+  comes for a command that you approved within 5 seconds and that is still running.
+- A dial that does the volume may change it by a step if it is turned at once after the list comes, before the keypad has
+  been lent the other key. A press of it that the keypad does by itself, such as **Enter** from **Keyboard**, may still
+  go out in that moment too, and always does if there was no chat to show, as nothing is lent then.
+- The list cannot be clicked, and screen readers do not read it out.
+- A Claude chat in a terminal has no such id. Going to it while it waits opens Claude's desktop app if it can, and else,
+  as for any chat in a terminal, brings forward the app or the terminal used last. If that terminal was itself opened by a
+  chat in Claude's desktop app, the chat in it may carry that one's id, and going to it then opens that one.
+- If two people are signed in to Windows on one PC, only the first Tapalight to start runs; the other one says that its
+  port is taken, and ends. The first then hears the AI tools of both, so the names of the folders that the other person's
+  chats work in may show in its list.
 - Another program that runs the hooks in Claude's `settings.json`, as Devin does by its documentation, is shown as
   Claude.
 
@@ -355,8 +413,19 @@ Tried on 2026-12-24 with 0.6.2 on that keypad, and reported to work: the message
 dial's longer scroll, and Accept and Stop in an AI chat in VS Code or Cursor. Which of the two editors, and which chat
 in it, was not noted; other AI chats in them may treat Enter and Esc differently.
 
-Keys, new in 0.7.2:
+New in 0.8:
 
+- How the list, and the alert on **Status lights**, look on the screen.
+- All of it on a real keypad: the list, how soon after a press the dial moves in it, and that a dial that does the volume
+  does so again afterwards.
+- Going to a chat from the list for real, with Claude behind another program, or after Claude was started again; and to a
+  Codex chat.
+- The list over a program in full screen, on a second screen of another scale, and in real high contrast.
+- The message of the alert and its sound: the tests see only which chats Tapalight means to tell of.
+- That Claude's id for a chat comes with every hook: it was seen with one.
+- The folder's name after a chat has moved to another folder.
+
+Keys, new in 0.7.2:
 - Stop pressed while Tapalight opens something for real. Whether Windows hands the press over during the opening or
   only after it is not known for a file, a link or an app, nor where the Esc then lands. Only the tests' pretend
   opening was tried.
@@ -421,12 +490,13 @@ The lights and the program, not tried with 0.2 either:
   what a hook from Claude's file is given. It was tried with made-up input only. If Cursor leaves it out there,
   Cursor is still shown as Claude.
 - New in 0.7.1: the fuzzing of what an AI tool hands the hook was tried on Windows with a small random driver only.
-  GitHub's fuzzer has not built or run it yet.
+  GitHub's fuzzer has since run it, on 2026-12-25, and found nothing. In 0.8 the target has changed, and has not run
+  there since.
 - New in 0.7.2: the fuzz target for Codex's `config.toml` readers was written on Windows, where the compiler used for
-  Tapalight refuses `-fsanitize=fuzzer`, so no fuzzer has run it. Its rules were tried there by the unit tests, on a few
+  Tapalight refuses `-fsanitize=fuzzer`. Its rules were tried there by the unit tests, on a few
   inputs and on readers made wrong on purpose, and by a small random driver over almost 6 million inputs, some 300,000
-  of them under AddressSanitizer and UndefinedBehaviorSanitizer. GitHub's fuzzer has not built or run it yet. There it
-  runs with a stand-in for Windows' reading of UTF-8.
+  of them under AddressSanitizer and UndefinedBehaviorSanitizer. GitHub's fuzzer has since run it, on 2026-12-25, and
+  found nothing. There it runs with a stand-in for Windows' reading of UTF-8.
 - Failed turns and terminal (CLI) sessions of Claude Code.
 
 ## Building and checking

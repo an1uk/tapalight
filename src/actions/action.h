@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "actions/picker.h"
 #include "core/chord.h"
 #include "core/config.h"
 #include "core/keypad_keys.h"
@@ -54,6 +55,9 @@ struct World {
     virtual void letGoOfLent() = 0;
     // The app in which the keypad itself last had the key that dictates, and when; nullptr if there was none.
     virtual std::pair<const Tool *, double> lentTo() = 0;
+    // The open list, to be drawn as it is now; nothing if there is none any more. Until it is nothing the dial is to
+    // come to Tapalight, whatever the keypad sends for it otherwise. A list without rows is not drawn.
+    virtual void showPicker(const std::optional<PickerView> &view) = 0;
 };
 
 // Dictation from the press to the release. If nothing that listens is in front it goes to an app and waits for it. The
@@ -102,6 +106,7 @@ private:
 // What the actions remember from one call to the next. Whoever runs them keeps one.
 struct Memory {
     Dictating dictating;
+    Picker picker;  // an action may open it. Whoever runs them shows it, has the dial move the choice, and closes it
     std::optional<std::pair<std::string, std::string>> session;  // tool and id of the one the dial opened last
     std::optional<std::string> problem;  // why the last action could not be done, for the window to show
     std::optional<std::string> notice;   // why the last press did nothing the user can see, to be told at once
@@ -161,6 +166,8 @@ const Action &findAction(std::string_view id, Kind kind);
 const Binding &bindingOf(const Keys &keys, int key);
 const Action &actionOf(const Keys &keys, int key);
 KeyWishes wishesFor(const Keys &keys, const Scene &scene = {});
+// Goes to that session, and leaves a notice if there is nothing for the user to see of it.
+void goTo(const Call &call, const SessionInfo &session);
 bool safeSessionId(std::string_view id);  // whether it may go into a link: 1 to 128 of A-Z a-z 0-9 - _
 // Whether it may be opened: a whole path, or an http or https address. Never a bare name, which Windows would
 // look for in several places, nor any other kind of address.

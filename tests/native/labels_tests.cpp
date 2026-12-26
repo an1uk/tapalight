@@ -217,3 +217,60 @@ TEST(Why_the_keypad_cannot_send_a_shortcut_itself) {
                              L"Shift, Alt and Win.");
     CHECK(why("Ctrl+F13") == L"The keypad has to send this one itself, and it cannot send that key.");
 }
+
+TEST(picker_row_says_which_chat_it_is_and_how_long_it_has_waited) {
+    SessionInfo chat{.tool = "claude", .session = "1", .status = Status::Attention, .seen = 0, .since = 1000,
+                     .asked = 1000, .folder = "Tapalight"};
+    const auto state = [&](double now) { return picker_row(chat, now).state; };
+    CHECK(picker_row(chat, 1000).tool == findTool("claude")->name);
+    CHECK(picker_row(chat, 1000).folder == L"Tapalight");
+    CHECK(state(990) == L"Needs you, under 1 min");
+    CHECK(state(1059) == L"Needs you, under 1 min");
+    CHECK(state(1060) == L"Needs you, 1 min");
+    CHECK(state(1190) == L"Needs you, 3 min");
+    CHECK(state(1000 + 7199) == L"Needs you, 1 h");
+    CHECK(state(1000 + 7200) == L"Needs you, 2 h");
+    for (const auto &[status, words] : {std::pair{Status::Done, L"Finished"}, {Status::Failed, L"Failed"},
+                                        {Status::Running, L"Working"}}) {
+        chat.status = status;
+        CHECK(state(1190) == words);
+    }
+    chat.folder.clear();
+    CHECK(picker_row(chat, 1000).folder == L"folder not known");
+    chat.tool = "of-a-later-version";
+    CHECK(picker_row(chat, 1000).tool == L"of-a-later-version");
+}
+
+TEST(what_any_program_may_have_sent_cannot_mislead) {
+    SessionInfo chat{.tool = "Press Enter\nnow", .session = "1", .status = Status::Done, .seen = 0};
+    CHECK(picker_row(chat, 0).tool == L"unknown tool");
+    CHECK(alert_text({chat}) == L"An AI session needs you.");
+    chat.tool = std::string(41, 'a');
+    CHECK(picker_row(chat, 0).tool == L"unknown tool");
+    chat.folder = "a\xE2\x80\xAE" "b\xE2\x81\xA6" "c\xE2\x80\x8F\xD8\x9C\xC2\x85\xE2\x80\xA8";  // that turn the text around
+    CHECK(picker_row(chat, 0).folder == L"abc");
+    chat.folder = "\xD7\xA9\xD7\x9C";  // letters written from right to left
+    CHECK(picker_row(chat, 0).folder == L"\x5E9\x5DC");
+    chat.folder = "\xE2\x80\xAE";
+    CHECK(picker_row(chat, 0).folder == L"folder not known");
+}
+
+TEST(only_a_pretended_list_can_be_read_by_other_programs) {
+    const std::vector<PickerRow> rows{{L"Codex", L"Secret", L"Working"}, {L"Claude Code", L"Other", L"Finished"}};
+    CHECK(picker_title(rows, 1, false) == L"AI sessions");
+    CHECK(picker_title(rows, 1, true) == L"  Codex, Secret, Working\n> Claude Code, Other, Finished");
+}
+
+TEST(picker_first_keeps_the_chosen_row_in_sight) {
+    CHECK(picker_first(2, 8) == 0);
+    CHECK(picker_first(0, 8) == 0);
+    CHECK(picker_first(7, 8) == 0);
+    CHECK(picker_first(9, 8) == 2);
+    CHECK(picker_first(11, 8) == 4);
+}
+
+TEST(alert_text_names_the_tool_and_never_the_folder) {
+    const SessionInfo one{.tool = "claude", .session = "1", .status = Status::Attention, .seen = 0, .folder = "Secret"};
+    CHECK(alert_text({one}) == L"Claude Code needs you.");
+    CHECK(alert_text({one, one, one}) == L"3 AI sessions need you.");
+}

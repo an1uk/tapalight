@@ -14,6 +14,10 @@ struct HookTool {
     // Other programs read this tool's settings file and run its hooks as their own. A name that only they put at the
     // top of the hook's input marks such a run: the hook says nothing.
     std::span<const std::string_view> foreignFields = {};
+    // The variable in which the tool's own app gives a hook the app's id for the chat, and how that id begins. Such
+    // an id is passed on whole, for a link.
+    const wchar_t *hostVariable = nullptr;
+    std::string_view hostPrefix = {};
 };
 
 }  // namespace tl

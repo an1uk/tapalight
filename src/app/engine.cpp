@@ -9,11 +9,14 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "actions/action.h"
+#include "core/alerts.h"
 #include "core/key_keeper.h"
 #include "tools/tool.h"
 
@@ -44,8 +47,10 @@ struct Engine::State {
     std::shared_ptr<Desk> desk;
     Keys keys;  // what the user chose for them
     int holding = -1;
-    bool watching = false;
+    bool watching = false, picking = false;
     std::pair<const Tool *, double> lentTo{};
+    Alerts alerts;
+    AlertWhen alertWhen = AlertWhen::Off;
     std::function<Keypad()> check;
     std::function<void()> changed;
     std::function<bool(const Tool &)> reviewsItself;  // the listening thread's alone
@@ -62,6 +67,7 @@ struct Engine::State {
     bool stopping = false;
     Snapshot published;
     std::map<std::string, double> heard;
+    std::vector<SessionInfo> toTell;  // for takeAlerts()
 
     SOCKET socket = INVALID_SOCKET;
 
@@ -79,6 +85,7 @@ struct Engine::State {
     void apply(const Config &config) {
         controller.setLooks(config.looks);
         board.setDoneTimeout(config.clearMinutes * 60.0, seconds());
+        alertWhen = config.alert;
         if (config.keys == keys) return;
         keys = config.keys;
         keysSoon(0);
@@ -102,6 +109,14 @@ struct Engine::State {
             if (front.tool && actionOf(keys, key).sent && wishes[key].now != neutralKey(key))
                 lentTo = {front.tool, seconds()};
             wishes[key].shown = watching && !wishes[key].keys.empty();
+        }
+        for (const Control control : {Control::Press, Control::TurnLeft, Control::TurnRight}) {
+            const int key = static_cast<int>(control);
+            KeyWish &wish = wishes[key];
+            if (!picking || wish.keys.empty()) continue;
+            if (std::ranges::find(wish.keys, neutralKey(key)) == wish.keys.end()) wish.keys.push_back(neutralKey(key));
+            wish.now = neutralKey(key);
+            wish.realOnly = false;
         }
         // What Tapalight is sending meanwhile would end with the key it is held by.
         if (holding >= 0 && !wishes[holding].realOnly && !wishes[holding].keys.empty())
@@ -149,10 +164,30 @@ struct Engine::State {
         controller.tick(now);
         keeper.letGoOwed();
         tendKeys();
+        if (!asleep) lookForWaits(now);
         if (windowOpen && !asleep && now >= quietUntil && now >= nextCheck) {
             nextCheck = now + kKeypadCheck;
             keypad = check();
         }
+    }
+
+    // Nothing says where a chat runs that its app has not given an id: it may be in the app, a terminal or an editor.
+    void lookForWaits(double now) {
+        const std::vector<SessionInfo> sessions = board.sessions(now);
+        std::optional<Front> front;
+        std::vector<SessionInfo> waited = alerts.look(sessions, now, alertWhen, [&](const SessionInfo &session) {
+            if (!front) front = desk->front();
+            return (front->tool && front->tool->hook->id == session.tool) ||
+                   (session.host.empty() && (front->terminal || front->editor));
+        }, controller.paused());
+        const std::lock_guard lock(mutex);
+        // Those nobody has taken yet are told of only while they wait, and none of them twice.
+        std::erase_if(toTell, [&](const SessionInfo &told) {
+            const auto same = [&](const SessionInfo &s) { return s.tool == told.tool && s.session == told.session; };
+            const auto now = std::ranges::find_if(sessions, same);
+            return now == sessions.end() || now->status != Status::Attention || std::ranges::any_of(waited, same);
+        });
+        toTell.insert(toTell.end(), std::make_move_iterator(waited.begin()), std::make_move_iterator(waited.end()));
     }
 
     void publish() {
@@ -312,6 +347,11 @@ void Engine::clearFinished() {
     state_->post([state = state_.get()] { state->board.clearFinished(seconds()); });
 }
 
+std::vector<SessionInfo> Engine::takeAlerts() {
+    const std::lock_guard lock(state_->mutex);
+    return std::exchange(state_->toTell, {});
+}
+
 void Engine::deviceChanged() {
     state_->post([state = state_.get()] {
         state->deviceChanged = seconds();
@@ -333,6 +373,10 @@ void Engine::letGoOfLent() {
 
 void Engine::setWatching(bool watching) {
     state_->post([state = state_.get(), watching] { state->watching = watching; });
+}
+
+void Engine::setPicking(bool picking) {
+    state_->post([state = state_.get(), picking] { state->picking = picking; });
 }
 
 void Engine::setConfig(const Config &config) {

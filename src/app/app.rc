@@ -103,6 +103,9 @@ BEGIN
     PUSHBUTTON "Defaults", IDC_DEFAULTS, 199, 109, 54, 14
     LTEXT "A sweep goes from the left key to the dial. There and back sends the keypad two or three commands a second while it shows, and nothing is saved to the keypad.", \
         IDC_SWEEPNOTE, 7, 130, 246, 26
+    LTEXT "Tell me when a session needs me", IDC_ALERTLABEL, 11, 164, 116, 9
+    COMBOBOX IDC_ALERT, 129, 162, 124, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "With a sound", IDC_ALERTSOUND, 129, 179, 70, 10
     // Everything that is wrong, scrollable; hidden while nothing is, and lower if the screen is. It and what is
     // under it move when its height changes.
     EDITTEXT IDC_PROBLEM, 7, 227, 246, 34, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_VISIBLE

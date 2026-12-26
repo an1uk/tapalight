@@ -79,6 +79,64 @@ inline bool listed(std::span<const std::string_view> names, std::string_view nam
     return std::ranges::find(names, name) != names.end();
 }
 
+// Whether the app can read it: a message with one bad byte in it is dropped whole.
+inline bool validUtf8(std::string_view text) {
+    for (size_t i = 0; i < text.size();) {
+        const auto at = [&](size_t k) { return static_cast<unsigned char>(text[k]); };
+        const unsigned char first = at(i++);
+        if (first < 0x80) continue;
+        if (first < 0xC2 || first > 0xF4) return false;
+        const size_t more = first < 0xE0 ? 1 : first < 0xF0 ? 2 : 3;
+        if (text.size() - i < more) return false;
+        // Too long a form, half of a surrogate pair, or beyond the last character.
+        if ((first == 0xE0 && at(i) < 0xA0) || (first == 0xED && at(i) > 0x9F) || (first == 0xF0 && at(i) < 0x90) ||
+            (first == 0xF4 && at(i) > 0x8F))
+            return false;
+        for (size_t k = 0; k < more; ++k)
+            if ((at(i++) & 0xC0) != 0x80) return false;
+    }
+    return true;
+}
+
+// The last part of a path, which is given as it stands in the JSON. Nothing for a drive alone, nor for a name that
+// cannot be passed on as it is: with an escape or a control character in it, not UTF-8, or too long for a folder's.
+inline std::string_view folderOf(std::string_view raw) {
+    std::string_view last;
+    bool odd = false, lastOdd = false;
+    size_t start = 0;
+    const auto endAt = [&](size_t end) {
+        if (end > start) {
+            last = raw.substr(start, end - start);
+            lastOdd = odd;
+        }
+        odd = false;
+    };
+    for (size_t i = 0; i < raw.size();) {
+        const auto c = static_cast<unsigned char>(raw[i]);
+        const size_t length = c == '\\' ? 2 : 1;
+        const char meant = c != '\\' ? raw[i] : i + 1 < raw.size() ? raw[i + 1] : '\0';
+        if (meant == '/' || (c == '\\' && meant == '\\')) {
+            endAt(i);
+            start = i + length;
+        } else if (c == '\\' || c < 0x20 || c == 0x7F) {
+            odd = true;
+        }
+        i += length;
+    }
+    endAt(raw.size());
+    if (lastOdd || last.size() > 255 || last.ends_with(':') || !validUtf8(last)) return {};
+    return last;
+}
+
+// Whether that is an id of the kind the tool's app gives its chats.
+inline bool isHost(std::string_view id, const HookTool &tool) {
+    if (tool.hostPrefix.empty() || !id.starts_with(tool.hostPrefix)) return false;
+    id.remove_prefix(tool.hostPrefix.size());
+    return !id.empty() && id.size() <= 64 && std::ranges::all_of(id, [](char c) {
+        return isalnum(static_cast<unsigned char>(c)) || c == '-';
+    });
+}
+
 // The tool the hook's argument names; Claude Code if it names none.
 inline const HookTool &toolFor(std::wstring_view argument) {
     for (const HookTool &tool : kHookTools)
@@ -87,7 +145,8 @@ inline const HookTool &toolFor(std::wstring_view argument) {
 }
 
 // The message to send for this input, or "" if the input is not one JSON object or bears another program's mark.
-inline std::string message(std::string_view input, const HookTool &tool) {
+// host is what the tool's hostVariable holds.
+inline std::string message(std::string_view input, const HookTool &tool, std::string_view host = {}) {
     Reader r{input};
     if (input.substr(0, 3) == "\xEF\xBB\xBF") r.i = 3;
     std::map<std::string_view, std::string_view> fields;
@@ -106,6 +165,8 @@ inline std::string message(std::string_view input, const HookTool &tool) {
                 fields[key] = id && value.size() > 8 && !(tool.wholeSession && key == "session_id")
                                   ? value.substr(value.size() - 8)
                                   : value;
+        } else if (key == "cwd" && r.peek() == '"') {
+            if (r.string(value)) fields["folder"] = folderOf(value);
         } else if (key == "background_tasks" && r.peek() == '[') {
             has_tasks = true;
             r.eat('[');
@@ -128,11 +189,13 @@ inline std::string message(std::string_view input, const HookTool &tool) {
     r.space();
     if (!r.ok || r.i != input.size() || foreign) return {};
 
-    // Every value passed safe(), so none needs escaping.
+    if (isHost(host, tool)) fields["host"] = host;
+
+    // Every value passed safe(), folderOf() or isHost(), so none needs escaping.
     std::string out = "{\"app\":\"";
     out.append(tool.id) += '"';
     for (const auto &[key, value] : fields)
-        out.append(",\"").append(key).append("\":\"").append(value).append("\"");
+        if (!value.empty()) out.append(",\"").append(key).append("\":\"").append(value).append("\"");
     if (has_tasks) {
         out += ",\"background_tasks\":[";
         for (size_t k = 0; k < tasks.size(); ++k)

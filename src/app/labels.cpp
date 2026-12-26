@@ -149,6 +149,59 @@ std::wstring cap_name(std::wstring_view control, const Action &action, const Bin
     return name;
 }
 
+namespace {
+
+// Any program on this PC can say that it is a tool. Nothing for a name that no tool would have.
+std::wstring known_name(const std::string &id) {
+    if (const Tool *tool = findTool(id)) return tool->name;
+    const bool plain = id.size() <= 40 && std::ranges::all_of(id, [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+    return plain ? shown_text(id) : L"";
+}
+
+// Without what is not to be seen and what turns the letters after it around.
+std::wstring plain_line(std::string_view text) {
+    std::wstring line = shown_text(text);
+    std::erase_if(line, [](wchar_t c) {
+        return c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x61C || (c >= 0x200B && c <= 0x200F) ||
+               (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF;
+    });
+    return line;
+}
+
+}  // namespace
+
+PickerRow picker_row(const SessionInfo &session, double now) {
+    std::wstring tool = known_name(session.tool), folder = plain_line(session.folder);
+    std::wstring state = status_text(session.status, false);
+    if (session.status == Status::Attention) {
+        const auto minutes = static_cast<long long>(std::max(0.0, now - session.since) / 60);
+        state += minutes < 1    ? L", under 1 min"
+                 : minutes < 60 ? L", " + std::to_wstring(minutes) + L" min"
+                                : L", " + std::to_wstring(minutes / 60) + L" h";
+    }
+    return {tool.empty() ? L"unknown tool" : std::move(tool), folder.empty() ? L"folder not known" : std::move(folder),
+            std::move(state)};
+}
+
+std::wstring alert_text(const std::vector<SessionInfo> &waiting) {
+    if (waiting.size() != 1) return std::to_wstring(waiting.size()) + L" AI sessions need you.";
+    const Tool *tool = findTool(waiting[0].tool);
+    return (tool ? std::wstring(tool->name) : L"An AI session") + L" needs you.";
+}
+
+std::wstring picker_title(const std::vector<PickerRow> &rows, size_t chosen, bool simulated) {
+    if (!simulated) return L"AI sessions";
+    std::wstring text;
+    for (size_t i = 0; i < rows.size(); i++)
+        text += (i ? L"\n" : L"") + std::wstring(i == chosen ? L"> " : L"  ") + rows[i].tool + L", " + rows[i].folder +
+                L", " + rows[i].state;
+    return text;
+}
+
+size_t picker_first(size_t chosen, size_t shown) { return chosen < shown ? 0 : chosen + 1 - shown; }
+
 std::wstring pressed_text(int key) {
     constexpr const wchar_t *kNames[] = {L"right key",     L"middle key",        L"left key",
                                          L"dial, pressed", L"dial, turned left", L"dial, turned right"};

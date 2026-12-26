@@ -48,7 +48,8 @@ Going openSession(World &world, const SessionInfo &session) {
     const Tool *tool = findTool(session.tool);
     if (const AiApp *app = tool ? tool->app : nullptr) {
         std::string link;
-        if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
+        if (app->hostLink && safeSessionId(session.host)) link = app->hostLink + session.host;
+        else if (app->sessionLink && safeSessionId(session.session)) link = app->sessionLink + session.session;
         else if (app->waitingLink && session.status == Status::Attention) link = app->waitingLink;
         if (!link.empty() && world.openLink(link)) return {{tool}, Went::Linked};
     }
@@ -140,6 +141,10 @@ void attention(const Call &call) {
                                  : "No AI chat is waiting for you, and the app or terminal to go to is already in front.";
 }
 
+void choose(const Call &call) {
+    if (!call.memory.picker.open(call.world.sessions(), call.now)) call.memory.notice = kNoChat;
+}
+
 // Where Enter and Esc may go. In an editor they may land in the text too: that is all there is to go by.
 bool answers(const Front &front) { return front || front.editor; }
 
@@ -218,10 +223,7 @@ void stepSessions(const Call &call) {
         next = std::prev(next == all.begin() ? all.end() : next);
     }
     last = key(*next);
-    const Went went = openSession(call.world, *next).went;
-    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
-    if (went == Went::AlreadyThere)
-        call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat itself.";
+    goTo(call, *next);
 }
 
 void startDictating(const Call &call) {
@@ -243,6 +245,8 @@ constexpr Action kActions[] = {
      .press = attention, .caption = L"Go to session", .common = 4},
     {.id = "ai-mode", .name = L"Switch mode", .group = kGroup, .kind = Kind::Key, .press = mode, .caption = L"Mode",
      .common = 5},
+    {.id = "ai-choose", .name = L"Choose an AI session", .group = kGroup, .kind = Kind::Key, .press = choose,
+     .caption = L"Choose chat"},
     {.id = "ai-open", .name = L"Open an AI app", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
      .offers = hasApp, .press = openApp},
     {.id = "ai-new", .name = L"New AI session", .group = kGroup, .kind = Kind::Key, .detail = Detail::Tool,
@@ -258,6 +262,14 @@ constexpr Action kActions[] = {
 }  // namespace
 
 namespace ai { extern constinit const std::span<const Action> actions{kActions}; }
+
+void goTo(const Call &call, const SessionInfo &session) {
+    const Went went = openSession(call.world, session).went;
+    if (went == Went::Nowhere) call.memory.notice = kNoWindow;
+    if (went == Went::AlreadyThere)
+        call.memory.notice = "The app or terminal of that chat is already in front. Tapalight cannot show the chat "
+                             "itself.";
+}
 
 bool safeSessionId(std::string_view id) {
     return !id.empty() && id.size() <= 128 && std::ranges::all_of(id, [](char c) {

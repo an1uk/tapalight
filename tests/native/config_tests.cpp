@@ -321,3 +321,23 @@ TEST(a_config_file_that_cannot_be_read_is_left_alone) {
     CloseHandle(held);
     CHECK(get(dir.path / L"config.json") == "{\"ClearMinutes\":9}");
 }
+
+TEST(the_alert_is_off_until_it_is_chosen_and_is_kept) {
+    CHECK(Config{}.alert == AlertWhen::Off && !Config{}.alertSound);
+    CHECK(load("{\"Alert\":\"away\"}").alert == AlertWhen::Away);
+    CHECK(load("{\"Alert\":\"always\",\"AlertSound\":true}").alert == AlertWhen::Always);
+    CHECK(load("{\"Alert\":\"always\",\"AlertSound\":true}").alertSound);
+    for (const char *bad : {"{\"Alert\":\"loudly\"}", "{\"Alert\":1,\"AlertSound\":\"yes\"}"}) {
+        CHECK(load(bad).alert == AlertWhen::Off);
+        CHECK(!load(bad).alertSound);
+    }
+    for (const AlertWhen when : {AlertWhen::Off, AlertWhen::Away, AlertWhen::Always}) {
+        TempDir dir;
+        Config config;
+        config.alert = when;
+        config.alertSound = when != AlertWhen::Off;
+        saveConfig(dir.path, config);
+        CHECK(loadConfig(dir.path).alert == when);
+        CHECK(loadConfig(dir.path).alertSound == config.alertSound);
+    }
+}

@@ -25,6 +25,9 @@
 #define IDC_TABS 111
 #define IDC_TOOLLIST 112
 #define IDC_ABOUT 113
+#define IDC_ALERTLABEL 114
+#define IDC_ALERT 115
+#define IDC_ALERTSOUND 116
 
 // One for each of the four looks, in the order of the rows.
 #define IDC_NAME 120

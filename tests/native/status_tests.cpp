@@ -19,6 +19,7 @@ struct Fields {
     const char *app = "claude", *session = "s1", *turn = "t1";
     const char *tool = nullptr, *call = nullptr, *agent = nullptr, *source = nullptr, *notice = nullptr;
     std::initializer_list<const char *> tasks = {};
+    const char *folder = nullptr, *host = nullptr;
 };
 
 Json text(const char *value) {
@@ -37,7 +38,8 @@ Event E(const char *name, Fields f = {}) {
                        {"session_id", text(f.session)}, {"prompt_id", text(f.turn)},
                        {"tool_name", text(f.tool)},   {"tool_use_id", text(f.call)},
                        {"agent_id", text(f.agent)},   {"source", text(f.source)},
-                       {"notification_type", text(f.notice)}};
+                       {"notification_type", text(f.notice)}, {"folder", text(f.folder)},
+                       {"host", text(f.host)}};
     Json tasks;
     tasks.kind = Json::Kind::Array;
     for (const char *task : f.tasks) tasks.items.push_back(text(task));
@@ -409,4 +411,121 @@ TEST(clearing_the_finished_leaves_what_runs_or_asks) {
     // One that was running when the others were cleared still shows its end.
     b.Feed({E("Stop", {.session = "runs"})});
     CHECK(b.m.sessionStatus("claude", "runs", b.t) == Status::Done);
+}
+
+namespace {
+
+// The one session there is.
+SessionInfo only(const StatusBoard &board, double now) {
+    const auto all = board.sessions(now);
+    REQUIRE(all.size() == 1);
+    return all[0];
+}
+
+}  // namespace
+
+TEST(a_session_has_the_folder_of_its_last_prompt) {
+    StatusBoard m;
+    m.handle(E("PreToolUse", {.call = "c0", .folder = "found"}), 1);  // it was running before Tapalight was
+    CHECK(only(m, 1).folder == "found");
+    m.handle(E("SessionStart", {.source = "startup", .folder = "a"}), 2);
+    CHECK(only(m, 2).folder == "a");
+    m.handle(E("UserPromptSubmit", {.folder = "b"}), 3);
+    CHECK(only(m, 3).folder == "b");
+    m.handle(E("PreToolUse", {.call = "c1", .folder = "c"}), 4);
+    CHECK(only(m, 4).folder == "b");
+}
+
+TEST(a_sub_agent_does_not_move_its_chat) {
+    StatusBoard m;
+    m.handle(E("PreToolUse", {.call = "c1", .agent = "a1", .folder = "theirs"}), 1);
+    CHECK(only(m, 1).folder.empty());
+    m.handle(E("UserPromptSubmit", {.agent = "a1", .folder = "theirs"}), 2);
+    CHECK(only(m, 2).folder.empty());
+}
+
+TEST(a_message_without_a_folder_or_host_keeps_what_is_known) {
+    StatusBoard m;
+    m.handle(E("UserPromptSubmit", {.folder = "shop", .host = "local_1"}), 1);
+    m.handle(E("UserPromptSubmit", {.turn = "t2"}), 2);
+    CHECK(only(m, 2).folder == "shop");
+    CHECK(only(m, 2).host == "local_1");
+    m.handle(E("PreToolUse", {.turn = "t2", .call = "c1", .host = "local_2"}), 3);
+    CHECK(only(m, 3).host == "local_2");
+}
+
+TEST(a_folder_or_host_that_no_hook_of_ours_sends_is_not_kept) {
+    const std::string longest(255, 'a'), longer(256, 'a');
+    StatusBoard m;
+    for (const char *odd : {longer.c_str(), "new\nline", "a/b", "a\\b", "a\x7F"}) {
+        m.handle(E("UserPromptSubmit", {.folder = odd}), 1);
+        CHECK(only(m, 1).folder.empty());
+    }
+    m.handle(E("UserPromptSubmit", {.folder = longest.c_str(), .host = longer.c_str()}), 2);
+    CHECK(only(m, 2).folder == longest);
+    CHECK(only(m, 2).host.empty());
+}
+
+TEST(a_wait_is_counted_from_when_it_was_first_shown) {
+    StatusBoard m;
+    m.handle(Prompt(), 5);
+    CHECK(only(m, 6).since == 5);
+    m.handle(Pre("c1"), 9);
+    m.handle(Ask(), 10);
+    CHECK(only(m, 11).since == 10);
+    CHECK(only(m, 11).asked == 10);
+    m.handle(Pre("c2"), 19);
+    m.handle(Ask(), 20);
+    CHECK(only(m, 21).since == 10);
+    CHECK(only(m, 21).asked == 20);
+    m.handle(Post("c1"), 30);  // the first is answered, the second is not
+    CHECK(only(m, 31).status == Status::Attention);
+    CHECK(only(m, 31).since == 10);
+    CHECK(only(m, 31).asked == 20);
+    m.handle(Post("c2"), 40);
+    CHECK(only(m, 41).status == Status::Running);
+    CHECK(only(m, 41).since == 40);
+    m.handle(Ask(), 50);  // another wait
+    CHECK(only(m, 51).since == 50);
+    m.handle(E("Stop"), 60);
+    CHECK(only(m, 61).since == 60);
+}
+
+TEST(a_request_that_is_held_back_begins_to_wait_when_it_is_shown) {
+    StatusBoard m;
+    m.handle(Prompt(), 5);
+    m.handle(Pre("c1"), 9);
+    Event ask = Ask();
+    ask.quietFor = 300;
+    m.handle(ask, 10);
+    CHECK(only(m, 200).status == Status::Running);
+    CHECK(only(m, 200).since == 5);
+    CHECK(only(m, 311).status == Status::Attention);
+    CHECK(only(m, 311).since == 310);
+    CHECK(only(m, 311).asked == 310);
+    m.handle(E("Notification", {.notice = "idle"}), 400);  // says nothing about it
+    CHECK(only(m, 401).since == 310);
+
+    // One that shows at once ends, and one that is held back is left: it waits anew once that shows.
+    m.handle(Post("c1"), 500);
+    m.handle(Pre("c2"), 501);
+    m.handle(Ask(), 502);
+    m.handle(Pre("c3", "Edit"), 503);
+    Event later = E("PermissionRequest", {.tool = "Edit"});
+    later.quietFor = 300;
+    m.handle(later, 504);
+    m.handle(Post("c2"), 600);
+    CHECK(only(m, 601).status == Status::Running);
+    CHECK(only(m, 601).since == 600);
+    CHECK(only(m, 805).status == Status::Attention);
+    CHECK(only(m, 805).since == 804);
+}
+
+TEST(a_wait_known_only_from_a_notification_has_a_beginning) {
+    StatusBoard m;
+    m.handle(Prompt(), 5);
+    m.handle(E("Notification", {.notice = "permission_prompt"}), 10);
+    CHECK(only(m, 11).status == Status::Attention);
+    CHECK(only(m, 11).since == 10);
+    CHECK(only(m, 11).asked == 10);
 }

@@ -24,7 +24,9 @@ namespace fs = std::filesystem;
 // What both have in common: the engine is this copy's own.
 struct EngineWorld : World {
     std::weak_ptr<Engine> engine;
-    explicit EngineWorld(std::weak_ptr<Engine> e) : engine(std::move(e)) {}
+    Pick pick;
+    bool picking = false;
+    EngineWorld(std::weak_ptr<Engine> e, Pick p) : engine(std::move(e)), pick(std::move(p)) {}
 
     std::vector<SessionInfo> sessions() override {
         const auto there = engine.lock();
@@ -45,6 +47,11 @@ struct EngineWorld : World {
     std::pair<const Tool *, double> lentTo() override {
         const auto there = engine.lock();
         return there ? there->snapshot().lentTo : std::pair<const Tool *, double>{};
+    }
+    void showPicker(const std::optional<PickerView> &view) override {
+        if (const auto there = engine.lock(); there && picking != view.has_value()) there->setPicking(view.has_value());
+        picking = view.has_value();
+        pick(view);
     }
 };
 
@@ -219,8 +226,8 @@ bool frontHearsUs() {
 
 struct RealWorld : EngineWorld {
     std::function<void(const std::string &)> show;
-    RealWorld(std::weak_ptr<Engine> e, std::function<void(const std::string &)> s)
-        : EngineWorld(std::move(e)), show(std::move(s)) {}
+    RealWorld(std::weak_ptr<Engine> e, std::function<void(const std::string &)> s, Pick p)
+        : EngineWorld(std::move(e), std::move(p)), show(std::move(s)) {}
 
     void down(const tl::Chord &chord) override {
         std::vector<INPUT> inputs;
@@ -443,7 +450,9 @@ struct FolderWatch {
 
 struct SimulatedWorld : EngineWorld {
     fs::path folder;
-    SimulatedWorld(std::weak_ptr<Engine> e, fs::path f) : EngineWorld(std::move(e)), folder(std::move(f)) {}
+    std::string list;  // as last told
+    SimulatedWorld(std::weak_ptr<Engine> e, fs::path f, Pick p)
+        : EngineWorld(std::move(e), std::move(p)), folder(std::move(f)) {}
 
     void down(const tl::Chord &chord) override { say("down " + name(chord)); }
     bool up(const tl::Chord &chord) override { return say("up " + name(chord)); }
@@ -468,6 +477,14 @@ struct SimulatedWorld : EngineWorld {
     void clearFinished() override {
         say("clear");
         EngineWorld::clearFinished();
+    }
+    // How many rows there are, and which is chosen, counted from 1.
+    void showPicker(const std::optional<PickerView> &view) override {
+        const std::string now = view && !view->rows.empty() ? "list " + std::to_string(view->rows.size()) + " " +
+                                                                  std::to_string(view->chosen + 1)
+                                                            : "list closed";
+        if (std::exchange(list, now) != now) say(now);
+        EngineWorld::showPicker(view);
     }
 
 private:
@@ -506,12 +523,13 @@ std::shared_ptr<void> watchSimulatedFront(const fs::path &folder, std::function<
     return std::make_shared<FolderWatch>(folder, std::move(changed));
 }
 
-std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine, std::function<void(const std::string &)> tell) {
-    return std::make_shared<RealWorld>(std::move(engine), std::move(tell));
+std::shared_ptr<World> realWorld(std::weak_ptr<Engine> engine, std::function<void(const std::string &)> tell,
+                                 Pick pick) {
+    return std::make_shared<RealWorld>(std::move(engine), std::move(tell), std::move(pick));
 }
 
-std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, fs::path folder) {
-    return std::make_shared<SimulatedWorld>(std::move(engine), std::move(folder));
+std::shared_ptr<World> simulatedWorld(std::weak_ptr<Engine> engine, fs::path folder, Pick pick) {
+    return std::make_shared<SimulatedWorld>(std::move(engine), std::move(folder), std::move(pick));
 }
 
 std::unique_ptr<Grabber> hotkeys(HWND window) { return std::make_unique<Hotkeys>(window); }

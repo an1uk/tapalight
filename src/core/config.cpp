@@ -39,6 +39,8 @@ constexpr std::pair<const char *, Binding Keys::*> kBindings[] = {{"Left", &Keys
 constexpr std::pair<const char *, std::string Binding::*> kBinding[] = {
     {"Action", &Binding::action}, {"Value", &Binding::value}, {"Value2", &Binding::value2}};
 constexpr std::pair<const char *, std::string Dictation::*> kWhere[] = {{"Where", &Dictation::where}};
+constexpr std::pair<const char *, AlertWhen> kAlerts[] = {
+    {"off", AlertWhen::Off}, {"away", AlertWhen::Away}, {"always", AlertWhen::Always}};
 constexpr std::pair<const char *, bool> kShortcuts[] = {{"Apps", false}, {"Terminals", true}};
 
 void readMinutes(const Json &value, int &minutes) {
@@ -219,6 +221,11 @@ Config loadConfig(const std::filesystem::path &folder, std::string *problem) {
             }
         if (Json *dictation = keys->find("Dictation")) readDictation(*dictation, config.keys.dictation);
     }
+    if (const Json *alert = root->find("Alert"); alert && alert->kind == Json::Kind::String)
+        for (const auto &[name, when] : kAlerts)
+            if (alert->text == name) config.alert = when;
+    if (const Json *sound = root->find("AlertSound"); sound && sound->kind == Json::Kind::Bool)
+        config.alertSound = sound->boolean;
     return config;
 }
 
@@ -247,7 +254,15 @@ void saveConfig(const std::filesystem::path &folder, const Config &config) {
     keys.members.emplace_back("Dictation", writeDictation(config.keys.dictation));
     Json minutes = ofKind(Json::Kind::Number), root = ofKind(Json::Kind::Object);
     minutes.text = std::to_string(config.clearMinutes);
-    root.members = {{"ClearMinutes", minutes}, {"Looks", std::move(looks)}, {"Keys", std::move(keys)}};
+    Json alert, sound = ofKind(Json::Kind::Bool);
+    for (const auto &[name, when] : kAlerts)
+        if (when == config.alert) alert = jsonString(name);
+    sound.boolean = config.alertSound;
+    root.members = {{"ClearMinutes", minutes},
+                    {"Looks", std::move(looks)},
+                    {"Keys", std::move(keys)},
+                    {"Alert", std::move(alert)},
+                    {"AlertSound", sound}};
     writeFile(folder / kConfig, writeJson(root, "\n"));
 }
 

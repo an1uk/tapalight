@@ -217,7 +217,7 @@ TEST(Bindings_let_go_of_what_is_held) {
     const std::function<void(Rig &)> ways[] = {
         [](Rig &d) { d.bindings.releaseAll(); },
         [](Rig &d) { d.bindings.set(chosen(), 0); },           // the keypad has gone, or its keys are back
-        [](Rig &d) { d.bindings.set(chosen(), kAll & ~1u); },
+        [](Rig &d) { d.bindings.set(chosen(), kAll & ~(1u << kMiddle)); },
         [](Rig &d) {
             Keys keys = chosen();
             keys.middle.action = "paste";
@@ -245,6 +245,9 @@ TEST(Bindings_let_go_of_what_is_held) {
     same.dictate();
     same.world.take();
     same.bindings.set(chosen(), kAll);  // nothing has changed
+    CHECK(same.world.take().empty());
+    CHECK(same.bindings.busy());
+    same.bindings.set(chosen(), 1u << kMiddle);  // nor has the control that is held
     CHECK(same.world.take().empty());
     CHECK(same.bindings.busy());
 }
@@ -760,4 +763,388 @@ TEST(Hands_know_how_long_a_press_lay_waiting) {
     Sleep(600);
     Bench::press(kMiddle);  // one that another thread sent never lay waiting, however old the last one is
     CHECK(world->take() == tapped("Enter"));
+}
+
+namespace {
+
+// The left key opens the list, and three chats wait: c began last. The dial scrolls.
+struct Choosing {
+    ClaudeHearsPrograms with;
+    Pumping world;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    Keys keys = chosen();
+
+    explicit Choosing(const char *press = "ai-attention") {
+        world.inFront = at::claude;
+        world.all = {chat("a", 10), chat("b", 20), chat("c", 30)};
+        keys.left.action = "ai-choose";
+        keys.press.action = press;
+        bindings.set(keys, kAll);
+    }
+    static SessionInfo chat(const char *id, double since) {
+        return {.tool = "codex", .session = id, .status = Status::Attention, .seen = since, .since = since,
+                .asked = since};
+    }
+    void open(double now = 100) {
+        bindings.pressed(kLeft, now);
+        CHECK(world.take() == Log{"list c b a > c"});
+        CHECK(bindings.choosing());
+    }
+};
+
+}  // namespace
+
+TEST(The_dial_moves_the_choice_and_does_not_scroll) {
+    Choosing d;
+    d.open();
+    d.bindings.pressed(kTurnRight, 101);
+    d.bindings.pressed(kTurnRight, 101);
+    d.bindings.pressed(kTurnLeft, 101);
+    CHECK(d.world.take() == Log{"list c b a > b", "list c b a > a", "list c b a > b"});
+    d.bindings.releaseAll();
+    CHECK(d.world.take() == Log{"list closed"});
+    d.bindings.pressed(kTurnRight, 102);
+    CHECK(d.world.take() == Log{"wheel -3"});
+}
+
+TEST(The_same_key_or_the_dials_press_goes_to_the_chosen_chat) {
+    for (const char *press : {"ai-attention", "media-mute", "ai-dictate", "none"})
+        for (const int key : {kLeft, kPress}) {
+            Choosing d(press);
+            d.open();
+            d.bindings.pressed(kTurnRight, 101);
+            d.world.take();
+            d.bindings.pressed(key, 102);
+            CHECK(d.world.take() == Log{"list closed", "link codex://threads/b"});
+            CHECK(!d.bindings.choosing());
+            CHECK(!d.bindings.busy());
+        }
+}
+
+TEST(Two_quick_presses_go_to_the_newest_wait) {
+    Choosing d;
+    d.open();
+    d.bindings.pressed(kLeft, 100.2);
+    CHECK(d.world.take() == Log{"list closed", "link codex://threads/c"});
+}
+
+TEST(Stop_closes_the_list_and_acts) {
+    Choosing d("ai-stop");
+    for (const int key : {kRight, kPress}) {
+        d.open();
+        d.bindings.pressed(key, 101);
+        CHECK(d.world.take() == Log{"list closed", "down Esc", "up Esc"});
+        CHECK(!d.bindings.choosing());
+    }
+}
+
+TEST(Any_other_key_closes_the_list_and_acts) {
+    Choosing d;
+    d.keys.right.action = "ai-accept";
+    d.bindings.set(d.keys, kAll);
+    d.open();
+    d.bindings.pressed(kRight, 101);
+    CHECK(d.world.take() == Log{"list closed", "down Enter", "up Enter"});
+}
+
+TEST(Stop_acts_while_the_chosen_chat_is_being_opened) {
+    Choosing d;
+    d.open();
+    d.world.inside = [&] { d.bindings.pressedMeanwhile(kRight, 101); };
+    d.bindings.pressed(kLeft, 101);
+    CHECK(d.world.take() == Log{"list closed", "down Esc", "up Esc", "link codex://threads/c"});
+}
+
+TEST(Lending_the_dial_its_key_does_not_close_the_list) {
+    Choosing d;
+    d.bindings.set(d.keys, 0b111);
+    d.open();
+    d.bindings.set(d.keys, kAll);
+    d.bindings.pressed(kTurnRight, 101);
+    CHECK(d.world.take() == Log{"list c b a > b"});
+}
+
+TEST(Dictation_begun_from_the_open_list_goes_on_when_the_dial_gets_its_key_back) {
+    Choosing d;
+    d.open();
+    d.hotkeys.down.insert(kMiddle);
+    d.bindings.pressed(kMiddle, 101);
+    CHECK(d.world.take() == Log{"list closed", "down RightCtrl"});
+    d.bindings.set(d.keys, 0b111);
+    d.bindings.tick(101.1);
+    CHECK(d.world.take().empty());
+    CHECK(d.bindings.busy());
+    d.hotkeys.down.clear();
+    d.bindings.tick(102);
+    CHECK(d.world.take() == Log{"up RightCtrl"});
+}
+
+TEST(The_list_goes_by_itself_and_when_the_keys_change) {
+    const std::function<void(Choosing &)> ways[] = {
+        [](Choosing &d) { d.bindings.tick(104); },
+        [](Choosing &d) { d.bindings.releaseAll(); },
+        [](Choosing &d) { d.bindings.setObserver([](int) {}); },
+        [](Choosing &d) { d.bindings.set(chosen(), kAll); },
+        [](Choosing &d) {  // the chosen one ends
+            d.world.all.pop_back();
+            d.bindings.tick(101);
+        },
+    };
+    for (const auto &way : ways) {
+        Choosing d;
+        d.open();
+        way(d);
+        CHECK(d.world.take() == Log{"list closed"});
+        CHECK(!d.bindings.choosing());
+        d.bindings.tick(200);
+        CHECK(d.world.take().empty());
+    }
+}
+
+TEST(The_open_list_follows_the_chats) {
+    Choosing d;
+    d.open();
+    d.world.all.erase(d.world.all.begin());
+    d.world.all.push_back(Choosing::chat("d", 101));
+    d.bindings.tick(102);
+    CHECK(d.world.take() == Log{"list c b d > c"});
+}
+
+TEST(It_says_so_if_the_dial_cannot_move_the_choice) {
+    Choosing d;
+    d.keys.turn.action = "own";
+    d.bindings.set(d.keys, kAll);
+    d.bindings.pressed(kLeft, 100);
+    CHECK(d.world.take() == Log{"list c b a > c",
+                                "tell To move in this list, give the dial's turn an action in Tapalight's settings."});
+    d.bindings.pressed(kLeft, 101);
+    CHECK(d.world.take() == Log{"list closed", "link codex://threads/c"});
+}
+
+TEST(With_no_chat_the_key_that_chooses_says_why) {
+    Choosing d;
+    d.world.all.clear();
+    d.bindings.pressed(kLeft, 100);
+    CHECK(d.world.take() ==
+          Log{"tell Tapalight has heard of no AI chat that is running, waiting for you or just finished."});
+    CHECK(!d.bindings.choosing());
+}
+
+TEST(With_no_chat_a_quick_press_of_the_dial_does_nothing) {
+    Choosing d("ai-accept");
+    d.world.all.clear();
+    d.bindings.pressed(kLeft, 100);
+    d.world.take();
+    d.bindings.pressed(kPress, 100.4);  // it has just been said why
+    CHECK(d.world.take().empty());
+    d.bindings.pressed(kTurnRight, 100.5);
+    CHECK(d.world.take() == Log{"wheel -3"});
+    CHECK(!d.bindings.showing());
+    d.bindings.pressed(kPress, 101.1);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
+TEST(Hands_end_the_list_by_themselves) {
+    Bench b;
+    b.world->all = {Choosing::chat("a", 1)};
+    Keys keys = chosen();
+    keys.left.action = "ai-choose";
+    b.hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *b.grabbed == 5; }));
+    b.press(kLeft);
+    CHECK(b.world->take() == Log{"list a > a"});
+    Sleep(4600);
+    b.press(kPress);  // which does nothing, but waits for the thread
+    CHECK(b.world->take() == Log{"list closed"});
+}
+
+TEST(A_press_of_the_dial_just_after_the_list_went_by_itself_does_nothing) {
+    const std::function<void(Choosing &)> ways[] = {
+        [](Choosing &d) { d.bindings.tick(104); },
+        [](Choosing &d) {  // the chosen chat ends
+            d.world.all.pop_back();
+            d.bindings.tick(104);
+        },
+    };
+    for (const auto &way : ways) {
+        Choosing d("ai-accept");
+        d.open();
+        way(d);
+        CHECK(d.world.take() == Log{"list closed"});
+        CHECK(d.world.dialLent);  // or a press would still be Enter, if that is what the keypad sends for it
+        d.bindings.pressed(kPress, 104.3);
+        CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+        d.bindings.pressed(kPress, 104.9);  // nor does a second one
+        CHECK(d.world.take().empty());
+        CHECK(d.world.dialLent);
+        d.bindings.tick(105);  // the presses did not make it longer
+        CHECK(!d.world.dialLent);
+        d.bindings.pressed(kPress, 105.1);
+        CHECK(d.world.take() == tapped("Enter"));
+    }
+}
+
+TEST(A_press_of_the_dial_that_comes_twice_only_chooses) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.pressed(kPress, 101);
+    CHECK(d.world.take() == Log{"list closed", "link codex://threads/c"});
+    CHECK(d.world.dialLent);  // or the second would be Enter, if that is what the keypad sends for it
+    d.bindings.pressed(kPress, 101.3);
+    CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+    d.bindings.tick(101.4);  // the first since the chat was opened
+    d.bindings.tick(102.3);
+    CHECK(d.world.dialLent);
+    d.bindings.tick(102.4);
+    CHECK(!d.world.dialLent);
+    CHECK(!d.bindings.showing());
+    d.bindings.pressed(kPress, 102.5);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
+TEST(A_second_press_made_while_the_chat_was_being_opened_does_nothing) {
+    Choosing d("copy");
+    d.open();
+    d.bindings.pressed(kPress, 101);
+    d.world.take();
+    d.bindings.pressed(kPress, 104, 1.7);  // it took three seconds
+    CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+    d.bindings.tick(104.2);
+    d.bindings.pressed(kPress, 105.3, 0.2);  // one counts from when it was made
+    CHECK(d.world.take().empty());
+    d.bindings.pressed(kPress, 105.3);
+    CHECK(d.world.take() == tapped("Ctrl+C"));
+}
+
+TEST(Hands_do_nothing_for_a_second_press_however_long_the_chat_took_to_open) {
+    const auto world = std::make_shared<Pumping>();
+    Bench b;
+    b.hands.stop();
+    Hands hands(world, [&](HWND) {
+        auto made = std::make_unique<Bench::Pretended>();
+        made->down = b.down;
+        made->grabbed = b.grabbed;
+        return made;
+    });
+    world->inFront = at::claude;
+    world->all = {Choosing::chat("a", 1)};
+    Keys keys = chosen();
+    keys.left.action = "ai-choose";
+    keys.middle.action = "none";
+    keys.right = {"open", "C:\\x", ""};
+    keys.press.action = "ai-accept";
+    hands.set(keys, kAll);
+    REQUIRE(soon([&] { return *b.grabbed == kKeys; }));
+    const auto opened = std::make_shared<std::atomic<bool>>(false);
+    const auto openings = std::make_shared<std::atomic<int>>(0);
+    world->inside = [opened, openings] {  // and it looks at no message meanwhile
+        ++*openings;
+        while (!*opened) Sleep(10);
+    };
+    Bench::press(kLeft);
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kPress), 0);
+    Sleep(1200);
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kPress), 0);
+    PostMessageW(Bench::window(), WM_HOTKEY, static_cast<WPARAM>(kRight), 0);
+    *opened = true;
+    REQUIRE(soon([&] { return *openings == 2; }));
+    Bench::press(kMiddle);  // which does nothing, but waits for the thread
+    CHECK(world->take() == Log{"list a > a", "list closed", "link codex://threads/a",
+                               "tell The list had just closed, so that press did nothing.", "open C:\\x"});
+}
+
+TEST(After_a_choice_the_dial_turns_as_usual_and_Stop_acts) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.pressed(kPress, 101);
+    d.world.take();
+    d.bindings.pressed(kTurnRight, 101.2);
+    CHECK(d.world.take() == Log{"wheel -3"});
+    d.bindings.pressed(kPress, 101.4);
+    CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+    d.bindings.pressed(kRight, 101.5);
+    CHECK(d.world.take() == tapped("Esc"));
+    d.bindings.pressed(kPress, 101.6);  // another key does not end it, and why has just been said
+    CHECK(d.world.take().empty());
+    CHECK(d.world.dialLent);
+}
+
+TEST(The_dial_is_its_own_again_a_moment_after_the_list_went) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    d.bindings.tick(104.5);
+    CHECK(d.world.dialLent);
+    CHECK(d.bindings.showing());
+    d.bindings.tick(105);
+    CHECK(!d.world.dialLent);
+    CHECK(!d.bindings.showing());
+    d.bindings.pressed(kPress, 105.1);
+    CHECK(d.world.take() == tapped("Enter"));
+}
+
+TEST(Other_keys_act_at_once_after_the_list_went) {
+    Choosing d("ai-stop");
+    for (const int key : {kRight, kPress}) {
+        d.open();
+        d.bindings.tick(104);
+        d.world.take();
+        d.bindings.pressed(key, 104.1);
+        CHECK(d.world.take() == tapped("Esc"));
+        d.bindings.tick(105);
+        CHECK(!d.world.dialLent);
+    }
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    d.bindings.pressed(kLeft, 104.1);
+    CHECK(d.world.take() == Log{"list c b a > c"});
+}
+
+TEST(A_list_that_could_not_be_taken_away_is_tried_again_and_Stop_acts) {
+    struct Stuck : Pumping {
+        int fails = 0;
+        void showPicker(const std::optional<PickerView> &view) override {
+            if (!view && fails && fails--) throw std::bad_alloc();
+            Pumping::showPicker(view);
+        }
+    } world;
+    ClaudeHearsPrograms with;
+    Hotkeys hotkeys;
+    Bindings bindings{world, hotkeys};
+    world.inFront = at::claude;
+    world.all = {Choosing::chat("c", 1)};
+    Keys keys = chosen();
+    keys.left.action = "ai-choose";
+    bindings.set(keys, kAll);
+    bindings.pressed(kLeft, 100);
+    world.take();
+    world.fails = 1;
+    bindings.pressed(kRight, 101);
+    CHECK(world.take() == tapped("Esc"));
+    CHECK(bindings.showing());
+    bindings.tick(101.3);
+    CHECK(world.take() == Log{"list closed"});
+    CHECK(!bindings.showing());
+}
+
+TEST(A_turn_of_the_dial_just_after_the_list_went_is_still_meant_for_it) {
+    Choosing d("ai-accept");
+    d.open();
+    d.bindings.tick(104);
+    d.world.take();
+    for (const double now : {104.4, 105.2}) {  // the second is more than a second after the list went
+        d.bindings.pressed(kTurnRight, now);
+        for (const std::string &done : d.world.take())
+            CHECK(done == "tell The list had just closed, so that turn did nothing.");
+        CHECK(d.world.dialLent);
+    }
+    d.bindings.tick(105.5);
+    CHECK(d.world.dialLent);
+    d.bindings.pressed(kPress, 106.1);
+    CHECK(d.world.take() == Log{"tell The list had just closed, so that press did nothing."});
+    d.bindings.tick(106.2);
+    CHECK(!d.world.dialLent);
 }

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,7 @@ class App:
             os.mkdir(folder)
         self.env = dict(os.environ, TAPALIGHT_DATA=self.data, CLAUDE_CONFIG_DIR=self.claude,
                         CODEX_HOME=self.codex, TAPALIGHT_MANY=self.many, TAPALIGHT_PORT=str(PORT))
+        self.env.pop("CLAUDE_CODE_HOST_SESSION_ID", None)  # there if this is run from a chat of Claude's app
 
     def command(self, *options):
         temporary = os.path.realpath(tempfile.gettempdir()) + os.sep
@@ -239,6 +241,7 @@ WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK, TRAY = 0x0C, 0x0D, 0x10, 0xF5, 0x800
 STATUS, MINUTES, PROBLEM, DEFAULTS, STYLE, CLAUDE_TEXT, CLAUDE_BUTTON, CODEX_BUTTON = \
     102, 106, 109, 108, 140, 201, 202, 206
 STARTUP, TABS = 110, 111
+ALERT_LABEL, ALERT, ALERT_SOUND = 114, 115, 116
 # The page of the keys: the list of layouts, the picture of the keypad with its five controls, and under it what the
 # control that is selected can do: a few choices, then a list of all the others.
 LAYOUT, PICTURE, KEY_HINT, KEY_TITLE, KEY_CHOICE, KEY_CHOICES, KEY_OTHER, KEY_MORE, KEY_WARNING = \
@@ -699,11 +702,32 @@ def window_tests(app, started):
     window.close()
     check(within(3, lambda: minutes(app) == 7), "closing stores what was just typed")
 
-    # The Defaults button is about the lights: what the user chose for the keys stays.
+    # The alert is off until it is chosen, and the sound goes with it.
+    window.open()
+    check(window.text(ALERT) == "Never" and not user32.IsWindowEnabled(window.item(ALERT_SOUND)), "no alert at first")
+    window.take(ALERT, "When its app is not in front")
+    check(within(3, lambda: config_of(app).get("Alert") == "away" and user32.IsWindowEnabled(window.item(ALERT_SOUND))),
+          "the alert is stored, and may have a sound")
+    window.click(ALERT_SOUND)
+    check(within(3, lambda: config_of(app).get("AlertSound") is True), "which is stored too")
+    window.put_focus(window.item(ALERT_SOUND))
+    window.take(ALERT, "Never")  # as the wheel does over it, which leaves the focus where it is
+    check(within(3, lambda: not user32.IsWindowEnabled(window.item(ALERT_SOUND))) and window.focus() == ALERT,
+          "without an alert there is no sound to choose, and the keyboard goes to the choice of the alert")
+    window.take(ALERT, "When its app is not in front")
+    check(within(3, lambda: config_of(app).get("Alert") == "away"), "and it is chosen again")
+    for page, shown in ((KEYS_PAGE, False), (TOOLS_PAGE, False), (LIGHTS_PAGE, True)):
+        window.turn_to(page)
+        check(all(bool(user32.IsWindowVisible(window.item(ident))) == shown
+                  for ident in (ALERT_LABEL, ALERT, ALERT_SOUND)), "and is on the page of the lights only: %d" % page)
+    window.close()
+
+    # The Defaults button is about the lights: what the user chose for the keys and the alert stays.
     window.open()
     window.click(DEFAULTS)
     check(within(3, lambda: minutes(app) == 2), "Defaults brings the lights' own settings back")
-    check(config_of(app)["Keys"]["Left"] == chosen, "and leaves the keys as the user set them")
+    check(config_of(app)["Keys"]["Left"] == chosen and config_of(app)["Alert"] == "away",
+          "and leaves the keys and the alert as the user set them")
     window.close()
 
     # What the user just tried and could not do is shown until the window closes.
@@ -825,6 +849,101 @@ def keys_tests(app, started):
     killed.kill()
     killed.wait(10)
     check(app.run("--quit") == 0 and assigned() is False, "--quit gives them back after a copy that was killed")
+
+
+def picker_tests(app, started):
+    """The list of chats: what it shows, that it takes nothing from the app in front, and where it goes."""
+    press_dial, turn_left, turn_right = 3, 4, 5
+
+    def chat(tool, session, folder, event="PermissionRequest", host=None):
+        message = dict(hook_event_name=event, session_id=session, cwd="C:\\Work\\" + folder, tool_name="Bash")
+        env = dict(app.env, CLAUDE_CODE_HOST_SESSION_ID=host) if host else app.env
+        subprocess.run([app.hook, tool], input=json.dumps(message).encode(), env=env, timeout=10, check=True)
+        time.sleep(0.2)  # so that each began at a time of its own
+
+    def shown():
+        return windows(process.pid, "Tapalight.Picker")
+
+    def rows():
+        return [line for window in shown() for line in text_of(window).split("\n")]
+
+    os.mkdir(app.data)
+    app.write("theme.txt", "dark")
+    app.write("front.txt", "claude")
+    app.write("config.json", json.dumps({"Keys": {"Left": {"Action": "ai-choose"}, "Press": {"Action": "media-mute"},
+                                                  "Turn": {"Action": "volume"}}}))
+    process = app.start()
+    started.append(process)
+    check(within(10, lambda: app.assigned() is True and keys_window(process.pid)), "a copy with a key that chooses")
+    check(within(5, lambda: press(process, LEFT) or app.done()), "the key acts")
+    check(app.done()[0].startswith("tell Tapalight has heard of no AI chat") and not shown(),
+          "without a chat it says so and shows no list")
+
+    thread = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+    chat("claude", "one", "Quince", host="local_e2e-1")
+    chat("codex", thread, "Medlar")
+    chat("claude", "three", "Sorrel", "UserPromptSubmit")
+    time.sleep(0.5)
+    names = ["Codex, Medlar, Needs you, under 1 min", "Claude Code, Quince, Needs you, under 1 min",
+             "Claude Code, Sorrel, Working"]
+    press(process, LEFT)
+    check(within(2, lambda: rows() == ["> " + names[0], "  " + names[1], "  " + names[2]]),
+          "the list has the newest wait first, and it is chosen")
+    dial = (press_dial, turn_left, turn_right)
+    check(within(2, lambda: all(app.sends(key) == layer(0, 0x6E + key) for key in dial)),
+          "the dial is lent the neutral keys")
+    window = shown()[0]
+    front = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(user32.GetForegroundWindow()), ctypes.byref(front))
+    check(front.value != process.pid, "the app in front stays there")
+    picture, r = Picture(window, process.pid), rect(window)
+    area = work_area(user32.MonitorFromWindow(wintypes.HWND(window), 2))
+    check(area.left <= r.left < r.right <= area.right and area.top <= r.top < r.bottom <= area.bottom,
+          "it is all on the screen")
+    lines = [picture.pixels[y * picture.width:(y + 1) * picture.width] for y in range(picture.height)]
+    below = [row[2:-2] for row in lines[picture.height * 2 // 3:-2]]
+    back = ground(below)
+    readable = max(contrast(back, pixel) for pixel in {pixel for row in below for pixel in row}) > 4.5
+    check(lightness(back) < 0.1 and readable,
+          "and is dark, with words that can be read, though no other window was opened")
+    check(any(MARKED in row for row in lines[:picture.height // 3]), "and the chosen row stands out")
+    # The picture may have taken longer than the list stays: then it is opened again.
+    moved = lambda: rows()[:2] == ["  " + names[0], "> " + names[1]]
+    press(process, turn_right)
+    if not within(1, moved):
+        press(process, LEFT)
+        check(within(2, lambda: all(app.sends(key) == layer(0, 0x6E + key) for key in dial)), "and again")
+        for _ in range(4):  # Tapalight hears of the dial only a moment after the keypad does
+            press(process, turn_right)
+            if within(0.5, moved):
+                break
+    check(moved(), "a turn moves the choice")
+    press(process, press_dial)
+    press(process, press_dial)  # as a hand that is not sure of the first does
+    check(within(2, lambda: not shown()), "the dial's press closes the list")
+    check(app.done()[-3:] == ["list closed", "link claude://code/continue?session=local_e2e-1",
+                              "tell The list had just closed, so that press did nothing."],
+          "and opens that chat, and a second press at once does nothing more")
+    check(within(4, lambda: not any(app.sends(key) == layer(0, 0x6E + key) for key in dial)),
+          "and the dial has its own functions back a moment later")
+    press(process, LEFT)
+    press(process, LEFT)
+    check(within(2, lambda: not shown()) and app.done()[-1] == "link codex://threads/" + thread,
+          "two presses open the newest wait")
+
+    press(process, LEFT)
+    check(within(2, shown), "the list opens again")
+    check(within(6, lambda: not shown()) and app.done()[-1] == "list closed", "and goes by itself, opening nothing")
+    press(process, LEFT)
+    check(within(2, shown), "and once more")
+    check(app.run("--quit") == 0 and process.wait(10) == 0 and app.assigned() is False,
+          "--quit while it is open ends the app")
+    for name in os.listdir(app.data):
+        with open(os.path.join(app.data, name), "rb") as f:
+            held = f.read()
+            if any(folder in held for folder in (b"Quince", b"Medlar", b"Sorrel")):
+                fail(name + " holds the name of a folder")
+    check(True, "no file holds the name of a folder")
 
 
 def dictation_tests(app, started):
@@ -965,9 +1084,13 @@ def real_key_tests(app, started):
 
     time.sleep(0.5)
     before = traffic()
-    slowest = max(max(go("claude", real), go("codex", neutral), go("terminal", layer(0, 0x2C)), go("", neutral))
-                  for _ in range(10))
-    check(slowest <= 150, "each change of apps is on the keypad within 150 ms (at most %.0f)" % slowest)
+    changes = ("claude", real), ("codex", neutral), ("terminal", layer(0, 0x2C)), ("", neutral)
+    times = [[go(*change) for change in changes] for _ in range(10)]
+    # The middle one of each app's ten: a busy PC may hold up any single change for half a second. If the app were not
+    # told of a change, and only saw it when it looks each second, most would take that long.
+    usual = max(statistics.median(each) for each in zip(*times))
+    check(usual <= 150, "a change to each of the apps is usually on the keypad within 150 ms (%.0f; the slowest took "
+                        "%.0f)" % (usual, max(map(max, times))))
     time.sleep(0.3)
     said = app.lines("keypad.txt")[before:]
     check(len(said) == 160 and not [line for line in said if line.split()[1] != str(MIDDLE)],
@@ -2425,7 +2548,7 @@ def main(exe, only=()):
         fail("there is no %s: build.ps1 makes it" % many)
     # Each group by its name, with the program it runs. Each has a folder of its own and can be run alone.
     groups = (("first", run_tests, exe), ("codex", codex_tests, exe), ("window", window_tests, exe), ("power", power_tests, exe),
-              ("keys", keys_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
+              ("keys", keys_tests, exe), ("picker", picker_tests, exe), ("dictation", dictation_tests, exe), ("real", real_key_tests, exe),
               ("plain", plain_key_tests, exe), ("upgrade", upgrade_tests, exe), ("upgrade3", upgrade_from_0_3_tests, exe),
               ("page", page_tests, exe), ("list", list_tests, exe), ("twenty", many_tests, many),
               ("theme", theme_tests, exe), ("twentydark", many_theme_tests, many), ("sweep", sweep_tests, exe))

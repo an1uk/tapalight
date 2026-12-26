@@ -19,6 +19,7 @@
 #include "app/control.h"
 #include "app/engine.h"
 #include "app/hands.h"
+#include "app/picker_window.h"
 #include "app/theme.h"
 #include "app/tray.h"
 #include "app/world.h"
@@ -33,7 +34,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr int kDefaultPort = 47652;
-constexpr UINT kStop = WM_APP, kExit = WM_APP + 1, kSay = WM_APP + 2;
+constexpr UINT kStop = WM_APP, kExit = WM_APP + 1, kSay = WM_APP + 2, kPick = WM_APP + 3;
 
 struct Options {
     std::vector<std::wstring> arguments;
@@ -240,10 +241,23 @@ struct Told {
         const std::lock_guard lock(mutex);
         return std::exchange(words, {});
     }
+    // From that thread too: the list to choose from, as it is now. It is kept, as nothing means that it is closed.
+    void pick(const std::optional<PickerView> &view) {
+        {
+            const std::lock_guard lock(mutex);
+            list = view;
+        }
+        if (const HWND to = window) PostMessageW(to, kPick, 0, 0);
+    }
+    std::optional<PickerView> picking() {
+        const std::lock_guard lock(mutex);
+        return list;
+    }
 
 private:
     std::mutex mutex;
     std::string words;
+    std::optional<PickerView> list;
 };
 
 struct Host {
@@ -251,6 +265,7 @@ struct Host {
     Hands *hands;
     Tray *tray;
     Told *told;
+    PickerWindow *picker;
 
     void updateHands() {
         try {
@@ -260,15 +275,19 @@ struct Host {
             // out of memory: the app must stay up, and the engine soon tells of a change again
         }
     }
-    // Before the keypad, which may take seconds, and again for a key pressed meanwhile.
+    // Before the keypad, which may take seconds, and again for a key pressed meanwhile. The list has been closed by
+    // then, but this thread would only hear of it afterwards.
     void lettingGo(void (Engine::*restore)()) {
         hands->releaseAll();
+        picker->show(std::nullopt, tray->looks());
         (engine->*restore)();
         updateHands();
         hands->releaseAll();
+        picker->show(std::nullopt, tray->looks());
     }
     bool stop() {
         hands->stop();
+        picker->show(std::nullopt, tray->looks());
         return engine->stop();
     }
 };
@@ -306,6 +325,13 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
                     if (const std::string text = host->told->said(); !text.empty()) host->tray->say(wide(text));
                 } catch (const std::exception &) {
                     // out of memory: it is only a hint
+                }
+                return 0;
+            case kPick:
+                try {
+                    host->picker->show(host->told->picking(), host->tray->looks());
+                } catch (const std::exception &) {
+                    // out of memory: the list closes by itself
                 }
                 return 0;
             case kStop:
@@ -358,12 +384,14 @@ int run(const Options &options, HINSTANCE instance) {
     Connections connections(options.data, !options.testData && !options.simulate);
     // With --simulate no hotkey is taken, no key sent and nothing opened.
     const auto world = [&] {
-        if (options.simulate) return simulatedWorld(engine, options.data);
-        return realWorld(engine, [told](const std::string &text) { told->say(text); });
+        const Pick pick = [told](const std::optional<PickerView> &view) { told->pick(view); };
+        if (options.simulate) return simulatedWorld(engine, options.data, pick);
+        return realWorld(engine, [told](const std::string &text) { told->say(text); }, pick);
     };
     Hands hands(world(), options.simulate ? simulatedGrabber(options.data) : hotkeys);
     if (options.simulate) readThemeFrom([data = options.data] { return simulatedTheme(data); });
-    Host host{engine.get(), &hands, nullptr, told.get()};
+    PickerWindow picker(instance, options.simulate);
+    Host host{engine.get(), &hands, nullptr, told.get(), &picker};
     Tray tray(instance, window, *engine, hands, connections, options.data,
               // One of its own, as the other belongs to the thread of the keys.
               [own = world()](const std::string &address) { return own->openLink(address) || own->openTarget(address); },

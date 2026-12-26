@@ -113,12 +113,12 @@ void Tray::modify() {
     if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) add();
 }
 
-void Tray::say(const std::wstring &text, bool later) {
+void Tray::say(const std::wstring &text, bool later, bool sound) {
     if (closed_ || !added_) return;
     NOTIFYICONDATAW info = data();
     // Now or never, as later it would puzzle, unless it may wait.
     info.uFlags = NIF_INFO | NIF_SHOWTIP | (later ? 0 : NIF_REALTIME);
-    info.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    info.dwInfoFlags = NIIF_INFO | (sound ? 0 : NIIF_NOSOUND) | NIIF_RESPECT_QUIET_TIME;
     put(info.szInfoTitle, L"Tapalight");
     put(info.szInfo, text);
     Shell_NotifyIconW(NIM_MODIFY, &info);
@@ -132,6 +132,9 @@ void Tray::refresh() {
     if (!window_.handle()) model_.readLinks(kLinksClosed);
     // Once, and only when there is an icon to say it from.
     if (snapshot.keysNews && added_ && !std::exchange(toldNews_, true)) say(shown_text(*snapshot.keysNews), true);
+    if (added_)
+        if (const auto waiting = model_.engine.takeAlerts(); !waiting.empty())
+            say(alert_text(waiting), true, model_.config.alertSound);
     const COLORREF colour = dotColour(snapshot, model_.config.looks);
     const std::wstring tip = tray_tooltip_text(snapshot.shown, snapshot.paused, model_.problem(snapshot));
     if (colour == colour_ && tip == tip_) return;
