@@ -180,6 +180,10 @@ how long, has finished or is working. Those that need you come first, the newest
 - After 4 seconds without a turn the list goes by itself, and nothing is opened. The dial does nothing for a second after
   that, or after its last turn in that time, and Tapalight says so, as you probably meant the list. If its press is Stop
   it still acts, and if it is **Choose an AI session** it opens the list again.
+- Once a press of the dial has chosen a chat, another press of it does nothing until about a second after Tapalight has
+  asked Windows to open that chat, so that pressing twice approves nothing there. An app that is slow to appear may take
+  longer than that. A press does nothing for a second after there was no chat to show, either. Turning the dial does its
+  own action then, and a press set to Stop or **Choose an AI session** still acts.
 - The list never takes the keyboard: what you type goes on to the program in front.
 - The dial's turn needs an action of any kind, as Tapalight otherwise leaves it alone. While the list is open it moves
   the choice; afterwards it does its own action again.
@@ -377,10 +381,15 @@ measured on a copy using the pretend keypad.
 - "Needs you" lasts until an approved command ends, in the list too. The alert goes by the same: with **Always**, it also
   comes for a command that you approved within 5 seconds and that is still running.
 - A dial that does the volume may change it by a step if it is turned at once after the list comes, before the keypad has
-  been lent the other key.
+  been lent the other key. A press of it that the keypad does by itself, such as **Enter** from **Keyboard**, may still
+  go out in that moment too, and always does if there was no chat to show, as nothing is lent then.
 - The list cannot be clicked, and screen readers do not read it out.
 - A Claude chat in a terminal has no such id. Going to it while it waits opens Claude's desktop app if it can, and else,
-  as for any chat in a terminal, brings forward the app or the terminal used last.
+  as for any chat in a terminal, brings forward the app or the terminal used last. If that terminal was itself opened by a
+  chat in Claude's desktop app, the chat in it may carry that one's id, and going to it then opens that one.
+- If two people are signed in to Windows on one PC, only the first Tapalight to start runs; the other one says that its
+  port is taken, and ends. The first then hears the AI tools of both, so the names of the folders that the other person's
+  chats work in may show in its list.
 - Another program that runs the hooks in Claude's `settings.json`, as Devin does by its documentation, is shown as
   Claude.
 

@@ -18,7 +18,8 @@ constexpr UINT kPollEvery = 15;   // milliseconds, while something is held
 constexpr UINT kOwedEvery = 250;  // and while a release is still to be delivered, or the list is open
 constexpr UINT kPatience = 1000;
 constexpr double kSameAgain = 10;  // seconds until the user is told the same thing again
-constexpr double kLinger = 1;  // seconds for which the dial stays with us once the list went by itself
+constexpr double kLinger = 1;  // seconds for which the dial stays with us once the list went by itself, or its press
+                               // has opened a chat
 constexpr int kModifiers = 16;  // a hotkey's identifier is its key, plus kKeys for each combination of them
 
 double seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
@@ -67,17 +68,15 @@ void Bindings::pressed(int key, double now, double waited) {
     memory_.notice.reset();
     if (choosing() && usesList(key, now)) return tellWhy(memory_, now);
     const Action &action = actionOf(keys_, key);
-    if (lapsed_ && action.id != "ai-choose") {
+    if (linger_ && action.id != "ai-choose") {
         const bool turn = key == static_cast<int>(Control::TurnLeft) || key == static_cast<int>(Control::TurnRight);
-        const bool still = now - *lapsed_ < kLinger;
-        const bool meant = (turn || key == static_cast<int>(Control::Press)) && !action.atOnce && still;
-        if (!turn || !still) hide();
-        else if (meant) lapsed_ = now;  // a press is likely to follow
-        if (meant) {  // for the list: its own action may approve something
-            memory_.notice = turn ? "The list had just closed, so that turn did nothing."
-                                  : "The list had just closed, so that press did nothing.";
+        const bool still = !linger_->since || now - waited - *linger_->since < kLinger;  // when it was made
+        if (still && !action.atOnce && (turn ? linger_->turns : key == static_cast<int>(Control::Press))) {
+            if (turn) linger_->since = now;  // a press is likely to follow
+            memory_.notice = turn ? "The list had just closed, so that turn did nothing." : linger_->why;
             return tellWhy(memory_, now);
         }
+        if (!still) hide();  // tick() is late
     }
     if (action.id != "none") {  // or Esc, say, would be Ctrl+Esc while Ctrl is held to dictate
         letGo();
@@ -93,6 +92,8 @@ void Bindings::pressed(int key, double now, double waited) {
         showList(now);
         if (actionOf(keys_, static_cast<int>(Control::TurnRight)).id == "own")
             memory_.notice = "To move in this list, give the dial's turn an action in Tapalight's settings.";
+    } else if (action.id == "ai-choose" && memory_.notice) {  // the dial may be pressed before that is read
+        linger_ = {now, false, *memory_.notice};
     }
     tellWhy(memory_, now);
 }
@@ -104,10 +105,12 @@ bool Bindings::usesList(int key, double now) {
         showList(now);
         return true;
     }
-    // Before anything is opened, as a Stop may come meanwhile.
-    const auto chosen = closeList();
     const Action &action = actionOf(keys_, key);
-    if (action.id != "ai-choose" && (key != static_cast<int>(Control::Press) || action.atOnce)) return false;
+    const bool dial = key == static_cast<int>(Control::Press) && action.id != "ai-choose" && !action.atOnce;
+    // Before anything is opened, as a Stop may come meanwhile. A second press of the dial would do its own action, also
+    // one that is made while the chat is being opened, however long that takes.
+    const auto chosen = dial ? closeForNow(std::nullopt, false) : closeList();
+    if (!dial && action.id != "ai-choose") return false;
     world_.letGoOfLent();
     goTo({world_, bindingOf(keys_, key), keys_.dictation, false, now, memory_}, *chosen);
     return true;
@@ -115,21 +118,22 @@ bool Bindings::usesList(int key, double now) {
 
 void Bindings::showList(double now) {
     shown_ = true;  // first, as whatever fails is then put right by tick()
-    lapsed_.reset();
+    linger_.reset();
     world_.showPicker(memory_.picker.view(now));
 }
 
-// The list goes by itself. The dial stays with us for a moment, as a press of it may be on its way that is meant for
-// the list, and that would be Enter, say, if the keypad had its key back.
-void Bindings::lapse(double now) {
-    memory_.picker.close();
-    lapsed_ = now;
+// The list goes, but the dial stays with us for a moment: a press of it may be on its way that is meant for the list, or
+// the one that chose may come twice, and that would be Enter, say, if the keypad had its key back.
+std::optional<SessionInfo> Bindings::closeForNow(std::optional<double> since, bool turns) {
+    auto chosen = memory_.picker.close();
+    linger_ = {since, turns, "The list had just closed, so that press did nothing."};
     world_.showPicker(PickerView{});
+    return chosen;
 }
 
 // Throws nothing, or a Stop would be lost with it: tick() tries again.
 void Bindings::hide() {
-    lapsed_.reset();
+    linger_.reset();
     if (!shown_) return;
     try {
         world_.showPicker(std::nullopt);
@@ -144,6 +148,7 @@ std::optional<SessionInfo> Bindings::closeList() {
     hide();
     return chosen;
 }
+
 void Bindings::pressedMeanwhile(int key, double now) {
     if (key < 0 || key >= kKeys || !(grabbed_ & 1u << key)) return;
     const Action &action = actionOf(keys_, key);
@@ -178,8 +183,10 @@ void Bindings::tick(double now) {
     if (choosing()) {
         if (!memory_.picker.expired(now)) memory_.picker.refresh(world_.sessions());
         if (choosing() && !memory_.picker.expired(now)) showList(now);
-        else lapse(now);
-    } else if (!lapsed_ || now - *lapsed_ >= kLinger) {
+        else closeForNow(now, true);
+    } else if (linger_ && !linger_->since) {
+        linger_->since = now;
+    } else if (!linger_ || now - *linger_->since >= kLinger) {
         hide();
     }
 }

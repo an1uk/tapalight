@@ -709,6 +709,12 @@ def window_tests(app, started):
           "the alert is stored, and may have a sound")
     window.click(ALERT_SOUND)
     check(within(3, lambda: config_of(app).get("AlertSound") is True), "which is stored too")
+    window.put_focus(window.item(ALERT_SOUND))
+    window.take(ALERT, "Never")  # as the wheel does over it, which leaves the focus where it is
+    check(within(3, lambda: not user32.IsWindowEnabled(window.item(ALERT_SOUND))) and window.focus() == ALERT,
+          "without an alert there is no sound to choose, and the keyboard goes to the choice of the alert")
+    window.take(ALERT, "When its app is not in front")
+    check(within(3, lambda: config_of(app).get("Alert") == "away"), "and it is chosen again")
     for page, shown in ((KEYS_PAGE, False), (TOOLS_PAGE, False), (LIGHTS_PAGE, True)):
         window.turn_to(page)
         check(all(bool(user32.IsWindowVisible(window.item(ident))) == shown
@@ -912,10 +918,13 @@ def picker_tests(app, started):
                 break
     check(moved(), "a turn moves the choice")
     press(process, press_dial)
+    press(process, press_dial)  # as a hand that is not sure of the first does
     check(within(2, lambda: not shown()), "the dial's press closes the list")
-    check(app.done()[-2:] == ["list closed", "link claude://code/continue?session=local_e2e-1"], "and opens that chat")
-    check(within(2, lambda: not any(app.sends(key) == layer(0, 0x6E + key) for key in dial)),
-          "and the dial has its own functions back")
+    check(app.done()[-3:] == ["list closed", "link claude://code/continue?session=local_e2e-1",
+                              "tell The list had just closed, so that press did nothing."],
+          "and opens that chat, and a second press at once does nothing more")
+    check(within(4, lambda: not any(app.sends(key) == layer(0, 0x6E + key) for key in dial)),
+          "and the dial has its own functions back a moment later")
     press(process, LEFT)
     press(process, LEFT)
     check(within(2, lambda: not shown()) and app.done()[-1] == "link codex://threads/" + thread,

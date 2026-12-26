@@ -406,7 +406,11 @@ void SettingsWindow::fill() {
     for (size_t i = 0; i < std::size(kAlerts); i++)
         if (kAlerts[i].second == model_.config.alert) SendDlgItemMessageW(dialog_, IDC_ALERT, CB_SETCURSEL, i, 0);
     CheckDlgButton(dialog_, IDC_ALERTSOUND, model_.config.alertSound ? BST_CHECKED : BST_UNCHECKED);
-    EnableWindow(item(IDC_ALERTSOUND), model_.config.alert != AlertWhen::Off);
+    const bool alerts = model_.config.alert != AlertWhen::Off;
+    // As the wheel over the choice of the alert leaves the focus where it was. See refresh().
+    if (!alerts && GetFocus() == item(IDC_ALERTSOUND))
+        SendMessageW(dialog_, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(item(IDC_ALERT)), TRUE);
+    EnableWindow(item(IDC_ALERTSOUND), alerts);
     CheckDlgButton(dialog_, IDC_STARTUP, model_.connections.startsWithWindows() ? BST_CHECKED : BST_UNCHECKED);
     if (page_ == kLightsPage) ShowWindow(item(IDC_SWEEPNOTE), shownOnItsPage(IDC_SWEEPNOTE) ? SW_SHOWNA : SW_HIDE);
     filling_ = false;

@@ -62,14 +62,21 @@ private:
     Memory memory_;
     std::optional<Held> held_;  // one at most: only dictation holds anything
     bool shown_ = false;             // the list was shown, and has not been taken away since
-    std::optional<double> lapsed_;  // when it went by itself, for a moment after that
+    // For a moment after the list went, or could not come, a press of the dial does nothing: it was probably meant for
+    // the list, and its own action may approve something.
+    struct Linger {
+        std::optional<double> since;  // from the next tick() if nothing: it only comes once the chosen chat was opened
+        bool turns;  // whether a turn does nothing either
+        std::string why;  // what a press is told
+    };
+    std::optional<Linger> linger_;
     std::function<void(int)> seen_;
     int told_ = -1;  // what World::holding() was last told
     std::map<std::string, double> said_;  // what the user was told, and when last. There are few such texts
 
     void letGo();
     void showList(double now);
-    void lapse(double now);
+    std::optional<SessionInfo> closeForNow(std::optional<double> since, bool turns);
     void hide();
     std::optional<SessionInfo> closeList();
     bool usesList(int key, double now);
