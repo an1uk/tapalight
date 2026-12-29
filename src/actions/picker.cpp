@@ -1,7 +1,10 @@
 #include "actions/picker.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
+
+#include "actions/action.h"
 
 namespace tl {
 namespace {
@@ -22,16 +25,29 @@ bool same(const SessionInfo &a, const SessionInfo &b) { return a.tool == b.tool 
 
 }  // namespace
 
+void Picker::filter(std::vector<SessionInfo> &sessions) {
+    hidden_.clear();
+    if (!waitingOnly_) return;
+    const auto hidden = std::ranges::stable_partition(sessions, [](const SessionInfo &s) {
+        return s.status == Status::Attention;
+    });
+    std::ranges::move(hidden, std::back_inserter(hidden_));
+    sessions.erase(hidden.begin(), hidden.end());
+}
+
 bool Picker::open(std::vector<SessionInfo> sessions, double now, std::string failedLink, bool waitingOnly) {
     back(now);
     waitingOnly_ = waitingOnly && std::ranges::find(sessions, Status::Attention, &SessionInfo::status) != sessions.end();
-    if (waitingOnly_) std::erase_if(sessions, [](const SessionInfo &s) { return s.status != Status::Attention; });
+    filter(sessions);
     rows_ = std::move(sessions);
     failedLink_ = std::move(failedLink);
     std::ranges::stable_sort(rows_, {}, placeOf);
     chosen_ = 0;
+    linkAtSelection_ = rows_.empty() ? std::string{} : sessionLink(selected()).uri;
     return isOpen();
 }
+
+bool Picker::linkChanged() const { return !rows_.empty() && sessionLink(selected()).uri != linkAtSelection_; }
 
 void Picker::openLayouts(const std::vector<std::wstring> &names, double now) {
     open({}, now);
@@ -72,26 +88,30 @@ void Picker::turn(bool right, double now) {
     if (!isOpen()) return;
     touched_ = now;
     auto &position = hasOptions() ? option_ : chosen_;
+    const auto previous = chosen_;
     const size_t count = hasOptions() ? options_.size() : rows_.size();
     if (right) position = std::min(position + 1, count - 1);
     else if (position) --position;
+    if (chosen_ != previous) linkAtSelection_ = sessionLink(selected()).uri;
 }
 
-void Picker::refresh(const std::vector<SessionInfo> &sessions) {
+void Picker::refresh(std::vector<SessionInfo> sessions) {
     if (rows_.empty()) return;  // a layout list has no chats
+    filter(sessions);
     std::vector<SessionInfo> rows;
     std::optional<size_t> chosen;
     for (size_t i = 0; i < rows_.size(); i++) {
         const auto still = std::ranges::find_if(sessions, [&](const SessionInfo &s) { return same(s, rows_[i]); });
-        if (still == sessions.end() || (waitingOnly_ && still->status != Status::Attention)) continue;
+        if (still == sessions.end()) continue;
         if (i == chosen_) chosen = rows.size();
         rows.push_back(*still);
     }
     for (const SessionInfo &session : sessions)
-        if ((!waitingOnly_ || session.status == Status::Attention) &&
-            std::ranges::none_of(rows, [&](const SessionInfo &row) { return same(row, session); }))
+        if (std::ranges::none_of(rows, [&](const SessionInfo &row) { return same(row, session); }))
             rows.push_back(session);
     if (!chosen) {
+        hidden_.clear();
+        linkAtSelection_.clear();
         rows.clear();
         failedLink_.clear();
         options_.clear();
@@ -104,10 +124,12 @@ void Picker::refresh(const std::vector<SessionInfo> &sessions) {
 bool Picker::expired(double now) const { return isOpen() && now - touched_ >= (hasOptions() ? 8 : kUntouched); }
 
 std::optional<SessionInfo> Picker::close() {
+    hidden_.clear();
     options_.clear();
     option_ = 0;
     if (rows_.empty()) return std::nullopt;
     SessionInfo session = std::move(rows_[chosen_]);
+    linkAtSelection_.clear();
     rows_.clear();
     failedLink_.clear();
     chosen_ = 0;

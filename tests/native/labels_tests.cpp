@@ -292,6 +292,44 @@ TEST(picker_letters_stay_with_the_chat_across_reordering_arrivals_and_departures
     CHECK(lines[1].folder == L"[A] api");
 }
 
+TEST(review_waiting_chats_keeps_letters_reserved_for_running_chats) {
+    PickerLabels labels;
+    Picker picker;
+    SessionInfo a{.tool = "codex", .session = "a", .status = Status::Running, .seen = 1, .since = 1, .folder = "api"};
+    SessionInfo b = a, c = a, d = a;
+    b.session = "b";
+    b.since = 2;
+    c.session = "c";
+    d.session = "d";
+    c.status = d.status = Status::Attention;
+    c.asked = 3;
+    d.asked = 4;
+    picker.open({a, b, c, d}, 20);
+    auto lines = labels.rows(picker.view(20));
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[2].folder == L"[C] api");  // b
+    CHECK(lines[3].folder == L"[D] api");  // a
+
+    picker.open({a, b, c, d}, 21, {}, true);
+    lines = labels.rows(picker.view(21));
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].folder == L"[A] api");
+    CHECK(lines[1].folder == L"[B] api");
+    a.since = 22;  // a moves ahead of b while both are hidden
+    SessionInfo e = c;
+    e.session = "e";
+    picker.refresh({a, b, c, d, e});
+    lines = labels.rows(picker.view(22));
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[2].folder == L"[E] api");
+
+    picker.open({a, b, c, d, e}, 23);
+    lines = labels.rows(picker.view(23));
+    REQUIRE(lines.size() == 5);
+    CHECK(lines[3].folder == L"[D] api");  // a
+    CHECK(lines[4].folder == L"[C] api");  // b
+}
+
 TEST(picker_letters_extend_past_Z_and_work_without_a_folder) {
     PickerView view;
     for (int i = 0; i < 28; i++) view.rows.push_back({"codex", std::to_string(i), Status::Running, 0});
